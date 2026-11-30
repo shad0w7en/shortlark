@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from stream_clipper import paths
+from stream_clipper.config import ConfigError, example_toml, load_config
+
+
+def write(p: Path, text: str) -> Path:
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_defaults_without_files():
+    cfg = load_config(environ={})
+    assert cfg.obs.facecam_source == "Dslr"
+    assert cfg.clip.length_seconds == 0
+    assert cfg.clip.gameplay_ratio == 0.6
+    assert cfg.clip.audio_tracks == [1]
+    assert cfg.youtube.privacy == "private"
+    assert cfg.general.timezone == "Asia/Calcutta"
+    assert cfg.tz.key == "Asia/Calcutta"
+
+
+def test_example_config_is_valid(tmp_path):
+    cfg = load_config(write(tmp_path / "c.toml", example_toml()), environ={})
+    assert cfg.youtube.expected_channel == ""
+    assert cfg.sources["obs.facecam_source"] == "config.toml"
+
+
+def test_precedence_env_over_dotenv_over_toml(tmp_path):
+    toml = write(tmp_path / "c.toml", '[obs]\nport = 1111\nhost = "tomlhost"\n'
+                 '[clip]\ncrf = 18\n')
+    env = write(tmp_path / ".env", "STREAMCLIPPER_OBS_PORT=2222\nSTREAMCLIPPER_CLIP_CRF=19\n")
+    cfg = load_config(toml, env, environ={"STREAMCLIPPER_OBS_PORT": "3333"})
+    assert cfg.obs.port == 3333 and cfg.sources["obs.port"] == "environment"
+    assert cfg.clip.crf == 19 and cfg.sources["clip.crf"] == ".env"
+    assert cfg.obs.host == "tomlhost" and cfg.sources["obs.host"] == "config.toml"
+    assert cfg.sources["obs.timeout"] == "default"
+
+
+def test_appdata_env_file_is_read():
+    write(paths.env_file(), 'STREAMCLIPPER_OBS_PASSWORD="s3cret"\n')  # secret-scan: allow
+    cfg = load_config(environ={})
+    assert cfg.obs.password == "s3cret"
+
+
+def test_env_value_types():
+    cfg = load_config(environ={
+        "STREAMCLIPPER_CLIP_AUDIO_TRACKS": "1,2",
+        "STREAMCLIPPER_YOUTUBE_TAGS": '["a", "b c"]',
+        "STREAMCLIPPER_YOUTUBE_ENABLED": "no",
+        "STREAMCLIPPER_CLIP_FALLBACK_FACECAM": "1350, 750, 550, 310",
+        "STREAMCLIPPER_YOUTUBE_SCENE_GAMES": '{"Main": "Valorant"}',
+    })
+    assert cfg.clip.audio_tracks == [1, 2]
+    assert cfg.youtube.tags == ["a", "b c"]
+    assert cfg.youtube.enabled is False
+    assert cfg.clip.fallback_facecam == [1350, 750, 550, 310]
+    assert cfg.youtube.scene_games == {"Main": "Valorant"}
+
+
+def test_all_problems_reported_at_once(tmp_path):
+    toml = write(tmp_path / "c.toml", '[obs]\nport = 99999\nfacecam = "x"\n'
+                 '[clip]\nlayout = "sideways"\ngameplay_ratio = 0.95\n'
+                 '[youtube]\nprivacy = "secret"\n[general]\ntimezone = "Mars/Base"\n'
+                 '[bogus]\n')
+    with pytest.raises(ConfigError) as ei:
+        load_config(toml, environ={"STREAMCLIPPER_CLIP_CRF": "abc",
+                                   "STREAMCLIPPER_OBS_PASWORD": "typo"})
+    text = "\n".join(ei.value.problems)
+    for needle in ["obs.port", "Unknown setting 'obs.facecam'", "clip.layout",
+                   "gameplay_ratio", "youtube.privacy", "Mars/Base", "[bogus]",
+                   "clip.crf", "STREAMCLIPPER_OBS_PASWORD"]:
+        assert needle in text, needle
+    assert len(ei.value.problems) >= 9
+
+
+def test_invalid_toml_is_reported(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        load_config(write(tmp_path / "c.toml", "[obs\nport=1"), environ={})
+    assert "not valid TOML" in ei.value.problems[0]
+
+
+def test_reserved_env_not_flagged():
+    load_config(environ={"STREAMCLIPPER_HOME": "x"})
+
+
+def test_cwd_config_is_found():
+    write(Path.cwd() / "config.toml", "[clip]\ncrf = 30\n")
+    assert load_config(environ={}).clip.crf == 30

@@ -1,0 +1,234 @@
+"""FFmpeg helpers: locate binaries, probe files, build and run the encode."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from stream_clipper.config import ClipConfig
+from stream_clipper.layout import OUT_H, OUT_W, LayoutPlan
+
+CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+
+class FfmpegError(Exception):
+    pass
+
+
+def _winget_dirs() -> list[Path]:
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return []
+    base = Path(local) / "Microsoft" / "WinGet"
+    dirs = [base / "Links"]
+    pkgs = base / "Packages"
+    if pkgs.is_dir():
+        for d in pkgs.glob("Gyan.FFmpeg*"):
+            dirs.extend(p.parent for p in d.glob("*/bin/ffmpeg.exe"))
+    return dirs
+
+
+def find_ffmpeg(configured: str = "") -> Path | None:
+    if configured:
+        p = Path(configured)
+        if p.is_dir():
+            p = p / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+        return p if p.is_file() else None
+    found = shutil.which("ffmpeg")
+    if found:
+        return Path(found)
+    for d in _winget_dirs():
+        exe = d / "ffmpeg.exe"
+        if exe.is_file():
+            return exe
+    return None
+
+
+def find_ffprobe(ffmpeg: Path) -> Path | None:
+    name = "ffprobe.exe" if ffmpeg.suffix.lower() == ".exe" else "ffprobe"
+    sibling = ffmpeg.with_name(name)
+    if sibling.is_file():
+        return sibling
+    found = shutil.which("ffprobe")
+    return Path(found) if found else None
+
+
+def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, creationflags=CREATE_NO_WINDOW,
+        )
+    except FileNotFoundError:
+        raise FfmpegError(f"Could not run {cmd[0]}. Is FFmpeg installed?") from None
+    except subprocess.TimeoutExpired:
+        raise FfmpegError(f"{Path(cmd[0]).name} took too long and was stopped.") from None
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stderr or "").strip().splitlines()[-6:])
+        raise FfmpegError(f"{Path(cmd[0]).name} failed (exit {proc.returncode}):\n{tail}")
+    return proc.stdout
+
+
+@dataclass
+class ProbeInfo:
+    duration: float
+    width: int
+    height: int
+    audio_streams: int
+    fps: float
+
+
+def probe(ffprobe: Path, path: Path) -> ProbeInfo:
+    out = run([str(ffprobe), "-v", "error", "-print_format", "json", "-show_format",
+               "-show_streams", str(path)], timeout=60)
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        raise FfmpegError(f"ffprobe returned nothing useful for {path.name}") from None
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if video is None:
+        raise FfmpegError(f"{path.name} has no video stream (corrupt or not a recording)")
+    dur = data.get("format", {}).get("duration") or video.get("duration") or 0
+    rate = video.get("avg_frame_rate") or video.get("r_frame_rate") or "0/1"
+    try:
+        num, den = rate.split("/")
+        fps = float(num) / float(den) if float(den) else 0.0
+    except (ValueError, ZeroDivisionError):
+        fps = 0.0
+    return ProbeInfo(
+        duration=float(dur),
+        width=int(video.get("width", 0)),
+        height=int(video.get("height", 0)),
+        audio_streams=sum(1 for s in streams if s.get("codec_type") == "audio"),
+        fps=fps,
+    )
+
+
+def has_encoder(ffmpeg: Path, encoder: str) -> bool:
+    try:
+        out = run([str(ffmpeg), "-hide_banner", "-encoders"], timeout=30)
+    except FfmpegError:
+        return False
+    return any(line.split()[1:2] == [encoder] for line in out.splitlines() if line.strip())
+
+
+def version(ffmpeg: Path) -> str:
+    out = run([str(ffmpeg), "-hide_banner", "-version"], timeout=30)
+    return out.splitlines()[0] if out else "unknown"
+
+
+def clip_window(duration: float, cfg: ClipConfig) -> tuple[float, float]:
+    """(start, length) in seconds: the last N seconds, never more than max_seconds."""
+    want = duration if cfg.length_seconds <= 0 else min(cfg.length_seconds, duration)
+    want = min(want, cfg.max_seconds)
+    return max(0.0, duration - want), want
+
+
+def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None) -> str:
+    fps = f",fps={cfg.fps}" if cfg.fps > 0 else ""
+    if plan.kind == "stacked":
+        assert plan.gameplay and plan.facecam
+        graph = (
+            f"[0:v]{plan.gameplay.as_crop()},scale={OUT_W}:{plan.top_h}:flags=lanczos,"
+            f"setsar=1[top];"
+            f"[0:v]{plan.facecam.as_crop()},scale={OUT_W}:{plan.bottom_h}:flags=lanczos,"
+            f"setsar=1[bot];"
+            f"[top][bot]vstack=inputs=2"
+        )
+    elif plan.kind == "single":
+        assert plan.single
+        graph = f"[0:v]{plan.single.as_crop()},scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1"
+    elif plan.kind == "blur":
+        graph = (
+            f"[0:v]split=2[bgsrc][fgsrc];"
+            f"[bgsrc]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            f"boxblur=10:2,scale={OUT_W}:{OUT_H},setsar=1[bg];"
+            f"[fgsrc]scale={OUT_W}:-2:flags=lanczos,setsar=1[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2"
+        )
+    else:  # pragma: no cover
+        raise ValueError(plan.kind)
+    if subtitles:
+        style = ("FontName=Arial,FontSize=13,Bold=1,PrimaryColour=&H00FFFFFF,"
+                 "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"
+                 "Alignment=2,MarginV=70")
+        graph += f",subtitles=filename={subtitles}:force_style='{style}'"
+    return graph + f"{fps},format=yuv420p[v]"
+
+
+def audio_args(cfg: ClipConfig, audio_streams: int) -> tuple[list[str], str | None]:
+    """Returns (extra filter_complex parts, map label/spec) for the chosen audio tracks."""
+    if audio_streams == 0:
+        return [], None
+    tracks = [t for t in (cfg.audio_tracks or range(1, audio_streams + 1)) if t <= audio_streams]
+    if not tracks:
+        tracks = [1]
+    if len(tracks) == 1:
+        return [], f"0:a:{tracks[0] - 1}"
+    ins = "".join(f"[0:a:{t - 1}]" for t in tracks)
+    return [f"{ins}amix=inputs={len(tracks)}:normalize=0:duration=longest[a]"], "[a]"
+
+
+def encoder_args(cfg: ClipConfig) -> list[str]:
+    if cfg.encoder == "libx264":
+        return ["-c:v", "libx264", "-preset", cfg.preset, "-crf", str(cfg.crf),
+                "-profile:v", "high"]
+    if cfg.encoder == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", str(cfg.crf),
+                "-b:v", "0"]
+    return ["-c:v", cfg.encoder]
+
+
+def build_command(
+    ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg: ClipConfig,
+    info: ProbeInfo, subtitles: str | None = None,
+) -> list[str]:
+    start, length = clip_window(info.duration, cfg)
+    vf = video_filter(plan, cfg, subtitles)
+    afilters, amap = audio_args(cfg, info.audio_streams)
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-i", str(src), "-t", f"{length:.3f}"]
+    cmd += ["-filter_complex", ";".join([vf, *afilters]), "-map", "[v]"]
+    if amap:
+        cmd += ["-map", amap, "-c:a", "aac", "-b:a", cfg.audio_bitrate, "-ar", "48000"]
+    else:
+        cmd += ["-an"]
+    cmd += encoder_args(cfg)
+    cmd += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(dst_part)]
+    return cmd
+
+
+def encode(
+    ffmpeg: Path, src: Path, dst: Path, plan: LayoutPlan, cfg: ClipConfig, info: ProbeInfo,
+    subtitles_file: Path | None = None,
+) -> Path:
+    """Encode to dst via a .part file and an atomic rename."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    part = dst.with_name(dst.name + ".part")
+    cwd = None
+    subs = None
+    if subtitles_file is not None:
+        # the subtitles filter needs escaping for Windows paths; run inside its folder
+        cwd = subtitles_file.parent
+        subs = subtitles_file.name
+    cmd = build_command(ffmpeg, src.resolve(), part.resolve(), plan, cfg, info, subs)
+    try:
+        run(cmd, cwd=cwd, timeout=max(600.0, info.duration * 10))
+        if not part.is_file() or part.stat().st_size == 0:
+            raise FfmpegError("FFmpeg finished but wrote no output")
+        os.replace(part, dst)
+    finally:
+        if part.exists():
+            try:
+                part.unlink()
+            except OSError:
+                pass
+    return dst

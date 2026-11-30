@@ -1,0 +1,44 @@
+# --- secrets: never commit (they live in %APPDATA%\StreamClipper) ---
+client_secret*.json
+token.json
+*.token.json
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+queue.sqlite3*
+
+# --- local config (config.example.toml is the template) ---
+/config.toml
+
+# --- media ---
+*.mkv
+*.mp4
+*.mov
+*.flv
+*.part
+*.srt
+*.wav
+
+# --- Python / tooling ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+logs/
+*.log
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

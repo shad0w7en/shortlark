@@ -1,0 +1,68 @@
+name: Release
+
+# Push a tag like v1.0.0 to build StreamClipper.exe and attach a zip to a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[gui]" "pyinstaller>=6.5"
+
+      - name: Secret scan
+        run: python scripts/secret_scan.py
+
+      # FFmpeg is NOT bundled (GPL). Users install it with 'StreamClipper.exe setup' (winget).
+      - name: Build StreamClipper.exe (console)
+        run: >
+          pyinstaller --noconfirm --clean --onefile --console --name StreamClipper
+          --collect-data stream_clipper
+          --collect-data googleapiclient
+          --collect-data tzdata
+          --collect-all obsws_python
+          --hidden-import winotify
+          packaging/entry.py
+
+      - name: Build StreamClipperTray.exe (tray, no console)
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name StreamClipperTray
+          --collect-data stream_clipper
+          --collect-data googleapiclient
+          --collect-data tzdata
+          --collect-all obsws_python
+          --hidden-import winotify
+          --hidden-import pystray._win32
+          packaging/entry_tray.py
+
+      - name: Smoke test
+        run: |
+          dist\StreamClipper.exe --version
+          dist\StreamClipper.exe config
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          $name = "StreamClipper-${{ github.ref_name }}-windows"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item dist\StreamClipper.exe, dist\StreamClipperTray.exe $name
+          Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml $name
+          Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: StreamClipper-*-windows.zip
+          generate_release_notes: true

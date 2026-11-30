@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stream-clipper"
+version = "1.0.0"
+description = "Turn OBS replay-buffer saves into vertical YouTube Shorts automatically."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Stream Clipper contributors" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: Multimedia :: Video",
+]
+dependencies = [
+    "obsws-python>=1.7",
+    "google-api-python-client>=2.100",
+    "google-auth>=2.20",
+    "google-auth-oauthlib>=1.2",
+    "google-auth-httplib2>=0.2",
+    "python-dotenv>=1.0",
+    "tzdata>=2024.1",
+    "winotify>=1.1; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+gui = ["pystray>=0.19", "Pillow>=10"]
+captions = ["faster-whisper>=1.0"]
+dev = ["pytest>=8", "ruff>=0.6", "pyinstaller>=6.5"]
+
+[project.scripts]
+stream-clipper = "stream_clipper.cli:main"
+
+[project.gui-scripts]
+stream-clipper-tray = "stream_clipper.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stream_clipper = ["data/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["ffmpeg: needs a real ffmpeg binary"]
+filterwarnings = ["ignore:.*deprecated - use.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "SIM105"]

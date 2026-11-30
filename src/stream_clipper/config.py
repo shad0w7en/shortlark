@@ -1,0 +1,362 @@
+"""Configuration: defaults < config.toml < .env < real environment variables.
+
+Every setting has an environment name STREAMCLIPPER_<SECTION>_<KEY>, e.g.
+STREAMCLIPPER_OBS_PASSWORD or STREAMCLIPPER_CLIP_GAMEPLAY_RATIO.
+Validation collects every problem and reports them together.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from dotenv import dotenv_values
+
+from stream_clipper import paths
+
+ENV_PREFIX = "STREAMCLIPPER_"
+RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG"}
+
+
+class ConfigError(Exception):
+    """Raised with a list of every problem found."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = problems
+        super().__init__("Configuration problems:\n" + "\n".join(f"  - {p}" for p in problems))
+
+
+@dataclass
+class ObsConfig:
+    host: str = "localhost"
+    port: int = 4455
+    password: str = ""
+    facecam_source: str = "Dslr"
+    timeout: float = 3.0
+
+
+@dataclass
+class PathsConfig:
+    replay_dir: str = ""  # empty = ask OBS for its Recording Path
+    output_dir: str = ""  # empty = <replay_dir>/Shorts
+    replay_patterns: list[str] = field(default_factory=lambda: ["Replay *.mkv", "Replay *.mp4"])
+    ffmpeg: str = ""  # empty = find on PATH / winget
+
+
+@dataclass
+class WatchConfig:
+    poll_seconds: float = 1.0
+    stable_seconds: float = 2.0
+    max_wait_seconds: float = 180.0
+    debounce_seconds: float = 5.0
+    min_bytes: int = 256 * 1024
+
+
+@dataclass
+class ClipConfig:
+    length_seconds: float = 0.0  # 0 = whole replay
+    max_seconds: float = 180.0  # YouTube Shorts limit
+    layout: str = "auto"  # auto | stacked | single | blur
+    gameplay_ratio: float = 0.6
+    fullscreen_threshold: float = 0.5
+    gameplay_zoom: float = 1.0
+    fallback_facecam: list[int] = field(default_factory=list)  # [x, y, w, h] canvas px
+    audio_tracks: list[int] = field(default_factory=lambda: [1])  # [] = mix all tracks
+    encoder: str = "libx264"
+    preset: str = "veryfast"
+    crf: int = 21
+    audio_bitrate: str = "160k"
+    fps: int = 0  # 0 = keep source fps
+    delete_source_after_clip: bool = False
+    captions: bool = False
+    captions_model: str = "small"
+    captions_language: str = ""
+
+
+@dataclass
+class YouTubeConfig:
+    enabled: bool = True
+    privacy: str = "private"
+    category_id: str = "20"  # Gaming
+    title_template: str = "{game} | {date} {time} #Shorts"
+    description_template: str = "Clipped live on {date} at {time} ({tz}).\n\n#Shorts"
+    tags: list[str] = field(default_factory=lambda: ["shorts", "gaming", "live"])
+    title_hooks: list[str] = field(default_factory=list)
+    scene_games: dict[str, str] = field(default_factory=dict)
+    default_game: str = ""
+    expected_channel: str = ""
+    made_for_kids: bool = False
+    notify_subscribers: bool = False
+    delete_clip_after_upload: bool = False
+    max_attempts: int = 10
+    limit_pause_hours: float = 6.0
+    client_secret_file: str = ""
+    token_file: str = ""
+
+
+@dataclass
+class GeneralConfig:
+    timezone: str = "Asia/Calcutta"
+    notifications: bool = True
+    log_level: str = "INFO"
+
+
+SECTIONS: dict[str, type] = {
+    "obs": ObsConfig,
+    "paths": PathsConfig,
+    "watch": WatchConfig,
+    "clip": ClipConfig,
+    "youtube": YouTubeConfig,
+    "general": GeneralConfig,
+}
+
+
+@dataclass
+class Config:
+    obs: ObsConfig = field(default_factory=ObsConfig)
+    paths: PathsConfig = field(default_factory=PathsConfig)
+    watch: WatchConfig = field(default_factory=WatchConfig)
+    clip: ClipConfig = field(default_factory=ClipConfig)
+    youtube: YouTubeConfig = field(default_factory=YouTubeConfig)
+    general: GeneralConfig = field(default_factory=GeneralConfig)
+    sources: dict[str, str] = field(default_factory=dict)  # "clip.crf" -> "toml" etc.
+    config_file: Path | None = None
+
+    # ---- resolved helpers -------------------------------------------------
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.general.timezone)
+
+    def client_secret_path(self) -> Path:
+        return Path(self.youtube.client_secret_file or paths.default_client_secret())
+
+    def token_path(self) -> Path:
+        return Path(self.youtube.token_file or paths.default_token_file())
+
+    def output_dir_for(self, replay_dir: Path) -> Path:
+        return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
+
+
+def env_name(section: str, key: str) -> str:
+    return f"{ENV_PREFIX}{section.upper()}_{key.upper()}"
+
+
+def _type_of(dc: type, name: str) -> Any:
+    for f in fields(dc):
+        if f.name == name:
+            return f.type
+    raise KeyError(name)
+
+
+def _coerce(value: Any, type_name: str) -> Any:
+    """Convert a toml/env value to the field type. Raises ValueError with a plain reason."""
+    t = str(type_name)
+    if t == "bool":
+        if isinstance(value, bool):
+            return value
+        s = str(value).strip().lower()
+        if s in {"1", "true", "yes", "on"}:
+            return True
+        if s in {"0", "false", "no", "off"}:
+            return False
+        raise ValueError(f"expected true/false, got {value!r}")
+    if t == "int":
+        if isinstance(value, bool):
+            raise ValueError(f"expected a whole number, got {value!r}")
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        try:
+            return int(str(value).strip())
+        except ValueError:
+            raise ValueError(f"expected a whole number, got {value!r}") from None
+    if t == "float":
+        if isinstance(value, bool):
+            raise ValueError(f"expected a number, got {value!r}")
+        try:
+            return float(str(value).strip()) if not isinstance(value, int | float) else float(value)
+        except ValueError:
+            raise ValueError(f"expected a number, got {value!r}") from None
+    if t == "str":
+        if isinstance(value, dict | list):
+            raise ValueError(f"expected text, got {type(value).__name__}")
+        return str(value)
+    if t.startswith("list["):
+        inner = t[5:-1]
+        if isinstance(value, str):
+            s = value.strip()
+            if s.startswith("["):
+                value = json.loads(s)
+            else:
+                value = [p.strip() for p in s.split(",") if p.strip()]
+        if not isinstance(value, list):
+            raise ValueError(f"expected a list, got {value!r}")
+        return [_coerce(v, inner) for v in value]
+    if t.startswith("dict["):
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                raise ValueError("expected a JSON object like {\"Scene\": \"Game\"}") from None
+        if not isinstance(value, dict):
+            raise ValueError(f"expected a table, got {value!r}")
+        return {str(k): str(v) for k, v in value.items()}
+    raise ValueError(f"unsupported type {t}")
+
+
+def find_config_file(explicit: str | os.PathLike | None = None) -> Path | None:
+    if explicit:
+        return Path(explicit)
+    env = os.environ.get("STREAMCLIPPER_CONFIG")
+    if env:
+        return Path(env)
+    for candidate in (Path.cwd() / "config.toml", paths.default_config_file()):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def load_config(
+    config_file: str | os.PathLike | None = None,
+    env_file: str | os.PathLike | None = None,
+    environ: dict[str, str] | None = None,
+) -> Config:
+    """Load and validate. Raises ConfigError listing every problem."""
+    problems: list[str] = []
+    environ = dict(os.environ) if environ is None else environ
+
+    # ---- layer 1: toml ----------------------------------------------------
+    toml_data: dict[str, Any] = {}
+    cfg_path = find_config_file(config_file)
+    if cfg_path is not None:
+        if not cfg_path.is_file():
+            problems.append(f"Config file not found: {cfg_path}")
+        else:
+            try:
+                with open(cfg_path, "rb") as fh:
+                    toml_data = tomllib.load(fh)
+            except tomllib.TOMLDecodeError as exc:
+                problems.append(f"{cfg_path.name} is not valid TOML: {exc}")
+
+    # ---- layer 2: .env (not written into os.environ) ----------------------
+    dotenv_data: dict[str, str] = {}
+    env_paths = [Path(env_file)] if env_file else [Path.cwd() / ".env", paths.env_file()]
+    for p in env_paths:  # later files win
+        if p.is_file():
+            dotenv_data.update({k: v for k, v in dotenv_values(p).items() if v is not None})
+
+    cfg = Config(config_file=cfg_path)
+    known_env: set[str] = set()
+
+    for section, dc in SECTIONS.items():
+        target = getattr(cfg, section)
+        sec_toml = toml_data.get(section, {})
+        if not isinstance(sec_toml, dict):
+            problems.append(f"[{section}] in config.toml must be a table")
+            sec_toml = {}
+        valid_keys = {f.name for f in fields(dc)}
+        for key in sec_toml:
+            if key not in valid_keys:
+                problems.append(
+                    f"Unknown setting '{section}.{key}' in config.toml "
+                    f"(valid: {', '.join(sorted(valid_keys))})"
+                )
+        for f in fields(dc):
+            name = env_name(section, f.name)
+            known_env.add(name)
+            raw, source = None, "default"
+            if f.name in sec_toml:
+                raw, source = sec_toml[f.name], "config.toml"
+            if name in dotenv_data:
+                raw, source = dotenv_data[name], ".env"
+            if name in environ:
+                raw, source = environ[name], "environment"
+            if source == "default":
+                cfg.sources[f"{section}.{f.name}"] = source
+                continue
+            try:
+                setattr(target, f.name, _coerce(raw, _type_of(dc, f.name)))
+                cfg.sources[f"{section}.{f.name}"] = source
+            except (ValueError, json.JSONDecodeError) as exc:
+                problems.append(f"{section}.{f.name} (from {source}, {name}): {exc}")
+
+    for key in toml_data:
+        if key not in SECTIONS:
+            problems.append(f"Unknown section [{key}] in config.toml")
+    for key in list(environ) + list(dotenv_data):
+        if key.startswith(ENV_PREFIX) and key not in known_env and key not in RESERVED_ENV:
+            problems.append(f"Unknown variable {key} (check the spelling)")
+
+    problems.extend(validate(cfg))
+    if problems:
+        raise ConfigError(sorted(set(problems), key=problems.index))
+    return cfg
+
+
+def validate(cfg: Config) -> list[str]:
+    p: list[str] = []
+    o, w, c, y, g = cfg.obs, cfg.watch, cfg.clip, cfg.youtube, cfg.general
+    if not 1 <= o.port <= 65535:
+        p.append(f"obs.port must be 1-65535, got {o.port}")
+    if o.timeout <= 0:
+        p.append("obs.timeout must be more than 0")
+    if not o.facecam_source.strip():
+        p.append("obs.facecam_source must not be empty")
+    if not cfg.paths.replay_patterns:
+        p.append("paths.replay_patterns needs at least one pattern, e.g. 'Replay *.mkv'")
+    if w.poll_seconds <= 0:
+        p.append("watch.poll_seconds must be more than 0")
+    if w.stable_seconds < 0:
+        p.append("watch.stable_seconds must be 0 or more")
+    if w.debounce_seconds < 0:
+        p.append("watch.debounce_seconds must be 0 or more")
+    if w.min_bytes < 0:
+        p.append("watch.min_bytes must be 0 or more")
+    if c.length_seconds < 0:
+        p.append("clip.length_seconds must be 0 (whole replay) or more")
+    if c.max_seconds <= 0:
+        p.append("clip.max_seconds must be more than 0")
+    elif c.max_seconds > 180:
+        p.append("clip.max_seconds above 180 will not be treated as a Short by YouTube")
+    if c.layout not in {"auto", "stacked", "single", "blur"}:
+        p.append(f"clip.layout must be auto, stacked, single or blur, got {c.layout!r}")
+    if not 0.2 <= c.gameplay_ratio <= 0.8:
+        p.append(f"clip.gameplay_ratio must be between 0.2 and 0.8, got {c.gameplay_ratio}")
+    if not 0 < c.fullscreen_threshold <= 1:
+        p.append("clip.fullscreen_threshold must be between 0 and 1")
+    if c.gameplay_zoom < 1:
+        p.append("clip.gameplay_zoom must be 1.0 or more")
+    if c.fallback_facecam and (
+        len(c.fallback_facecam) != 4 or c.fallback_facecam[2] <= 0 or c.fallback_facecam[3] <= 0
+    ):
+        p.append("clip.fallback_facecam must be [x, y, width, height] with positive size, or []")
+    if any(t < 1 for t in c.audio_tracks):
+        p.append("clip.audio_tracks are numbered from 1 (OBS track 1 = 1)")
+    if not 0 <= c.crf <= 51:
+        p.append("clip.crf must be 0-51")
+    if c.fps < 0:
+        p.append("clip.fps must be 0 (keep source) or more")
+    if y.privacy not in {"private", "unlisted", "public"}:
+        p.append(f"youtube.privacy must be private, unlisted or public, got {y.privacy!r}")
+    if y.max_attempts < 1:
+        p.append("youtube.max_attempts must be at least 1")
+    if y.limit_pause_hours <= 0:
+        p.append("youtube.limit_pause_hours must be more than 0")
+    if not y.title_template.strip():
+        p.append("youtube.title_template must not be empty")
+    try:
+        ZoneInfo(g.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        p.append(f"general.timezone {g.timezone!r} is not a known time zone (try Asia/Kolkata)")
+    if g.log_level.upper() not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+        p.append("general.log_level must be DEBUG, INFO, WARNING or ERROR")
+    return p
+
+
+def example_toml() -> str:
+    """The commented example config shipped as config.example.toml."""
+    return (Path(__file__).parent / "data" / "config.example.toml").read_text(encoding="utf-8")

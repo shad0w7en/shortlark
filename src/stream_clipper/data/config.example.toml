@@ -1,0 +1,73 @@
+# Stream Clipper configuration.
+# Copy to config.toml (next to where you run the app, or into %APPDATA%\StreamClipper).
+# Every value can also be set in .env or as an environment variable named
+# STREAMCLIPPER_<SECTION>_<KEY>, e.g. STREAMCLIPPER_OBS_PASSWORD.
+# Precedence: environment > .env > config.toml > built-in defaults.
+# Keep secrets (OBS password) in %APPDATA%\StreamClipper\.env, not here.
+
+[obs]
+host = "localhost"
+port = 4455
+# password = ""            # put this in .env as STREAMCLIPPER_OBS_PASSWORD instead
+facecam_source = "Dslr"
+timeout = 3.0
+
+[paths]
+replay_dir = ""            # empty = ask OBS for its Recording Path
+output_dir = ""            # empty = <replay_dir>\Shorts
+replay_patterns = ["Replay *.mkv", "Replay *.mp4"]
+ffmpeg = ""                # empty = find ffmpeg on PATH or the winget install folder
+
+[watch]
+poll_seconds = 1.0
+stable_seconds = 2.0       # file size must stop changing for this long
+max_wait_seconds = 180.0
+debounce_seconds = 5.0     # a second replay within this many seconds is skipped
+min_bytes = 262144         # smaller files are treated as broken
+
+[clip]
+length_seconds = 0         # 0 = use the whole replay; otherwise keep the last N seconds
+max_seconds = 180          # Shorts can be up to 3 minutes
+layout = "auto"            # auto | stacked | single | blur
+gameplay_ratio = 0.6       # stacked: gameplay gets 60% of the height (1080x1152), cam 40%
+fullscreen_threshold = 0.5 # cam covering >= 50% of the canvas -> single 9:16 crop
+gameplay_zoom = 1.0        # >1 zooms the gameplay crop in
+fallback_facecam = []      # [x, y, w, h] in canvas pixels, used when OBS is unreachable
+                           # or the cam is hidden. [] = single 9:16 centre crop instead.
+audio_tracks = [1]         # OBS audio tracks to use; [] = mix every track
+encoder = "libx264"        # or h264_nvenc on NVIDIA GPUs
+preset = "veryfast"
+crf = 21
+audio_bitrate = "160k"
+fps = 0                    # 0 = keep the source frame rate
+delete_source_after_clip = false
+captions = false           # needs: pip install "stream-clipper[captions]"
+captions_model = "small"
+captions_language = ""     # "" = auto-detect, or e.g. "en", "hi"
+
+[youtube]
+enabled = true
+privacy = "private"        # private | unlisted | public
+category_id = "20"         # 20 = Gaming
+title_template = "{game} | {date} {time} #Shorts"
+description_template = "Clipped live on {date} at {time} ({tz}).\n\n#Shorts"
+tags = ["shorts", "gaming", "live"]
+title_hooks = []           # e.g. ["No way", "Clutch!"]; used by {hook}, rotates per clip
+default_game = ""          # used for {game} when the scene has no mapping (default: scene name)
+expected_channel = ""          # optional: warn at login if a different channel was picked
+made_for_kids = false
+notify_subscribers = false
+delete_clip_after_upload = false
+max_attempts = 10
+limit_pause_hours = 6.0
+client_secret_file = ""    # empty = %APPDATA%\StreamClipper\client_secret.json
+token_file = ""            # empty = %APPDATA%\StreamClipper\token.json
+
+[youtube.scene_games]
+# "OBS scene name" = "Game name used in {game}"
+# "Valorant Main" = "Valorant"
+
+[general]
+timezone = "Asia/Calcutta"
+notifications = true
+log_level = "INFO"

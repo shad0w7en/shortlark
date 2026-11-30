@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from stream_clipper.config import ClipConfig
+from stream_clipper.geometry import Box
+from stream_clipper.layout import panel_heights, plan_layout
+from stream_clipper.obs import ObsSnapshot, take_snapshot
+
+
+def snap_for(fake_obs, scene: str) -> ObsSnapshot:
+    return take_snapshot(lambda: fake_obs(scene), "Dslr")
+
+
+def test_panel_heights_60_40():
+    assert panel_heights(0.6) == (1152, 768)
+    assert sum(panel_heights(0.65)) == 1920
+
+
+def test_stacked_layout_crops(fake_obs):
+    p = plan_layout(snap_for(fake_obs, "Gameplay"), 1920, 1080, ClipConfig())
+    assert p.kind == "stacked"
+    assert (p.top_h, p.bottom_h) == (1152, 768)
+    g, f = p.gameplay, p.facecam
+    # gameplay: full-height centre crop at 1080:1152
+    assert g.h == 1080 and abs(g.w / g.h - 1080 / 1152) < 0.01
+    assert abs((g.x + g.w / 2) - 960) <= 2
+    # facecam: inside the cam box, aspect 1080:768, even numbers
+    assert f.x >= 1350 and f.x + f.w <= 1900 and f.y >= 750 and f.y + f.h <= 1059
+    assert abs(f.w / f.h - 1080 / 768) < 0.02
+    assert all(v % 2 == 0 for v in (f.x, f.y, f.w, f.h, g.x, g.y, g.w, g.h))
+
+
+def test_fullscreen_cam_gives_single(fake_obs):
+    p = plan_layout(snap_for(fake_obs, "Talking"), 1920, 1080, ClipConfig())
+    assert p.kind == "single"
+    assert p.single.h == 1080 and p.single.w == 606
+    assert abs(p.single.x + p.single.w / 2 - 960) <= 2
+
+
+def test_hidden_cam_without_fallback_is_centre_crop(fake_obs):
+    p = plan_layout(snap_for(fake_obs, "Hidden"), 1920, 1080, ClipConfig())
+    assert p.kind == "single" and "hidden" in p.reason
+
+
+def test_hidden_cam_uses_configured_fallback(fake_obs):
+    cfg = ClipConfig(fallback_facecam=[1350, 750, 550, 310])
+    p = plan_layout(snap_for(fake_obs, "Hidden"), 1920, 1080, cfg)
+    assert p.kind == "stacked" and "fallback" in p.reason
+    assert p.facecam.x >= 1350
+
+
+def test_obs_unreachable_uses_fallback():
+    snap = ObsSnapshot(ok=False, error="OBS is not reachable")
+    p = plan_layout(snap, 1920, 1080, ClipConfig(fallback_facecam=[0, 0, 400, 300]))
+    assert p.kind == "stacked" and "not reachable" in p.reason
+    p2 = plan_layout(None, 1920, 1080, ClipConfig())
+    assert p2.kind == "single"
+
+
+def test_scaled_output_rescales_cam_box(fake_obs):
+    # canvas 1920x1080 recorded at 1280x720: the cam box must shrink by 2/3
+    p = plan_layout(snap_for(fake_obs, "Gameplay"), 1280, 720, ClipConfig())
+    assert p.kind == "stacked"
+    assert 900 <= p.facecam.x <= 1000 and p.facecam.x + p.facecam.w <= 1268
+
+
+def test_forced_layouts(fake_obs):
+    s = snap_for(fake_obs, "Gameplay")
+    assert plan_layout(s, 1920, 1080, ClipConfig(layout="blur")).kind == "blur"
+    assert plan_layout(s, 1920, 1080, ClipConfig(layout="single")).kind == "single"
+
+
+def test_threshold_is_configurable(fake_obs):
+    s = snap_for(fake_obs, "Centered")  # 25% coverage
+    assert plan_layout(s, 1920, 1080, ClipConfig()).kind == "stacked"
+    assert plan_layout(s, 1920, 1080, ClipConfig(fullscreen_threshold=0.2)).kind == "single"
+
+
+def test_zoom_shrinks_gameplay_crop(fake_obs):
+    s = snap_for(fake_obs, "Gameplay")
+    p1 = plan_layout(s, 1920, 1080, ClipConfig())
+    p2 = plan_layout(s, 1920, 1080, ClipConfig(gameplay_zoom=1.5))
+    assert p2.gameplay.h < p1.gameplay.h
+
+
+def test_tiny_box_outside_video_falls_back():
+    snap = ObsSnapshot(ok=True, scene="X", facecam=Box(1915, 1075, 4, 4), facecam_visible=True,
+                       coverage=0.00001)
+    assert plan_layout(snap, 1920, 1080, ClipConfig()).kind == "single"

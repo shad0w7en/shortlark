@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httplib2
+from googleapiclient.errors import HttpError
+
+from stream_clipper import paths
+from stream_clipper.config import YouTubeConfig
+from stream_clipper.notify import Notifier
+from stream_clipper.queue_db import DONE, FAILED, PENDING, UploadQueue
+from stream_clipper.uploader import (
+    BACKOFF_CAP,
+    KEY_AUTH_PAUSED,
+    KEY_LIMIT_UNTIL,
+    UploadWorker,
+    backoff_seconds,
+)
+from stream_clipper.youtube import UploadResult
+
+
+def http_error(status: int, reason: str) -> HttpError:
+    body = json.dumps({"error": {"code": status, "message": reason,
+                                 "errors": [{"reason": reason}]}}).encode()
+    return HttpError(httplib2.Response({"status": status}), body)
+
+
+class FakeYT:
+    def __init__(self, script: list):
+        self.script = list(script)
+        self.calls: list[dict] = []
+
+    def upload(self, path, title, description, tags, privacy, **kw):
+        self.calls.append({"path": path, "title": title, "privacy": privacy, **kw})
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+class Clock:
+    def __init__(self, t: float = 1_000_000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def setup(tmp_path: Path, script: list, **cfg_kw):
+    clip = tmp_path / "Short.mp4"
+    clip.write_bytes(b"x" * 100)
+    q = UploadQueue(paths.queue_db())
+    jid = q.add(clip, "My clip", "d", ["t"], "private")
+    fake = FakeYT(script)
+    clock = Clock()
+    token = tmp_path / "token.json"
+    token.write_text("{}")
+    w = UploadWorker(q, lambda: fake, YouTubeConfig(**cfg_kw), Notifier(False), token, clock)
+    return w, q, jid, fake, clock, clip, token
+
+
+def test_backoff_doubles_and_caps():
+    assert [backoff_seconds(i) for i in (1, 2, 3)] == [60, 120, 240]
+    assert backoff_seconds(30) == BACKOFF_CAP == 6 * 3600
+
+
+def test_success_and_delete_clip(tmp_path):
+    w, q, jid, fake, _c, clip, _t = setup(
+        tmp_path, [UploadResult("vid1", "private")], delete_clip_after_upload=True)
+    assert w.process_one() == "done"
+    assert q.get(jid).status == DONE and q.get(jid).video_id == "vid1"
+    assert not clip.exists()
+    assert fake.calls[0]["category_id"] == "20"
+    assert w.notifier.sent[-1][0] == "Short uploaded"
+
+
+def test_clip_kept_by_default(tmp_path):
+    w, _q, _jid, _f, _c, clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    w.process_one()
+    assert clip.exists()
+
+
+def test_privacy_mismatch_is_reported(tmp_path):
+    w, q, jid, _f, _c, _clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    q.get(jid)
+    q._db.execute("UPDATE uploads SET privacy='public' WHERE id=?", (jid,))
+    q._db.commit()
+    w.process_one()
+    assert q.get(jid).final_privacy == "private"
+    assert "instead of 'public'" in w.notifier.sent[-1][1]
+
+
+def test_transient_backoff_then_success(tmp_path):
+    w, q, jid, _f, clock, _clip, _t = setup(
+        tmp_path, [http_error(503, "backendError"), ConnectionResetError("reset"),
+                   UploadResult("v", "private")])
+    assert w.process_one() == "retry"
+    assert q.get(jid).next_attempt_at == clock.t + 60
+    assert w.process_one() == "idle"  # not due yet
+    clock.t += 60
+    assert w.process_one() == "retry"
+    assert q.get(jid).next_attempt_at == clock.t + 120
+    clock.t += 120
+    assert w.process_one() == "done"
+
+
+def test_transient_gives_up_after_max_attempts(tmp_path):
+    w, q, jid, _f, clock, _clip, _t = setup(
+        tmp_path, [http_error(500, "backendError")] * 3, max_attempts=3)
+    for _ in range(2):
+        assert w.process_one() == "retry"
+        clock.t += BACKOFF_CAP
+    assert w.process_one() == "failed"
+    assert q.get(jid).status == FAILED and q.get(jid).attempts == 3
+
+
+def test_permanent_fails_immediately(tmp_path):
+    w, q, jid, _f, _c, _clip, _t = setup(tmp_path, [http_error(400, "invalidTitle")])
+    assert w.process_one() == "failed"
+    assert q.get(jid).error_kind == "PERMANENT"
+
+
+def test_upload_limit_pauses_everything_and_resumes(tmp_path):
+    w, q, jid, _f, clock, _clip, _t = setup(
+        tmp_path, [http_error(400, "uploadLimitExceeded"), UploadResult("v", "private")],
+        limit_pause_hours=6)
+    q.add(tmp_path / "Short.mp4", "second")
+    assert w.process_one() == "retry"
+    assert float(q.get_state(KEY_LIMIT_UNTIL)) == clock.t + 6 * 3600
+    assert q.get(jid).attempts == 0 and q.get(jid).status == PENDING
+    assert w.process_one() == "paused"  # second job also waits
+    assert "upload limit" in w.paused_reason()
+    clock.t += 6 * 3600 + 1
+    assert w.process_one() == "done"
+    assert q.get_state(KEY_LIMIT_UNTIL) is None
+
+
+def test_quota_exceeded_waits_for_pacific_midnight(tmp_path):
+    w, q, _jid, _f, clock, _clip, _t = setup(tmp_path, [http_error(403, "quotaExceeded")])
+    w.process_one()
+    until = float(q.get_state(KEY_LIMIT_UNTIL))
+    assert clock.t < until <= clock.t + 25 * 3600
+
+
+def test_auth_pauses_until_token_changes(tmp_path):
+    import os
+
+    w, q, jid, _f, _clock, _clip, token = setup(
+        tmp_path, [http_error(401, "authError"), UploadResult("v", "private")])
+    assert w.process_one() == "retry"
+    assert q.get_state(KEY_AUTH_PAUSED) == "1"
+    assert w.process_one() == "paused"
+    assert w.notifier.sent[-1][0] == "YouTube login needed"
+    st = token.stat()
+    os.utime(token, (st.st_atime, st.st_mtime + 10))  # youtube-login rewrote the token
+    assert w.process_one() == "done"
+    assert q.get(jid).status == DONE
+
+
+def test_missing_file_is_permanent(tmp_path):
+    from stream_clipper.youtube import YouTubeError
+
+    w, q, jid, _f, _c, clip, _t = setup(
+        tmp_path, [YouTubeError("PERMANENT", "fileMissing", "Clip file is gone")])
+    clip.unlink()
+    assert w.process_one() == "failed"
+    assert "gone" in q.get(jid).last_error
+
+
+def test_worker_thread_drains_queue(tmp_path):
+    import time
+
+    w, q, jid, _f, _c, _clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    w.clock = time.time
+    w.start()
+    try:
+        for _ in range(50):
+            if q.get(jid).status == DONE:
+                break
+            time.sleep(0.05)
+    finally:
+        w.stop()
+    assert q.get(jid).status == DONE

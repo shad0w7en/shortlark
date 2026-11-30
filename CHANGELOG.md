@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project are documented here. Format: Keep a Changelog,
+versions follow SemVer.
+
+## [1.0.0] - 2026-11-30
+
+### Added
+- **Replay watcher:** polls OBS's recording folder, ignores files that existed at startup,
+  waits for a stable file size, skips double-presses (within 5 s), tiny or corrupt files
+  and files that never finish.
+- **OBS snapshot at detection time** over WebSocket v5 (obsws-python): canvas and output
+  size, live scene, facecam position. Handles alignment bits, mirrored (negative-scale)
+  items, crop, rotation, bounding boxes, groups, nested scenes, and items partly off the
+  canvas.
+- **Layouts:** stacked (gameplay 1080x1152 over cam 1080x768 by default), single 9:16 when
+  the cam covers 50% or more, a configurable fallback crop when the cam is hidden or OBS
+  is unreachable, and an optional blurred-background layout.
+- **FFmpeg encode:** H.264 (`-preset veryfast`) and AAC, `.part` file then an atomic rename,
+  last-N-seconds trimming capped at the 3-minute Shorts limit, audio track choice or mix,
+  recordings scaled from the canvas handled.
+- **YouTube upload:** OAuth installed-app flow with account/brand-channel chooser, prints the
+  chosen channel, token saved with owner-only permissions, plain-language
+  `client_secret.json` type checks, a SQLite queue that survives crashes, LIMIT / AUTH /
+  TRANSIENT / PERMANENT error handling with automatic pause and resume, warnings when
+  YouTube reports a different privacy than requested, Testing-mode (7-day) login detection,
+  optional deletion of the clip after a confirmed upload, optional deletion of the source
+  replay.
+- **CLI:** menu, `setup` wizard (winget FFmpeg install, OBS Recording Path, facecam picker,
+  writes `.env`), `doctor`, `run`, `sources`, `youtube-login`, `clip`,
+  `queue list/retry/add/clear`, `config`, `tray`.
+- **Config:** `config.toml` + `.env` + environment variables (env > .env > toml > defaults),
+  with every problem reported at once.
+- Windows toast notifications; rotating logs (5 x 1 MB); obsws-python's traceback logging
+  silenced (it also printed the WebSocket password).
+- **Extras:** tray app (pystray), optional burned-in captions (faster-whisper), smarter
+  titles (scene-to-game mapping, rotating hooks, daily counter, YouTube length/character
+  limits), blur layout, and a researched plan for Instagram Reels and TikTok
+  (`docs/PLATFORMS.md`).
+- pytest suite (fake OBS with real scene numbers, real FFmpeg runs, end-to-end pipeline),
+  ruff, secret scanner, GitHub Actions CI on Windows and Linux, and a release workflow that
+  builds `StreamClipper.exe` and `StreamClipperTray.exe` with PyInstaller and attaches a zip
+  to a GitHub Release. FFmpeg is not bundled.
+
+### Notes
+- Google reversed the "unverified projects upload as private" rule on 2 Nov 2026. Uploads
+  now follow `youtube.privacy` (default `private`), and the app warns if YouTube reports
+  something else.
