@@ -14,21 +14,34 @@ Short** is made and uploaded for you: gameplay on top, your facecam below.
 - Extras: a tray app, optional burned-in captions, smarter titles, a blurred-background
   layout.
 
+**New to coding?** Follow the [beginner's guide for streamers](docs/GETTING_STARTED_FOR_STREAMERS.md)
+for download, setup, and your first clip.
+
 ---
 
 ## Quick start (Windows)
 
-**Option A: the .exe (no Python needed).** Download `StreamClipper-vX.Y.Z-windows.zip` from
-the Releases page and unzip it somewhere permanent (e.g. `C:\Tools\StreamClipper`).
+**Option A: the .exe (no Python needed).** If a release is available, download
+`StreamClipper-vX.Y.Z-windows.zip` from the Releases page and unzip it somewhere permanent
+(e.g. `C:\Tools\StreamClipper`). If there is no release zip yet, use Option B.
 
-**Option B: with Python 3.11+.**
+**Option B: run from source (Python 3.11+ required).** Install Python from
+<https://www.python.org/downloads/windows/> and check that `py --version` reports 3.11 or
+newer. Get the source either by cloning with Git:
 ```powershell
 git clone https://github.com/shad0w7en/stream-clipper.git
 cd stream-clipper
-py -m venv .venv
-.venv\Scripts\activate
-pip install -e ".[gui]"
 ```
+or, without Git, use **Code > Download ZIP** on the GitHub page, extract it, and open a
+PowerShell window in the extracted project folder. From that folder, create the environment
+and install:
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[gui]"
+```
+Run each command separately. In **Command Prompt** rather than PowerShell, activate with
+`.venv\Scripts\activate.bat` instead.
 
 Then, in either case:
 
