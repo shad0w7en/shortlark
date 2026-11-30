@@ -97,6 +97,8 @@ class TrayApp:
             Item("Edit settings", self.edit_settings),
             Item("Open log", lambda: open_path(paths.log_dir() / "stream-clipper.log")),
             Item("Quit", self.quit),
+            Menu.SEPARATOR,
+            Item("Created by YT/Shadow7en", None, enabled=False),
         )
 
     def show_text(self, title: str, text: str) -> None:
@@ -292,7 +294,12 @@ class DashboardApp:
         tk, ttk = self.tk, self.ttk
         outer = ttk.Frame(self.root, padding=16)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="Stream Clipper", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        header = ttk.Frame(outer)
+        header.pack(fill="x")
+        ttk.Label(header, text="Stream Clipper", font=("Segoe UI", 20, "bold")).pack(
+            side="left", anchor="w"
+        )
+        ttk.Label(header, text="Created by YT/Shadow7en").pack(side="right", anchor="e")
         ttk.Label(
             outer,
             text=("Save a replay in OBS to make a clip. OBS and your own Google Desktop OAuth "

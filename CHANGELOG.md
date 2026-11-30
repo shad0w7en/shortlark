@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
+## [1.0.1] - 2026-12-01
+
+### Changed
+- Display creator credit in the dashboard header and tray menu.
+
 ## [1.0.0] - 2026-12-01
 
 ### Added
