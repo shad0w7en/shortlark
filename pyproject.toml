@@ -36,6 +36,7 @@ stream-clipper = "stream_clipper.cli:main"
 
 [project.gui-scripts]
 stream-clipper-tray = "stream_clipper.gui:main"
+stream-clipper-gui = "stream_clipper.gui:gui_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

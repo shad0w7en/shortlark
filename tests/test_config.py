@@ -18,6 +18,7 @@ def test_defaults_without_files():
     assert cfg.obs.facecam_source == "Dslr"
     assert cfg.clip.length_seconds == 0
     assert cfg.clip.gameplay_ratio == 0.6
+    assert cfg.clip.aspect_ratio == "9:16"
     assert cfg.clip.audio_tracks == [1]
     assert cfg.youtube.privacy == "private"
     assert cfg.general.timezone == "Asia/Calcutta"
@@ -47,6 +48,17 @@ def test_appdata_env_file_is_read():
     assert cfg.obs.password == "s3cret"
 
 
+def test_gui_settings_persist_in_user_env_file(tmp_path):
+    from stream_clipper.setup_wizard import write_env
+
+    env_file = tmp_path / ".env"
+    write_env({"STREAMCLIPPER_CLIP_ASPECT_RATIO": "1:1",
+               "STREAMCLIPPER_CLIP_GAMEPLAY_RATIO": "0.55"}, env_file)
+    cfg = load_config(env_file=env_file, environ={})
+    assert cfg.clip.aspect_ratio == "1:1"
+    assert cfg.clip.gameplay_ratio == 0.55
+
+
 def test_env_value_types():
     cfg = load_config(environ={
         "STREAMCLIPPER_CLIP_AUDIO_TRACKS": "1,2",
@@ -64,7 +76,7 @@ def test_env_value_types():
 
 def test_all_problems_reported_at_once(tmp_path):
     toml = write(tmp_path / "c.toml", '[obs]\nport = 99999\nfacecam = "x"\n'
-                 '[clip]\nlayout = "sideways"\ngameplay_ratio = 0.95\n'
+                 '[clip]\nlayout = "sideways"\naspect_ratio = "wide"\ngameplay_ratio = 0.95\n'
                  '[youtube]\nprivacy = "secret"\n[general]\ntimezone = "Mars/Base"\n'
                  '[bogus]\n')
     with pytest.raises(ConfigError) as ei:
@@ -72,7 +84,7 @@ def test_all_problems_reported_at_once(tmp_path):
                                    "STREAMCLIPPER_OBS_PASWORD": "typo"})
     text = "\n".join(ei.value.problems)
     for needle in ["obs.port", "Unknown setting 'obs.facecam'", "clip.layout",
-                   "gameplay_ratio", "youtube.privacy", "Mars/Base", "[bogus]",
+                   "aspect_ratio", "gameplay_ratio", "youtube.privacy", "Mars/Base", "[bogus]",
                    "clip.crf", "STREAMCLIPPER_OBS_PASWORD"]:
         assert needle in text, needle
     assert len(ei.value.problems) >= 9

@@ -62,6 +62,7 @@ class ClipConfig:
     length_seconds: float = 0.0  # 0 = whole replay
     max_seconds: float = 180.0  # YouTube Shorts limit
     layout: str = "auto"  # auto | stacked | single | blur
+    aspect_ratio: str = "9:16"
     gameplay_ratio: float = 0.6
     fullscreen_threshold: float = 0.5
     gameplay_zoom: float = 1.0
@@ -324,6 +325,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("clip.max_seconds above 180 will not be treated as a Short by YouTube")
     if c.layout not in {"auto", "stacked", "single", "blur"}:
         p.append(f"clip.layout must be auto, stacked, single or blur, got {c.layout!r}")
+    if c.aspect_ratio not in {"9:16", "1:1"}:
+        p.append(f"clip.aspect_ratio must be 9:16 or 1:1, got {c.aspect_ratio!r}")
     if not 0.2 <= c.gameplay_ratio <= 0.8:
         p.append(f"clip.gameplay_ratio must be between 0.2 and 0.8, got {c.gameplay_ratio}")
     if not 0 < c.fullscreen_threshold <= 1:

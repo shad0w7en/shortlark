@@ -88,7 +88,8 @@ def run_checks(cfg: Config, obs: ObsSession | None = None, check_youtube_online:
         if not snap.ok:
             add(Check("Facecam", FAIL, snap.error or "unknown error"))
         elif snap.facecam_visible:
-            layout = "single 9:16" if snap.coverage >= cfg.clip.fullscreen_threshold \
+            layout = f"single {cfg.clip.aspect_ratio}" if snap.coverage >= \
+                cfg.clip.fullscreen_threshold \
                 else "stacked"
             add(Check("Facecam", OK, f"{snap.describe()} -> {layout} layout"))
         else:

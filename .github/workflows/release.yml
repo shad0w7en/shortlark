@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.0.0 to build StreamClipper.exe and attach a zip to a GitHub Release.
+# Push a tag like v1.0.0 to build the Windows apps and attach a versioned ZIP.
 on:
   push:
     tags: ["v*"]
@@ -26,7 +26,7 @@ jobs:
       - name: Secret scan
         run: python scripts/secret_scan.py
 
-      # FFmpeg is NOT bundled (GPL). Users install it with 'StreamClipper.exe setup' (winget).
+      # FFmpeg is NOT bundled. Users install it separately from the dashboard or winget.
       - name: Build StreamClipper.exe (console)
         run: >
           pyinstaller --noconfirm --clean --onefile --console --name StreamClipper
@@ -36,6 +36,19 @@ jobs:
           --collect-all obsws_python
           --hidden-import winotify
           packaging/entry.py
+
+      - name: Build StreamClipperGUI.exe (desktop dashboard)
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name StreamClipperGUI
+          --collect-data stream_clipper
+          --collect-data googleapiclient
+          --collect-data tzdata
+          --collect-all obsws_python
+          --collect-all pystray
+          --collect-all PIL
+          --hidden-import winotify
+          --hidden-import tkinter
+          packaging/entry_gui.py
 
       - name: Build StreamClipperTray.exe (tray, no console)
         run: >
@@ -48,18 +61,29 @@ jobs:
           --hidden-import pystray._win32
           packaging/entry_tray.py
 
-      - name: Smoke test
+      - name: Smoke test frozen applications
+        shell: pwsh
         run: |
-          dist\StreamClipper.exe --version
-          dist\StreamClipper.exe config
+          .\dist\StreamClipper.exe --version
+          .\dist\StreamClipper.exe config
+          $pythonPath = $env:PATH
+          try {
+            $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+            .\dist\StreamClipperGUI.exe --smoke-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            $env:PATH = $pythonPath
+          }
 
       - name: Zip
         shell: pwsh
         run: |
           $name = "StreamClipper-${{ github.ref_name }}-windows"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item dist\StreamClipper.exe, dist\StreamClipperTray.exe $name
+          New-Item -ItemType Directory "$name\docs" | Out-Null
+          Copy-Item dist\StreamClipper.exe, dist\StreamClipperGUI.exe, dist\StreamClipperTray.exe $name
           Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml $name
+          Copy-Item docs\GETTING_STARTED_FOR_STREAMERS.md "$name\docs"
           Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
 
       - uses: softprops/action-gh-release@v2

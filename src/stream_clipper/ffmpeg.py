@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from stream_clipper.config import ClipConfig
-from stream_clipper.layout import OUT_H, OUT_W, LayoutPlan
+from stream_clipper.layout import LayoutPlan
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -135,21 +135,25 @@ def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None
     if plan.kind == "stacked":
         assert plan.gameplay and plan.facecam
         graph = (
-            f"[0:v]{plan.gameplay.as_crop()},scale={OUT_W}:{plan.top_h}:flags=lanczos,"
+            f"[0:v]{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
             f"setsar=1[top];"
-            f"[0:v]{plan.facecam.as_crop()},scale={OUT_W}:{plan.bottom_h}:flags=lanczos,"
+            f"[0:v]{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
             f"setsar=1[bot];"
             f"[top][bot]vstack=inputs=2"
         )
     elif plan.kind == "single":
         assert plan.single
-        graph = f"[0:v]{plan.single.as_crop()},scale={OUT_W}:{OUT_H}:flags=lanczos,setsar=1"
+        graph = (f"[0:v]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
+                 "flags=lanczos,setsar=1")
     elif plan.kind == "blur":
+        background_h = round(270 * plan.output_h / plan.output_w)
         graph = (
             f"[0:v]split=2[bgsrc][fgsrc];"
-            f"[bgsrc]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
-            f"boxblur=10:2,scale={OUT_W}:{OUT_H},setsar=1[bg];"
-            f"[fgsrc]scale={OUT_W}:-2:flags=lanczos,setsar=1[fg];"
+            f"[bgsrc]scale=270:{background_h}:force_original_aspect_ratio=increase,"
+            f"crop=270:{background_h},boxblur=10:2,"
+            f"scale={plan.output_w}:{plan.output_h},setsar=1[bg];"
+            f"[fgsrc]scale={plan.output_w}:{plan.output_h}:force_original_aspect_ratio=decrease,"
+            f"setsar=1[fg];"
             f"[bg][fg]overlay=(W-w)/2:(H-h)/2"
         )
     else:  # pragma: no cover

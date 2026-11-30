@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from stream_clipper.config import ClipConfig
 from stream_clipper.geometry import Box
-from stream_clipper.layout import panel_heights, plan_layout
+from stream_clipper.layout import output_dimensions, panel_heights, plan_layout
 from stream_clipper.obs import ObsSnapshot, take_snapshot
 
 
@@ -13,6 +13,9 @@ def snap_for(fake_obs, scene: str) -> ObsSnapshot:
 def test_panel_heights_60_40():
     assert panel_heights(0.6) == (1152, 768)
     assert sum(panel_heights(0.65)) == 1920
+    assert panel_heights(0.6, 1080) == (648, 432)
+    assert output_dimensions("9:16") == (1080, 1920)
+    assert output_dimensions("1:1") == (1080, 1080)
 
 
 def test_stacked_layout_crops(fake_obs):
@@ -67,6 +70,15 @@ def test_forced_layouts(fake_obs):
     s = snap_for(fake_obs, "Gameplay")
     assert plan_layout(s, 1920, 1080, ClipConfig(layout="blur")).kind == "blur"
     assert plan_layout(s, 1920, 1080, ClipConfig(layout="single")).kind == "single"
+
+
+def test_square_stacked_layout_uses_configured_split(fake_obs):
+    cfg = ClipConfig(aspect_ratio="1:1", gameplay_ratio=0.55)
+    p = plan_layout(snap_for(fake_obs, "Gameplay"), 1920, 1080, cfg)
+    assert p.kind == "stacked"
+    assert (p.output_w, p.output_h) == (1080, 1080)
+    assert (p.top_h, p.bottom_h) == (594, 486)
+    assert sum((p.top_h, p.bottom_h)) == p.output_h
 
 
 def test_threshold_is_configurable(fake_obs):

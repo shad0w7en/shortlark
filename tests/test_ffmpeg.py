@@ -77,13 +77,30 @@ def test_encode_layouts(tmp_path, replay_file, fake_obs, scene, kind):
     assert not list(tmp_path.glob("*.part"))
 
 
-def test_encode_blur_and_mixed_audio(tmp_path, replay_file):
+@pytest.mark.parametrize(("aspect_ratio", "dimensions"),
+                         [("9:16", (1080, 1920)), ("1:1", (1080, 1080))])
+def test_encode_blur_and_mixed_audio(tmp_path, replay_file, aspect_ratio, dimensions):
     ff, fp = tools()
     info = probe(fp, replay_file)
-    cfg = ClipConfig(layout="blur", audio_tracks=[], length_seconds=2)
+    cfg = ClipConfig(layout="blur", aspect_ratio=aspect_ratio, audio_tracks=[], length_seconds=2)
     out = encode(ff, replay_file, tmp_path / "blur.mp4", plan_layout(None, 1920, 1080, cfg),
                  cfg, info)
-    _check_output(fp, out, 2.0)
+    encoded = probe(fp, out)
+    assert (encoded.width, encoded.height) == dimensions
+    assert encoded.audio_streams == 1
+    assert abs(encoded.duration - 2.0) < 0.3
+
+
+def test_encode_square_output_preserves_audio(tmp_path, replay_file, fake_obs):
+    ff, fp = tools()
+    info = probe(fp, replay_file)
+    cfg = ClipConfig(aspect_ratio="1:1", gameplay_ratio=0.55)
+    snap = take_snapshot(lambda: fake_obs("Gameplay"), "Dslr")
+    plan = plan_layout(snap, info.width, info.height, cfg)
+    out = encode(ff, replay_file, tmp_path / "square.mp4", plan, cfg, info)
+    encoded = probe(fp, out)
+    assert (encoded.width, encoded.height) == (1080, 1080)
+    assert encoded.audio_streams == 1
 
 
 def test_scaled_recording(tmp_path, fake_obs):

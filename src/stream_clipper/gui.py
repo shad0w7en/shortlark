@@ -11,6 +11,8 @@ import argparse
 import io
 import os
 import queue
+import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -19,7 +21,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from stream_clipper import APP_NAME, __version__, paths
-from stream_clipper.config import Config, ConfigError, example_toml, load_config
+from stream_clipper.config import Config, ConfigError, example_toml, load_config, validate
 from stream_clipper.log import get_logger, setup_logging
 
 log = get_logger("gui")
@@ -250,6 +252,555 @@ class TrayApp:
             self._background(self._start)
         self.root.after(150, self._pump)
         self.root.mainloop()
+
+
+class DashboardApp:
+    """A small desktop dashboard for first-run setup and everyday controls."""
+
+    def __init__(self, root):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.tk, self.ttk = tk, ttk
+        self.root = root
+        self.root.title(f"{APP_NAME} - Setup and status")
+        self.root.geometry("790x800")
+        self.root.minsize(720, 700)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.config_path = paths.default_config_file()
+        self.engine = None
+        self._starting: threading.Event | None = None
+        self._oauth_override = False
+        self._ui: queue.Queue[Callable[[], None]] = queue.Queue()
+        self.status = tk.StringVar(value="Not watching")
+        self.queue_status = tk.StringVar(value="Upload queue: checking…")
+        self.host = tk.StringVar()
+        self.port = tk.StringVar()
+        self.password = tk.StringVar()
+        self.facecam = tk.StringVar()
+        self.replay_dir = tk.StringVar()
+        self.ffmpeg = tk.StringVar()
+        self.oauth_path = tk.StringVar()
+        self.aspect = tk.StringVar(value="9:16")
+        self.split = tk.DoubleVar(value=60)
+        self._build()
+        self._load_settings()
+        self._pump()
+        self._refresh_queue()
+
+    def _build(self) -> None:
+        tk, ttk = self.tk, self.ttk
+        outer = ttk.Frame(self.root, padding=16)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text="Stream Clipper", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(
+            outer,
+            text=("Save a replay in OBS to make a clip. OBS and your own Google Desktop OAuth "
+                  "setup are required. FFmpeg is installed separately and is never included."),
+            wraplength=740,
+        ).pack(anchor="w", pady=(3, 12))
+
+        settings = ttk.LabelFrame(outer, text="Setup and settings", padding=10)
+        settings.pack(fill="x")
+        settings.columnconfigure(1, weight=1)
+
+        def entry_row(row: int, label: str, variable, button: str | None = None,
+                      command=None, show: str | None = None,
+                      state: str = "normal") -> None:
+            ttk.Label(settings, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8),
+                                                 pady=4)
+            field = ttk.Entry(settings, textvariable=variable, show=show, state=state)
+            field.grid(row=row, column=1, sticky="ew", pady=4)
+            if button:
+                ttk.Button(settings, text=button, command=command).grid(
+                    row=row, column=2, padx=(8, 0), pady=4
+                )
+
+        entry_row(0, "OBS computer", self.host)
+        entry_row(1, "OBS WebSocket port", self.port)
+        entry_row(2, "OBS password (leave blank to keep saved password)", self.password,
+                  show="*")
+        entry_row(3, "Facecam source name in OBS", self.facecam)
+        entry_row(4, "Replay folder (blank follows OBS Recording Path)", self.replay_dir,
+                  "Browse…", self._browse_replay)
+        entry_row(5, "FFmpeg executable (blank searches common locations)", self.ffmpeg,
+                  "Browse…", self._browse_ffmpeg)
+        entry_row(6, "Google Desktop OAuth JSON", self.oauth_path, "Choose file…",
+                  self._browse_oauth, state="readonly")
+
+        layout = ttk.LabelFrame(outer, text="Video layout", padding=10)
+        layout.pack(fill="x", pady=(10, 0))
+        layout.columnconfigure(1, weight=1)
+        ttk.Label(layout, text="Output shape").grid(row=0, column=0, sticky="w")
+        ratio = ttk.Combobox(layout, textvariable=self.aspect, state="readonly",
+                             values=("9:16", "1:1"), width=10)
+        ratio.grid(row=0, column=1, sticky="w", padx=8)
+        ratio.bind("<<ComboboxSelected>>", lambda _event: self._draw_preview())
+        ttk.Label(layout, text="9:16 is the default for Shorts. Square videos may not be "
+                              "recognized as Shorts.").grid(row=1, column=0, columnspan=2,
+                                                            sticky="w", pady=(4, 8))
+        ttk.Label(layout, text="Gameplay on top (%)").grid(row=2, column=0, sticky="w")
+        scale = tk.Scale(layout, from_=20, to=80, orient="horizontal", resolution=1,
+                         variable=self.split, command=lambda _value: self._draw_preview(),
+                         showvalue=True)
+        scale.grid(row=2, column=1, sticky="ew", padx=8)
+        ttk.Label(layout, text="Applies to stacked clips only. Each panel is cropped to fill "
+                              "its shape; video is not stretched.").grid(
+            row=3, column=0, columnspan=2, sticky="w"
+        )
+        self.preview = tk.Canvas(layout, width=160, height=210, background="white",
+                                 highlightthickness=1, highlightbackground="#999")
+        self.preview.grid(row=0, column=2, rowspan=4, padx=(12, 0), sticky="n")
+
+        actions = ttk.Frame(outer)
+        actions.pack(fill="x", pady=(10, 4))
+        ttk.Button(actions, text="Save settings", command=self.save_settings).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Button(actions, text="Check setup", command=self.check_setup).pack(
+            side="left", padx=6
+        )
+        ttk.Button(actions, text="Log in to YouTube", command=self.youtube_login).pack(
+            side="left", padx=6
+        )
+        ttk.Button(actions, text="Install FFmpeg (winget)", command=self.install_ffmpeg).pack(
+            side="left", padx=6
+        )
+
+        controls = ttk.LabelFrame(outer, text="Watching and uploads", padding=10)
+        controls.pack(fill="x", pady=(8, 0))
+        self.watch_button = ttk.Button(controls, text="Start watching", command=self.toggle)
+        self.watch_button.pack(side="left", padx=(0, 8))
+        ttk.Button(controls, text="Open clips folder", command=self.open_clips).pack(
+            side="left", padx=8
+        )
+        ttk.Button(controls, text="View upload queue", command=self.show_queue).pack(
+            side="left", padx=8
+        )
+        ttk.Button(controls, text="Retry failed uploads", command=self.retry_failed).pack(
+            side="left", padx=8
+        )
+        ttk.Label(outer, textvariable=self.status, font=("Segoe UI", 10, "bold")).pack(
+            anchor="w", pady=(10, 2)
+        )
+        ttk.Label(outer, textvariable=self.queue_status).pack(anchor="w")
+        ttk.Label(outer, text=f"Settings and private login files are kept in {paths.app_dir()}",
+                  wraplength=740).pack(anchor="w", pady=(10, 0))
+        self._draw_preview()
+
+    def _load_settings(self) -> None:
+        try:
+            cfg = self._cfg()
+        except ConfigError as exc:
+            self._show_text("Settings need attention", str(exc))
+            cfg = Config()
+        self.host.set(cfg.obs.host)
+        self.port.set(str(cfg.obs.port))
+        self.facecam.set(cfg.obs.facecam_source)
+        self.replay_dir.set(cfg.paths.replay_dir)
+        self.ffmpeg.set(cfg.paths.ffmpeg)
+        self.aspect.set(cfg.clip.aspect_ratio)
+        self.split.set(cfg.clip.gameplay_ratio * 100)
+        secret = cfg.client_secret_path()
+        self.oauth_path.set(str(secret) if secret.is_file() else "")
+
+    def _draw_preview(self) -> None:
+        canvas = self.preview
+        canvas.delete("all")
+        is_square = self.aspect.get() == "1:1"
+        x0, y0 = (22, 38) if is_square else (48, 16)
+        width, height = (116, 116) if is_square else (68, 136)
+        y_split = y0 + height * self.split.get() / 100
+        canvas.create_rectangle(x0, y0, x0 + width, y_split, fill="#293b55", outline="")
+        canvas.create_rectangle(x0, y_split, x0 + width, y0 + height, fill="#d79c73",
+                                outline="")
+        canvas.create_rectangle(x0, y0, x0 + width, y0 + height, outline="#111", width=2)
+        canvas.create_text(x0 + width / 2, (y0 + y_split) / 2,
+                           text=f"Gameplay {self.split.get():.0f}%", fill="white")
+        canvas.create_text(x0 + width / 2, (y_split + y0 + height) / 2,
+                           text=f"Facecam {100 - self.split.get():.0f}%")
+        canvas.create_text(80, 190, text="Preview")
+
+    def _cfg(self) -> Config:
+        if self.config_path.is_file():
+            return load_config(self.config_path)
+        return load_config()
+
+    def _candidate(self) -> Config:
+        cfg = self._cfg()
+        try:
+            cfg.obs.host = self.host.get().strip()
+            cfg.obs.port = int(self.port.get().strip())
+            cfg.obs.facecam_source = self.facecam.get().strip()
+            cfg.paths.replay_dir = self.replay_dir.get().strip()
+            cfg.paths.ffmpeg = self.ffmpeg.get().strip()
+            cfg.clip.aspect_ratio = self.aspect.get()
+            cfg.clip.gameplay_ratio = self.split.get() / 100
+        except ValueError as exc:
+            raise ConfigError([f"OBS port must be a whole number: {exc}"]) from None
+        problems = validate(cfg)
+        if problems:
+            raise ConfigError(problems)
+        return cfg
+
+    def save_settings(self, show_message: bool = True) -> Config | None:
+        from stream_clipper.setup_wizard import write_env
+
+        try:
+            cfg = self._candidate()
+            updates = {
+                "STREAMCLIPPER_OBS_HOST": cfg.obs.host,
+                "STREAMCLIPPER_OBS_PORT": str(cfg.obs.port),
+                "STREAMCLIPPER_OBS_FACECAM_SOURCE": cfg.obs.facecam_source,
+                "STREAMCLIPPER_PATHS_REPLAY_DIR": cfg.paths.replay_dir,
+                "STREAMCLIPPER_PATHS_FFMPEG": cfg.paths.ffmpeg,
+                "STREAMCLIPPER_CLIP_ASPECT_RATIO": cfg.clip.aspect_ratio,
+                "STREAMCLIPPER_CLIP_GAMEPLAY_RATIO": f"{cfg.clip.gameplay_ratio:.2f}",
+            }
+            if self._oauth_override:
+                updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
+                    str(paths.default_client_secret())
+            if self.password.get():
+                updates["STREAMCLIPPER_OBS_PASSWORD"] = self.password.get()
+            write_env(updates)
+            self.password.set("")
+            if show_message:
+                self._show_info("Settings saved",
+                                f"Your settings were saved in {paths.app_dir()}.")
+            return self._cfg()
+        except (ConfigError, OSError) as exc:
+            self._show_error("Could not save settings", str(exc))
+            return None
+
+    def _browse_replay(self) -> None:
+        from tkinter import filedialog
+
+        folder = filedialog.askdirectory(parent=self.root, title="Choose the OBS replay folder")
+        if folder:
+            self.replay_dir.set(folder)
+
+    def _browse_ffmpeg(self) -> None:
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(parent=self.root, title="Choose FFmpeg",
+                                          filetypes=[("FFmpeg", "ffmpeg.exe"),
+                                                     ("All files", "*.*")])
+        if path:
+            self.ffmpeg.set(path)
+
+    def _browse_oauth(self) -> None:
+        from tkinter import filedialog
+
+        from stream_clipper.youtube import ClientSecretError, check_client_secret
+
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Choose your Google Desktop OAuth JSON",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        source = Path(path)
+        target = paths.default_client_secret()
+        try:
+            check_client_secret(source)
+            if source.resolve() != target.resolve():
+                shutil.copy2(source, target)
+                target.chmod(0o600)
+            self.oauth_path.set(str(target))
+            self._oauth_override = True
+            self._show_info("OAuth client ready", "A private copy was saved to your Windows "
+                            "app-data folder. It is not included in the release ZIP.")
+        except (ClientSecretError, OSError) as exc:
+            self._show_error("Could not use that OAuth file", str(exc))
+
+    def _show_info(self, title: str, text: str) -> None:
+        from tkinter import messagebox
+        messagebox.showinfo(title, text, parent=self.root)
+
+    def _show_error(self, title: str, text: str) -> None:
+        from tkinter import messagebox
+        messagebox.showerror(title, text, parent=self.root)
+
+    def _show_text(self, title: str, text: str) -> None:
+        def build() -> None:
+            from tkinter import scrolledtext, ttk
+
+            win = self.tk.Toplevel(self.root)
+            win.title(f"{APP_NAME} - {title}")
+            win.geometry("740x440")
+            box = scrolledtext.ScrolledText(win, wrap="word", font=("Segoe UI", 10))
+            box.insert("1.0", text)
+            box.configure(state="disabled")
+            box.pack(fill="both", expand=True, padx=10, pady=10)
+            ttk.Button(win, text="Close", command=win.destroy).pack(pady=(0, 10))
+            win.lift()
+        self._ui.put(build)
+
+    def _background(self, fn: Callable[[], None]) -> None:
+        threading.Thread(target=fn, daemon=True).start()
+
+    def _pump(self) -> None:
+        while True:
+            try:
+                fn = self._ui.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:
+                log.exception("Dashboard update failed")
+        self.root.after(150, self._pump)
+
+    def _set_status(self, text: str) -> None:
+        self._ui.put(lambda: self._apply_status(text))
+
+    def _apply_status(self, text: str) -> None:
+        self.status.set(text)
+        stopping = text == "Stopping…"
+        active = self.engine is not None or text in ("Starting…", "Waiting for OBS…",
+                                                      "Stopping…")
+        self.watch_button.configure(text="Stop watching" if active else "Start watching")
+        self.watch_button.configure(state="disabled" if stopping else "normal")
+
+    def toggle(self) -> None:
+        if self.engine is None and self._starting is not None \
+                and not self._starting.is_set() and self.status.get() in (
+                    "Starting…", "Waiting for OBS…"
+                ):
+            self._starting.set()
+            self._apply_status("Stopping…")
+            return
+        if self.engine is not None:
+            eng, self.engine = self.engine, None
+            self._apply_status("Stopping…")
+
+            def stop() -> None:
+                try:
+                    eng.stop()
+                except Exception as exc:
+                    log.exception("Could not stop the watcher cleanly")
+                    self._ui.put(lambda error=str(exc): self._show_error(
+                        "Could not stop watching", error
+                    ))
+                finally:
+                    self._set_status("Not watching")
+
+            self._background(stop)
+            return
+        if self.save_settings(show_message=False) is None:
+            return
+        self._starting = threading.Event()
+        self.status.set("Starting…")
+        self.watch_button.configure(text="Stop watching")
+        self._background(self._start)
+
+    def _start(self) -> None:
+        from stream_clipper.clipper import ClipError
+        from stream_clipper.engine import wait_for_engine
+
+        try:
+            cfg = self._cfg()
+            eng = wait_for_engine(cfg, self._starting,
+                                  on_wait=lambda _message: self._set_status("Waiting for OBS…"))
+            if eng is None:
+                self._set_status("Not watching")
+                return
+            eng.start()
+            self.engine = eng
+            self._set_status(f"Watching for replay saves in {eng.replay_dir}")
+        except (ConfigError, ClipError, OSError) as exc:
+            self.engine = None
+            self._set_status("Not watching")
+            self._ui.put(lambda error=str(exc): self._show_error(
+                "Could not start watching", error
+            ))
+
+    def check_setup(self) -> None:
+        if self.save_settings(show_message=False) is None:
+            return
+
+        def work() -> None:
+            from stream_clipper.doctor import print_report, run_checks
+
+            try:
+                cfg = self._cfg()
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    print_report(run_checks(cfg))
+                self._show_text("Setup check", buf.getvalue())
+            except (ConfigError, OSError) as exc:
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "Could not check setup", error
+                ))
+        self._background(work)
+
+    def youtube_login(self) -> None:
+        from stream_clipper.youtube import ClientSecretError, YouTubeError, login
+
+        if self.save_settings(show_message=False) is None:
+            return
+
+        def work() -> None:
+            cfg = self._cfg()
+            buf = io.StringIO()
+            try:
+                with redirect_stdout(buf):
+                    channel = login(cfg.client_secret_path(), cfg.token_path(),
+                                    cfg.youtube.expected_channel)
+                self._show_text("YouTube login complete",
+                                buf.getvalue() + f"\nSelected channel: {channel['title']}")
+                self._ui.put(self._refresh_queue)
+            except (ClientSecretError, YouTubeError, OSError, ValueError) as exc:
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "YouTube login did not finish", error
+                ))
+            except Exception as exc:
+                log.exception("Unexpected YouTube login failure")
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "YouTube login did not finish", error
+                ))
+        self._background(work)
+
+    def install_ffmpeg(self) -> None:
+        from tkinter import messagebox
+
+        from stream_clipper.ffmpeg import find_ffmpeg
+        from stream_clipper.setup_wizard import WINGET_CMD
+
+        if find_ffmpeg(self.ffmpeg.get().strip()):
+            self._show_info("FFmpeg is ready", "FFmpeg was found. Use Check setup for a full "
+                            "report.")
+            return
+        if not shutil.which("winget"):
+            self._show_error("FFmpeg not found", "Install FFmpeg separately from ffmpeg.org, "
+                             "then restart Stream Clipper or choose ffmpeg.exe above.")
+            return
+        if not messagebox.askyesno("Install FFmpeg", "Stream Clipper does not include FFmpeg. "
+                                   "Install it separately now using Windows winget?",
+                                   parent=self.root):
+            return
+
+        def work() -> None:
+            try:
+                result = subprocess.run(WINGET_CMD, check=False,
+                                        creationflags=0x08000000 if sys.platform == "win32" else 0)
+                if result.returncode != 0:
+                    self._ui.put(lambda: self._show_error("FFmpeg install failed",
+                                                          "winget did not complete successfully. "
+                                                          "Install FFmpeg manually, then check "
+                                                          "setup again."))
+                else:
+                    self._ui.put(lambda: self._show_info("FFmpeg installation finished",
+                                                          "Restart Stream Clipper, then select "
+                                                          "Check setup."))
+            except OSError as exc:
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "Could not start winget", error
+                ))
+        self._background(work)
+
+    def open_clips(self) -> None:
+        try:
+            if self.engine is not None:
+                folder = self.engine.output_dir
+            else:
+                cfg = self._cfg()
+                if cfg.paths.replay_dir:
+                    replay_dir = Path(cfg.paths.replay_dir)
+                else:
+                    from stream_clipper.obs import ObsError, ObsSession
+                    try:
+                        replay_dir = Path(ObsSession.from_config(cfg).record_directory())
+                    except ObsError as exc:
+                        raise OSError("Start OBS or choose a replay folder in Setup and "
+                                      "settings before opening the clips folder.") from exc
+                folder = cfg.output_dir_for(replay_dir)
+            folder.mkdir(parents=True, exist_ok=True)
+            open_path(folder)
+        except (ConfigError, OSError) as exc:
+            self._show_error("Could not open clips folder", str(exc))
+
+    def show_queue(self) -> None:
+        from stream_clipper.queue_db import UploadQueue
+
+        try:
+            q = UploadQueue(paths.queue_db())
+            try:
+                jobs = q.list()
+                lines = [f"#{j.id}  {j.status}  {j.title}\n    {j.clip_path}"
+                         for j in jobs]
+                counts = q.counts()
+                summary = (f"{counts['pending']} pending, {counts['uploading']} uploading, "
+                           f"{counts['done']} done, {counts['failed']} failed")
+                self._show_text("Upload queue", summary + "\n\n" +
+                                ("\n\n".join(lines) if lines else "The upload queue is empty."))
+            finally:
+                q.close()
+        except (OSError, sqlite3.Error) as exc:
+            self._show_error("Could not read upload queue", str(exc))
+
+    def retry_failed(self) -> None:
+        from stream_clipper.queue_db import UploadQueue
+
+        try:
+            q = UploadQueue(paths.queue_db())
+            try:
+                count = q.retry()
+            finally:
+                q.close()
+            if self.engine is not None:
+                self.engine.uploader.wake()
+            self._show_info("Upload queue", f"{count} failed upload(s) will be retried.")
+            self._refresh_queue()
+        except (OSError, sqlite3.Error) as exc:
+            self._show_error("Could not retry uploads", str(exc))
+
+    def _refresh_queue(self) -> None:
+        from stream_clipper.queue_db import UploadQueue
+
+        try:
+            q = UploadQueue(paths.queue_db())
+            try:
+                counts = q.counts()
+            finally:
+                q.close()
+            self.queue_status.set(
+                f"Upload queue: {counts['pending']} pending, {counts['uploading']} uploading, "
+                f"{counts['failed']} failed"
+            )
+        except (OSError, sqlite3.Error) as exc:
+            self.queue_status.set(f"Upload queue unavailable: {exc}")
+        self.root.after(5000, self._refresh_queue)
+
+    def close(self) -> None:
+        if self._starting is not None:
+            self._starting.set()
+        eng, self.engine = self.engine, None
+        if eng is not None:
+            self._background(eng.stop)
+        self.root.destroy()
+
+
+def gui_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="StreamClipperGUI")
+    parser.add_argument("--smoke-test", action="store_true",
+                        help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.smoke_test:
+        import tkinter as tk
+
+        from stream_clipper.config import Config, validate
+
+        if validate(Config()):
+            return 1
+        tk.Tcl()
+        return 0
+    import tkinter as tk
+
+    root = tk.Tk()
+    DashboardApp(root)
+    root.mainloop()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,7 +1,8 @@
 # Stream Clipper
 
-Press OBS's **Save Replay** hotkey during a stream, and a vertical **1080x1920 YouTube
-Short** is made and uploaded for you: gameplay on top, your facecam below.
+Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
+is made and queued for upload: gameplay on top, your facecam below. A Windows dashboard
+provides first-run setup, settings, setup checks, and upload status.
 
 - Finds your facecam in whatever scene is live: moved, mirrored, partly off-screen, inside
   groups or nested scenes. If the cam covers half the screen or more (a "Talking" scene),
@@ -21,11 +22,13 @@ for download, setup, and your first clip.
 
 ## Quick start (Windows)
 
-**Option A: the .exe (no Python needed).** If a release is available, download
-`StreamClipper-vX.Y.Z-windows.zip` from the Releases page and unzip it somewhere permanent
-(e.g. `C:\Tools\StreamClipper`). If there is no release zip yet, use Option B.
+**Windows release ZIP (no Python needed).** Download
+`StreamClipper-vX.Y.Z-windows.zip` from the [Releases page](https://github.com/shad0w7en/stream-clipper/releases),
+extract it somewhere permanent, and double-click `StreamClipperGUI.exe`. The dashboard guides
+you through OBS, your own Google Desktop OAuth JSON, layout settings, and setup checks. OBS,
+your own Google OAuth login, and separately installed FFmpeg are still required.
 
-**Option B: run from source (Python 3.11+ required).** Install Python from
+**Developer/source install (Python 3.11+ required).** Install Python from
 <https://www.python.org/downloads/windows/> and check that `py --version` reports 3.11 or
 newer. Get the source either by cloning with Git:
 ```powershell
@@ -71,6 +74,14 @@ Then, in either case:
 
 Running `stream-clipper` (or double-clicking `StreamClipper.exe`) with no arguments shows
 a menu.
+
+## Windows release (maintainers)
+
+The [release workflow](.github/workflows/release.yml) runs when a `v*` version tag is pushed.
+It builds `StreamClipperGUI.exe`, the CLI and tray executables, then publishes
+`StreamClipper-vX.Y.Z-windows.zip` with this guide. PyInstaller bundles the application and
+Python dependencies. FFmpeg and each streamer's OAuth files are not included. The executable
+is currently unsigned, so Windows SmartScreen may show a warning.
 
 ---
 
@@ -133,6 +144,7 @@ user. Secrets never go in the project folder.
 | `stream-clipper queue add FILE [--title T] [--scene S]` | Queue an existing video |
 | `stream-clipper queue clear [done\|failed\|pending\|all]` | Tidy the list (never deletes video files) |
 | `stream-clipper config` | Shows every setting and where it came from (password masked) |
+| `StreamClipperGUI.exe` | Windows setup dashboard, layout controls, setup check, watching and upload queue |
 | `stream-clipper tray` / `StreamClipperTray.exe` | Tray app |
 
 `--config PATH` goes before the command: `stream-clipper --config D:\sc.toml run`.
@@ -144,7 +156,9 @@ user. Secrets never go in the project folder.
 Settings come from (highest wins): **environment variables > `.env` > `config.toml` >
 defaults**. `config.toml` is read from the current folder, otherwise from
 `%APPDATA%\StreamClipper\config.toml`. `.env` is read from the current folder and
-`%APPDATA%\StreamClipper\.env`. Every key has an environment name
+`%APPDATA%\StreamClipper\.env`. The Windows dashboard saves its common settings in the
+app-data `.env`; Google OAuth files and tokens also stay in that per-user app-data folder.
+Every key has an environment name
 `STREAMCLIPPER_<SECTION>_<KEY>`, e.g. `STREAMCLIPPER_CLIP_GAMEPLAY_RATIO=0.65`. All problems
 are reported together. See [`config.example.toml`](config.example.toml).
 
@@ -166,6 +180,7 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `clip.length_seconds` | `0` | 0 = whole replay, otherwise the last N seconds |
 | `clip.max_seconds` | `180` | Shorts limit |
 | `clip.layout` | `auto` | `auto`, `stacked`, `single` or `blur` |
+| `clip.aspect_ratio` | `9:16` | `9:16` (Shorts default) or `1:1` (square; may not be recognized as a Short) |
 | `clip.gameplay_ratio` | `0.6` | Gameplay 1080x1152 on top, cam 1080x768 below |
 | `clip.fullscreen_threshold` | `0.5` | Cam covering this share of the canvas or more gives a single 9:16 crop |
 | `clip.gameplay_zoom` | `1.0` | Above 1 zooms the gameplay crop in |

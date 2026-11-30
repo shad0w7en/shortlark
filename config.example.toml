@@ -29,6 +29,7 @@ min_bytes = 262144         # smaller files are treated as broken
 length_seconds = 0         # 0 = use the whole replay; otherwise keep the last N seconds
 max_seconds = 180          # Shorts can be up to 3 minutes
 layout = "auto"            # auto | stacked | single | blur
+aspect_ratio = "9:16"      # 9:16 (Shorts default) | 1:1 (square; may not be recognized as a Short)
 gameplay_ratio = 0.6       # stacked: gameplay gets 60% of the height (1080x1152), cam 40%
 fullscreen_threshold = 0.5 # cam covering >= 50% of the canvas -> single 9:16 crop
 gameplay_zoom = 1.0        # >1 zooms the gameplay crop in

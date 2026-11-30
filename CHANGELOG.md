@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
-## [1.0.0] - 2026-11-30
+## [1.0.0] - 2026-12-01
 
 ### Added
 - **Replay watcher:** polls OBS's recording folder, ignores files that existed at startup,
@@ -39,8 +39,14 @@ versions follow SemVer.
   (`docs/PLATFORMS.md`).
 - pytest suite (fake OBS with real scene numbers, real FFmpeg runs, end-to-end pipeline),
   ruff, secret scanner, GitHub Actions CI on Windows and Linux, and a release workflow that
-  builds `StreamClipper.exe` and `StreamClipperTray.exe` with PyInstaller and attaches a zip
-  to a GitHub Release. FFmpeg is not bundled.
+  builds the CLI, desktop dashboard, and tray apps with PyInstaller and attaches a versioned
+  ZIP to a GitHub Release. FFmpeg is not bundled.
+- Windows desktop dashboard for OBS and YouTube setup, layout selection, replay watching,
+  setup checks, and upload queue actions.
+- Configurable 9:16 and 1:1 output canvases, with a preview and gameplay/facecam split
+  control. Existing 9:16 and 60/40 defaults are unchanged.
+- Versioned Windows release ZIP includes the dashboard executable and streamer guide.
+  FFmpeg and personal OAuth credentials remain outside the package.
 
 ### Notes
 - Google reversed the "unverified projects upload as private" rule on 2 Nov 2026. Uploads
