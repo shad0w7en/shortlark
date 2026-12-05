@@ -97,6 +97,7 @@ jobs:
       - name: Build ShortlarkCLI.exe (console)
         run: >
           pyinstaller --noconfirm --clean --onefile --console --name ShortlarkCLI
+          --icon src\stream_clipper\data\shortlark.ico
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
@@ -110,6 +111,7 @@ jobs:
       - name: Build Shortlark.exe (desktop dashboard)
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name Shortlark
+          --icon src\stream_clipper\data\shortlark.ico
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
@@ -126,6 +128,7 @@ jobs:
       - name: Build ShortlarkTray.exe (tray, no console)
         run: >
           pyinstaller --noconfirm --onefile --windowed --name ShortlarkTray
+          --icon src\stream_clipper\data\shortlark.ico
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
           --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
@@ -176,8 +179,15 @@ jobs:
           $iscc = Get-ChildItem ${env:ProgramFiles(x86)}, $env:ProgramFiles -Filter ISCC.exe `
             -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found." }
-          & $iscc.FullName "/DAppVersion=$env:APP_VERSION" packaging\Shortlark.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "::notice::Inno Setup compiler: $($iscc.FullName) $($iscc.VersionInfo.ProductVersion)"
+          $output = & $iscc.FullName "/DAppVersion=$env:APP_VERSION" packaging\Shortlark.iss 2>&1
+          $code = $LASTEXITCODE
+          $output | Write-Output
+          if ($code -ne 0) {
+            # Annotations are visible without signing in, unlike the full log.
+            $output | Select-Object -Last 12 | ForEach-Object { "::error::$_" }
+            exit $code
+          }
 
       - name: Publish the GitHub Release (tags only)
         if: github.ref_type == 'tag'
