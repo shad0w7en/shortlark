@@ -291,6 +291,11 @@ async function settings() {
   const obsMessage = h("span", { role: "status" });
   const signInMessage = h("span", { role: "status", class: "muted" });
   const ytdlpMessage = h("span", { role: "status" });
+  const signInButton = (scheduler, label) => h("button", { onclick: async () => {
+    const r = await api.sign_in(scheduler); if (!r.started) { toast(r.message); return; }
+    signInMessage.className = "muted"; signInMessage.textContent = "Finish signing in in your browser…";
+    const end = await follow("sign_in", () => {});
+    signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, label);
 
   function values() {
     const v = {};
@@ -348,11 +353,9 @@ async function settings() {
         h("p", {}, s.oauth_saved ? "Your Google client file is saved." : "No Google client file yet."),
         h("div", { class: "row" },
           h("button", { onclick: async () => { const r = await api.choose_google_file(false); if (r.message) toast(r.message); } }, "Choose Google client file"),
-          h("button", { onclick: async () => {
-            const r = await api.sign_in(s.scheduler_oauth_saved); if (!r.started) { toast(r.message); return; }
-            signInMessage.textContent = "Finish signing in in your browser…";
-            const end = await follow("sign_in", () => {});
-            signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, "Sign in to YouTube")),
+          signInButton(false, s.scheduler_oauth_saved ? "Sign in for uploads" : "Sign in to YouTube"),
+          s.scheduler_oauth_saved ? signInButton(true, "Sign in for scheduling") : null),
+        s.scheduler_oauth_saved ? h("p", { class: "muted small" }, "Scheduling uses its own Google project, so it has its own sign-in.") : null,
         signInMessage),
       h("section", { class: "card" }, h("h2", {}, "OBS and clips"),
         h("div", { class: "row" }, field("OBS host", text("host")), field("Port", text("port", { type: "number" }))),
