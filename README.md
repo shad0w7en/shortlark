@@ -146,13 +146,15 @@ when this version first makes API calls; it cannot recover earlier usage or coun
 apps using the same Google Cloud project. For authoritative project-wide usage, check the
 YouTube Data API v3 quota page in Google Cloud Console.
 
-Transcript lookup tries yt-dlp first, without cookies, then falls back to the official
-YouTube Data API if yt-dlp has no usable transcript. yt-dlp is spaced at least 20 seconds
-apart and transient failures use persisted exponential backoff from 20 seconds up to one
-hour. A run stops making yt-dlp requests after a 429. Shorts with no captions are retried
-three times after the first attempt, then moved to manual review instead of being retried
-automatically. Per-Short job state and event history live in
-`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with
+Transcript lookup tries yt-dlp first (subtitles only, no cookies, only the original-language
+auto caption, never a machine translation), then the official YouTube Data API. The order is
+set by `youtube.shorts_transcript_sources`. yt-dlp requests are at least 20 seconds apart,
+even across runs. An HTTP 429 or a "confirm you're not a bot" check stops yt-dlp for 1 hour,
+doubling while it repeats (up to 24 hours). API caption lookups cost about 250 units per
+video, so they stop once the app's own count for the day would leave less than 1,000 units
+for scheduling. Found transcripts are saved and never fetched again. Per-Short job state,
+transcripts, generated text, attempts, next retry time and event history live in
+`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with `stream-clipper shorts list`,
 `stream-clipper schedule-shorts --history [VIDEO_ID]` or the dashboard's **View job history**
 button. The dashboard history viewer is read-only and does not contact YouTube.
 
@@ -175,6 +177,10 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 | `stream-clipper sources` | Lists sources in the live scene with their positions and marks your facecam |
 | `stream-clipper youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
 | `stream-clipper schedule-shorts [--apply] [--max-videos N] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history |
+| `stream-clipper shorts list [--status S]` | Every Short in the scheduler queue: status, attempts, next try, publish time, last error |
+| `stream-clipper shorts retry VIDEO_ID... \| --all` | Retry waiting or failed Shorts now (skips backoff and the attempt limit) |
+| `stream-clipper shorts skip VIDEO_ID` / `shorts remove VIDEO_ID` | Leave a Short alone / forget it and its history |
+| `stream-clipper shorts automation on [--time HH:MM] \| off \| status` | Daily automatic scheduling with Windows Task Scheduler |
 | `stream-clipper clip FILE [--no-obs] [--upload/--no-upload] [--output DIR]` | Make a Short from any file |
 | `stream-clipper queue list [--status S]` | Show uploads |
 | `stream-clipper queue retry [ID] [--now]` | Retry failed uploads (`--now` also lifts limit/login pauses) |
@@ -247,21 +253,41 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `youtube.scheduler_token_file` | `""` | Separate scheduler token; defaults to `%APPDATA%\StreamClipper\shorts-scheduler-token.json` when the scheduler client is configured |
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
-| `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB) |
+| `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB, plus `failures.log` for Shorts needing review). Keys, tokens and passwords are removed from logs. |
 
 ### Retitle and schedule Shorts
 
 The independent `schedule-shorts` job checks only **unlisted** videos on your selected
 channel, uploaded after `youtube.shorts_cutoff_date`, no longer than 180 seconds, and
-portrait or square. Private videos are never candidates. It tries yt-dlp without cookies
-first and falls back to the YouTube Data API for captions. If neither source has a ready
-caption, the job is retried three times after the first attempt, then left in manual review.
-yt-dlp is paced and uses persistent exponential backoff after transient failures.
+portrait or square. Private videos are never candidates, and a video is never updated twice:
+once it is private with a publish time it is no longer eligible.
+
+**Order of work.** New Shorts that were never tried go first, oldest first. Then Shorts whose
+text is ready, then manual retries, and automatic retries last, only after their wait has
+passed. The channel is checked for new uploads again before each retry, so a waiting or failed
+video never blocks others.
+
+**Retries.** A failed attempt (network or server error, an invalid AI reply) is retried after
+60 seconds, then 120, 240 and so on (plus up to 25% random jitter, at most 6 hours, longer if
+a `Retry-After` says so). After `youtube.shorts_max_attempts` (3) attempts it goes to **needs
+manual review**. Rate limits, quota limits and captions that are not ready yet do not count as
+attempts: the video just waits. If captions are still missing `shorts_caption_wait_hours` (48)
+after upload, or YouTube refuses an update permanently, it goes to manual review straight away.
+Each Short in review is written to `%APPDATA%\StreamClipper\logs\failures.log` with its title,
+link and every error, and Windows shows a notification.
+
+**Manual retry.** `stream-clipper shorts retry VIDEO_ID` (or `--all`) retries any waiting or
+failed Short on the next run without waiting for its backoff or the attempt limit. It runs
+after new Shorts and still respects the 20-second yt-dlp gap, any yt-dlp cooldown and the API
+quota; the run prints why it has to wait. `shorts skip` leaves a Short alone (undo with
+`shorts retry`); `shorts remove` forgets it, and a still-eligible Short is then found again as
+new.
+
 The run summary reports per-video lookup counts for both sources and any API limit reason or
 yt-dlp HTTP 429. These are video lookups, not individual HTTP request counts; YouTube does not
 publish a fixed yt-dlp request allowance or return an exact remaining API quota in these errors.
-The scheduler queue prioritizes unseen videos so retries cannot starve the rest of the channel;
-`schedule-shorts --history [VIDEO_ID]` shows job states and per-video events.
+`schedule-shorts --history [VIDEO_ID]` shows per-video events. Only one scheduler run can
+happen at a time (app, command line or daily task); a second one stops with a message.
 
 The transcript is sent to the configured AI provider to generate a title (under 90 characters)
 and a short, transcript-grounded description with hashtags. The prompt treats transcript text
@@ -280,8 +306,11 @@ video settings. It starts no earlier than the next day, uses Asia/Kolkata, defau
 Each run discovers all eligible videos and processes up to 10 due jobs by default, continuing
 in later runs until the queue is complete. One failed item is logged and does not stop the
 rest. `--max-videos N` or `youtube.shorts_max_videos` changes the per-run cap; `0` means
-unlimited. If YouTube's API quota or rate limit is reached, remaining API writes are deferred
-to a later run. The regular uploader/clip hotkey path remains separate.
+unlimited. Each Short is scheduled as soon as its text is ready, so a stopped run loses
+nothing. If YouTube's API quota or rate limit is reached, remaining API writes are deferred
+to a later run. If the AI key, model or account is wrong (for example no credits left), the
+run stops before touching any Short and tells you what to fix; the configured model is
+checked once per run. The regular uploader/clip hotkey path remains separate.
 
 Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 
@@ -292,6 +321,9 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | `youtube.shorts_window_enabled` | `true` | Set `false` to remove the daily time window |
 | `youtube.shorts_window_start` / `shorts_window_end` | `10:00` / `22:00` | Asia/Kolkata scheduling window |
 | `youtube.shorts_gap_hours` | `2.0` | Minimum gap between scheduled Shorts |
+| `youtube.shorts_transcript_sources` | `["yt-dlp", "youtube_api"]` | Transcript sources, in the order to try them; leave one out to turn it off |
+| `youtube.shorts_max_attempts` | `3` | Failed attempts (limits and missing captions not counted) before manual review |
+| `youtube.shorts_caption_wait_hours` | `48` | Send a Short to manual review if captions are still missing this long after upload |
 | `youtube.ai_provider` | `gemini` | `gemini`, `claude` or `gpt` |
 | `youtube.ai_model` | `gemini-3.5-flash-lite` | Provider model ID |
 | `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\StreamClipper\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
@@ -339,28 +371,21 @@ Official references checked for this feature: [YouTube upload/audit guidance](ht
 and [Gemini models/pricing](https://ai.google.dev/gemini-api/docs/models) /
 [pricing](https://ai.google.dev/gemini-api/docs/pricing).
 
-After you have reviewed a preview and want unattended changes, create a Windows Task Scheduler
-task to run daily. In PowerShell, use the matching command from the folder containing the app
-executable. For the portable Windows release:
+After you have reviewed a preview and want unattended changes, turn on daily automation:
 
 ```powershell
-$exe = (Resolve-Path .\StreamClipper.exe).Path
-$action = "`"$exe`" schedule-shorts --apply"
-schtasks /Create /SC DAILY /ST 09:00 /TN "StreamClipper Shorts" /TR $action /F /IT
+stream-clipper shorts automation on            # or: StreamClipper.exe shorts automation on
+stream-clipper shorts automation on --time 08:30
+stream-clipper shorts automation off
 ```
 
-For a source install, use the virtual-environment Python in the action:
-
-```powershell
-$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
-$action = "`"$python`" -m stream_clipper schedule-shorts --apply"
-schtasks /Create /SC DAILY /ST 09:00 /TN "StreamClipper Shorts" /TR $action /F /IT
-```
-
-Run the preview manually first; the scheduled `--apply` command changes YouTube. The task runs
-at the Windows account's local 09:00 and uses the app's rotating log at
-`%APPDATA%\StreamClipper\logs\stream-clipper.log`. To remove the task, run
-`schtasks /Delete /TN "StreamClipper Shorts" /F`.
+This creates a Windows Task Scheduler task, "StreamClipper Shorts", that runs
+`schedule-shorts --apply` every day at 09:00 (or the time you give) as your Windows user. If the
+PC was off or asleep at that time, it runs as soon as it can; it never starts a second copy
+while one is running. Nothing on YouTube changes automatically until you turn this on. Keep the
+app folder in the same place, and sign in to Windows; the task writes to the app's rotating log
+at `%APPDATA%\StreamClipper\logs\stream-clipper.log` and notifies you of failures, an expired
+YouTube sign-in and Shorts that need review.
 
 ### How the layout is chosen
 

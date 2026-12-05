@@ -101,9 +101,23 @@ publishing schedule. The regular clip-upload flow does not require an AI key.
 
 The default schedule starts the next day, spaces Shorts two hours apart, and uses a
 10:00-22:00 Asia/Kolkata window. The tab lets you change the cutoff, window, gap, and maximum
-videos per run (`0` means unlimited). For daily automation, use the Task Scheduler instructions
-in the project README; keep the app folder in the same place and make sure your Windows account
-is signed in when the task runs.
+videos per run (`0` means unlimited).
+
+**Daily automation.** When the preview looks right, open a terminal in the app folder and run
+`StreamClipper.exe shorts automation on`. Every day at 09:00 (or as soon as your PC is on, if
+it was off then) Stream Clipper schedules new unlisted Shorts by itself. Turn it off again with
+`StreamClipper.exe shorts automation off`. Keep the app folder in the same place.
+
+**If a Short needs review.** Windows shows a notification. Run
+`StreamClipper.exe shorts list --status manual_review` to see why (the reason is in plain
+English), fix it if needed, then `StreamClipper.exe shorts retry VIDEO_ID` (or `--all`). The
+full history of each one is in `%APPDATA%\StreamClipper\logs\failures.log`. Common reasons:
+
+- *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has
+  no speech. Set a title yourself in YouTube Studio, then `shorts skip VIDEO_ID`.
+- *3 of 3 attempts used*: something kept failing (network, AI reply). Retry it.
+- *Shorts scheduler needs attention*: your AI key, model or credits need fixing. No video was
+  changed; fix it in the scheduler settings and run again.
 
 ## 6. Check and start
 

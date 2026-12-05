@@ -3,6 +3,40 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
+## [Unreleased]
+
+### Added
+- `stream-clipper shorts list | retry | skip | remove` to see and manage every Short in the
+  scheduler queue. Manual retry (one, several or `--all`) skips the backoff wait and attempt
+  limit, runs after new Shorts and explains any wait.
+- `stream-clipper shorts automation on | off | status`: a daily Windows task that catches up
+  after a missed run and never runs twice at once.
+- Notifications for scheduler failures, expired YouTube sign-in and Shorts that need review.
+- `logs\failures.log` with the title, link and full error history of each Short in review.
+- Settings `shorts_transcript_sources`, `shorts_max_attempts` and `shorts_caption_wait_hours`.
+
+### Changed
+- Retries: at most 3 counted attempts, backoff from 60 seconds doubling with jitter up to 6
+  hours (honouring Retry-After), then manual review. Rate limits, quota and captions not ready
+  do not count. Captions missing 48 hours after upload, permanent errors and unconfirmed
+  updates go straight to review. Existing retry counts are reset once on upgrade.
+- yt-dlp cools down for at least 1 hour after HTTP 429 or a bot check, longer if repeated.
+- New Shorts always go first; uploads are re-checked before each retry.
+- Transcripts are saved and not fetched again; YouTube API caption lookups stop before using
+  the quota needed for scheduling.
+- The AI model is checked before use. A bad key, unknown model or empty account stops the run
+  without touching any Short. Devanagari titles are rejected (Hinglish uses Roman letters).
+- Each Short is scheduled as soon as its text is ready; only one scheduler run at a time.
+- Keys, tokens, passwords and authorization headers are removed from all logs.
+
+### Fixed
+- YouTube API captions were never used: the `ASR` track kind is now matched in any case.
+- yt-dlp could fetch a machine translation instead of the original speech (and hit YouTube's
+  stricter limit for translations); only the original-language caption is requested now.
+- A video that kept failing could be retried forever.
+- Quota errors in the scheduler said "Uploads will resume"; they now say when scheduling
+  can continue.
+
 ## [1.1.5] - 2026-12-06
 
 ### Added
