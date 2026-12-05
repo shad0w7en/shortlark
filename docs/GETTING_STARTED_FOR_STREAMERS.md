@@ -1,5 +1,7 @@
 # Shortlark: getting started for streamers
 
+Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w)
+
 Shortlark watches for OBS replay saves, makes a clip, and adds it to the YouTube
 upload queue. New clips are **unlisted by default**. (Shortlark used to be called Stream
 Clipper; if you used it before, your settings carry over.)
@@ -39,17 +41,34 @@ Leave OBS open while Shortlark is watching.
 The first time you open Shortlark, a setup wizard opens by itself. It takes about 10
 minutes. You can close it and come back with **Settings > Run setup again**.
 
+![The setup wizard's welcome step](images/wizard-1-welcome.png)
+
 1. **Connect OBS:** type the port and password from OBS's WebSocket settings and the exact
    name of your camera source, then press **Test connection**.
+
+   ![Wizard step: connect OBS](images/wizard-2-obs.png)
+
 2. **Your Google project:** follow the four steps on screen (details in section 4), then
    press **Choose the downloaded file** and pick the JSON file Google gave you.
+
+   ![Wizard step: your Google project](images/wizard-3-google.png)
+
 3. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
    and then the channel your Shorts are on. If Google says the app is not verified, press
    **Advanced > Go to (unsafe)**: it is your own project.
+
+   ![Wizard step: sign in to YouTube](images/wizard-4-youtube.png)
+
 4. **Your AI key:** pick a provider (Gemini has a free tier; get a key at
    aistudio.google.com), paste your key and press **Test key**.
+
+   ![Wizard step: your AI key](images/wizard-5-ai.png)
+
 5. **When Shorts go public:** the times of day and hours between Shorts, and whether to
    schedule new Shorts automatically every day.
+
+   ![Wizard step: when Shorts go public](images/wizard-6-schedule.png)
+
 6. Press **Finish**.
 
 Your keys, password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
@@ -83,6 +102,8 @@ For more detail, see [YouTube setup in the README](../README.md#youtube-setup).
 Shortlark finds your unlisted Shorts, reads their captions, asks your AI for a title and
 description, and schedules them to go public at good times.
 
+![The Dashboard: automatic scheduling, sign-in, what is scheduled and recent activity](images/dashboard.png)
+
 - **Dashboard > Preview next run** shows what it would do without changing anything on
   YouTube. The preview sends caption text to your AI provider.
 - **Dashboard > Run now** does it for real. It asks you first.
@@ -91,6 +112,8 @@ description, and schedules them to go public at good times.
 - **Upcoming schedule** lists when each Short goes public, with a link to it in YouTube
   Studio, where you can still change anything.
 
+![Upcoming schedule: when each Short goes public](images/upcoming-schedule.png)
+
 The default schedule spaces Shorts two hours apart between 10:00 and 22:00 India time,
 starting the next day. Change it in **Settings > When Shorts go public**. **Most Shorts per
 run** `0` means all of them.
@@ -98,6 +121,9 @@ run** `0` means all of them.
 **If a Short needs review**, Windows shows a notification and the **Needs review** page
 explains what happened and what to do. Press **Retry**, **Retry all**, or **Skip** (for a
 Short you will title yourself). Common reasons:
+
+![Needs review: what happened to each Short and what to do](images/needs-review.png)
+
 
 - *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has
   no speech. Set a title yourself in YouTube Studio, then press **Skip**.
@@ -110,6 +136,9 @@ Short you will title yourself). Common reasons:
 1. In **Settings > OBS and clips**, check the replay folder (leave it empty to use OBS's),
    the shape (**Tall 9:16** or **Square 1:1**) and the gameplay share (60% by default), then
    press **Save**. **Run setup check** tests OBS, FFmpeg, your Google file and sign-in.
+
+   ![Settings](images/settings.png)
+
 2. On the Dashboard, press **Start** on the **Clipper** card. The tray icon
    (`ShortlarkTray.exe`) can also watch OBS while the window is closed.
 3. During your stream, press the OBS **Save Replay** hotkey. A notification appears when the
@@ -119,7 +148,13 @@ The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 
 square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay
 folder unless you set another output folder.
 
+Shortlark follows your Windows light or dark setting; choose one in **Settings > Appearance**.
+
+![The Dashboard in dark mode](images/dashboard-dark.png)
+
 ## Troubleshooting
+
+![Logs: plain sentences, a problems filter and Copy for help](images/logs.png)
 
 - **Something went wrong and you need help:** open **Logs**, press **Copy for help** and
   paste it in a message to whoever is helping you. Keys and passwords are never in the logs.
@@ -131,6 +166,9 @@ folder unless you set another output folder.
 - **Captions stopped downloading for every Short:** YouTube may have changed something. Press
   **Settings > Caption downloader > Check for update**. If a new version causes trouble,
   press **Use built-in version**.
+
+  ![Settings: Caption downloader (yt-dlp)](images/settings-caption-downloader.png)
+
 - **YouTube sign-in expired:** press **Sign in to YouTube** in Settings (see section 4).
 - **The app opens a plain, older-looking window:** Microsoft Edge WebView2 is missing (rare
   on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from

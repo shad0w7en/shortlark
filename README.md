@@ -1,5 +1,7 @@
 # Shortlark
 
+Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w)
+
 *Formerly Stream Clipper. Your settings and data stay in `%APPDATA%\StreamClipper`.*
 
 Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
@@ -497,8 +499,8 @@ queued upload with a fake YouTube client. Logging handlers are removed after eve
 **Releasing:** bump `version` in `pyproject.toml` and `src/stream_clipper/__init__.py`,
 update `CHANGELOG.md`, then push a tag:
 ```bash
-git tag v1.1.5
-git push origin v1.1.5
+git tag v1.2.0
+git push origin v1.2.0
 ```
 GitHub Actions builds the GUI, CLI, and tray executables with PyInstaller, bundles FFmpeg,
 and attaches a portable ZIP and Windows installer to a GitHub Release.
@@ -513,11 +515,11 @@ git init -b main                      # skip if the folder already has .git
 python scripts/secret_scan.py         # must say "nothing found"
 git add .
 git status                            # check: no client_secret*.json, token.json or .env
-git commit -m "Shortlark 1.1.5"
+git commit -m "Shortlark 1.2.0"
 git remote add origin https://github.com/shad0w7en/stream-clipper.git
 git push -u origin main
-git tag v1.1.5
-git push origin v1.1.5                # builds the .exe release
+git tag v1.2.0
+git push origin v1.2.0                # builds the .exe release
 ```
 
 Optional: block secret commits locally with a pre-commit hook:
