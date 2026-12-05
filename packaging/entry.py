@@ -1,4 +1,4 @@
-"""PyInstaller entry point for StreamClipper.exe (console)."""
+"""PyInstaller entry point for ShortlarkCLI.exe (console)."""
 
 import multiprocessing
 

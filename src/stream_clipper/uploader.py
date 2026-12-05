@@ -5,7 +5,7 @@ Error handling:
              midnight Pacific; channel limit: limit_pause_hours) and resume by themselves.
              The job keeps its attempt count (it wasn't the job's fault).
   AUTH       pause all uploads and notify; resumes when the login is renewed
-             (stream-clipper youtube-login) - detected via the token file changing.
+             (shortlark youtube-login) - detected via the token file changing.
   TRANSIENT  retry this job with exponential backoff: 60s, 120s, ... capped at 6h, until
              youtube.max_attempts, then failed.
   PERMANENT  mark failed immediately (e.g. invalid title, file deleted).
@@ -92,7 +92,7 @@ class UploadWorker:
                 self.queue.set_state(KEY_AUTH_PAUSED, None)
                 self._client = None
             else:
-                return "waiting for YouTube login (run: stream-clipper youtube-login)"
+                return "waiting for YouTube login (run: shortlark youtube-login)"
         until = self.queue.get_state(KEY_LIMIT_UNTIL)
         if until and float(until) > now:
             mins = (float(until) - now) / 60

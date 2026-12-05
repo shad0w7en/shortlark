@@ -9,7 +9,7 @@ description = "Turn OBS replay-buffer saves into vertical YouTube Shorts automat
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Stream Clipper contributors" }]
+authors = [{ name = "Shortlark contributors" }]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: Microsoft :: Windows",
@@ -33,9 +33,12 @@ captions = ["faster-whisper>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6", "pyinstaller>=6.5"]
 
 [project.scripts]
-stream-clipper = "stream_clipper.cli:main"
+shortlark = "stream_clipper.cli:main"
+stream-clipper = "stream_clipper.cli:main"  # old name, kept working
 
 [project.gui-scripts]
+shortlark-tray = "stream_clipper.gui:main"
+shortlark-gui = "stream_clipper.gui:gui_main"
 stream-clipper-tray = "stream_clipper.gui:main"
 stream-clipper-gui = "stream_clipper.gui:gui_main"
 

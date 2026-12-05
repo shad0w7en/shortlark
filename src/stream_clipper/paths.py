@@ -1,4 +1,4 @@
-"""Where Stream Clipper keeps its per-user files.
+"""Where Shortlark keeps its per-user files.
 
 Secrets (client_secret.json, token.json, .env) live in the app folder, never in the repo:
   Windows: %APPDATA%\\StreamClipper

@@ -52,7 +52,7 @@ def test_root_example_config_matches_packaged_one():
 
 
 def test_windows_installer_paths_resolve_from_repository_root():
-    script = ROOT / "packaging" / "StreamClipper.iss"
+    script = ROOT / "packaging" / "Shortlark.iss"
     setup = {}
     for line in script.read_text().splitlines():
         if line == "[Tasks]":
@@ -63,3 +63,21 @@ def test_windows_installer_paths_resolve_from_repository_root():
 
     assert (script.parent / setup["LicenseFile"]).resolve() == (ROOT / "LICENSE").resolve()
     assert (script.parent / setup["OutputDir"]).resolve() == ROOT.resolve()
+
+
+def test_installer_ships_what_the_release_builds_and_removes_old_names():
+    import re
+    import tomllib
+
+    script = (ROOT / "packaging" / "Shortlark.iss").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    built = set(re.findall(r"--name (\w+)", workflow))
+    shipped = set(re.findall(r'Source: "\.\.\\dist\\(\w+)\.exe"', script))
+    assert shipped == built == {"Shortlark", "ShortlarkCLI", "ShortlarkTray"}
+    assert "AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}" in script  # upgrades in place
+    for old in ("StreamClipperGUI.exe", "StreamClipper.exe", "StreamClipperTray.exe",
+                "Stream Clipper.lnk"):
+        assert old in script.split("[InstallDelete]")[1].split("[Files]")[0]
+
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+    assert scripts["shortlark"] == scripts["stream-clipper"] == "stream_clipper.cli:main"

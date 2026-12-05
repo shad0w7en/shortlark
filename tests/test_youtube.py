@@ -128,7 +128,7 @@ def test_load_credentials_without_token(tmp_path):
     with pytest.raises(yt.YouTubeError) as ei:
         yt.load_credentials(
             tmp_path / "token.json",
-            login_command="stream-clipper youtube-login --scheduler",
+            login_command="shortlark youtube-login --scheduler",
         )
     assert ei.value.kind == AUTH and "youtube-login" in str(ei.value)
     assert "--scheduler" in str(ei.value)

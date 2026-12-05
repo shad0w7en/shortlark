@@ -21,8 +21,8 @@ QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
 
 
 def scheduler_login_command(cfg: Config) -> str:
-    return ("stream-clipper youtube-login --scheduler"
-            if cfg.scheduler_uses_separate_project else "stream-clipper youtube-login")
+    return ("shortlark youtube-login --scheduler"
+            if cfg.scheduler_uses_separate_project else "shortlark youtube-login")
 
 
 def run_scheduler(
@@ -62,7 +62,7 @@ def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier) -
         if exc.kind == youtube.AUTH:
             message = f"YouTube sign-in problem: {exc}"
             notifier.notify("YouTube sign-in expired",
-                            "Sign in to YouTube again in Stream Clipper. Shorts scheduling "
+                            "Sign in to YouTube again in Shortlark. Shorts scheduling "
                             "is paused until you do.")
         elif exc.reason in QUOTA_REASONS:
             resume = shorts_scheduler._local(shorts_scheduler.next_pacific_midnight(time.time()))
@@ -88,7 +88,7 @@ def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier) -
         count = len(result.review_ids)
         notifier.notify(
             f"{count} Short{'s' if count != 1 else ''} need{'' if count != 1 else 's'} review",
-            "Open Stream Clipper, or run: stream-clipper shorts list --status manual_review",
+            "Open Shortlark, or run: shortlark shorts list --status manual_review",
         )
     log.info("step=run Shorts scheduler finished.")
     return 1 if result.failed else 0

@@ -22,7 +22,7 @@ from xml.sax.saxutils import escape
 
 from stream_clipper import paths
 
-TASK_NAME = "StreamClipper Shorts"
+TASK_NAME = "Shortlark Shorts"
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -33,7 +33,7 @@ class AutomationError(Exception):
 def task_command() -> tuple[str, str]:
     """The program and arguments the daily task runs."""
     if getattr(sys, "frozen", False):  # installed app: use the command-line exe beside it
-        return str(Path(sys.executable).with_name("StreamClipper.exe")), \
+        return str(Path(sys.executable).with_name("ShortlarkCLI.exe")), \
             "schedule-shorts --apply"
     return sys.executable, "-m stream_clipper schedule-shorts --apply"
 
@@ -45,7 +45,7 @@ def task_xml(command: str, arguments: str, start_time: str, working_dir: str,
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Stream Clipper: schedule new unlisted YouTube Shorts.</Description>
+    <Description>Shortlark: schedule new unlisted YouTube Shorts.</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>

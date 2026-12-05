@@ -68,7 +68,7 @@ class Clipper:
         self.queue = queue
         ff = find_ffmpeg(cfg.paths.ffmpeg)
         if ff is None:
-            raise ClipError("FFmpeg was not found. Run 'stream-clipper setup' to install it "
+            raise ClipError("FFmpeg was not found. Run 'shortlark setup' to install it "
                             "(winget install Gyan.FFmpeg), or set paths.ffmpeg.")
         fp = find_ffprobe(ff)
         if fp is None:

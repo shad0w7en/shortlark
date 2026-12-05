@@ -1,4 +1,6 @@
-# Stream Clipper
+# Shortlark
+
+*Formerly Stream Clipper. Your settings and data stay in `%APPDATA%\StreamClipper`.*
 
 Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
 is made and queued for upload: gameplay on top, your facecam below. A Windows dashboard
@@ -24,7 +26,7 @@ for download, setup, and your first clip.
 
 **Windows release (no Python or FFmpeg install needed).** From the
 [Releases page](https://github.com/shad0w7en/stream-clipper/releases), either download the
-portable ZIP and extract it, or run the Windows installer. Open `StreamClipperGUI.exe`. The
+portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. The
 dashboard includes clipper setup and Shorts preview/apply controls. OBS Studio is still required
 for replay capture; each user also needs their own Google Desktop OAuth client and AI provider
 key for AI metadata.
@@ -57,23 +59,23 @@ Then, in either case:
    about 10 minutes, once).
 3. Run the wizard:
    ```powershell
-   stream-clipper setup        # or: StreamClipper.exe setup
+   shortlark setup        # or: ShortlarkCLI.exe setup
    ```
    It installs FFmpeg with winget if needed, connects to OBS, reads OBS's Recording Path,
    lets you pick the facecam source from a list, copies your `client_secret.json` and
    logs you in to YouTube.
 4. Check everything:
    ```powershell
-   stream-clipper doctor
+   shortlark doctor
    ```
 5. Start it before you go live:
    ```powershell
-   stream-clipper run          # or double-click StreamClipperTray.exe
+   shortlark run          # or double-click ShortlarkTray.exe
    ```
    Press the Save Replay hotkey. A toast appears when the Short is ready, and another when
    it's on YouTube (unlisted by default).
 
-Running `stream-clipper` (or double-clicking `StreamClipper.exe`) with no arguments shows
+Running `shortlark` (or double-clicking `ShortlarkCLI.exe`) with no arguments shows
 a menu.
 
 ## Windows release (maintainers)
@@ -89,12 +91,12 @@ executables are unsigned, so Windows SmartScreen may show a warning.
 
 ## YouTube setup
 
-Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's free.
+Everyone who uses Shortlark needs **their own** Google OAuth client. It's free.
 
-1. Go to <https://console.cloud.google.com/>, then create a project (e.g. "Stream Clipper").
+1. Go to <https://console.cloud.google.com/>, then create a project (e.g. "Shortlark").
 2. **APIs & Services > Library**: search **YouTube Data API v3** and click **Enable**.
 3. **Google Auth Platform** (formerly "OAuth consent screen"):
-   - *Branding*: app name "Stream Clipper", your email.
+   - *Branding*: app name "Shortlark", your email.
    - *Audience*: User type **External**. While it's in **Testing**, add your Google account
      under *Test users*.
    - *Data access*: add the scopes `.../auth/youtube.upload`, `.../auth/youtube.readonly`,
@@ -106,14 +108,14 @@ Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's f
    - The file must start with `{"installed": ...`. If yours starts with `{"web": ...` you
      picked "Web application". Make a Desktop app client instead (the app tells you this
      too).
-5. Run `stream-clipper setup` (or `youtube-login`). When the browser opens:
+5. Run `shortlark setup` (or `youtube-login`). When the browser opens:
    - pick your **main Google account**,
-   - then on the next screen pick the channel you want Stream Clipper to upload to (brand
+   - then on the next screen pick the channel you want Shortlark to upload to (brand
      accounts are listed there),
    - approve the permissions. The app prints which channel it got. If it's the wrong one,
-     run `stream-clipper youtube-login` again.
+     run `shortlark youtube-login` again.
    - If you already had a saved login before adding `youtube.force-ssl`, run
-     `stream-clipper youtube-login` again; a refresh token does not gain newly requested
+     `shortlark youtube-login` again; a refresh token does not gain newly requested
      scopes by itself.
    - The API compliance audit for publishing public/unlisted videos is separate from Google
      OAuth consent verification. Google says a sensitive-scope review may be required for
@@ -123,14 +125,14 @@ Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's f
    app** ("In production"). In *Testing* mode, Google expires the login after 7 days and
    uploads pause with an `invalid_grant` message. For a personal tool you don't need
    Google's verification; you'll just see an "unverified app" warning once at login (click
-   *Advanced > Go to Stream Clipper*).
+   *Advanced > Go to Shortlark*).
 
 The login is saved to `%APPDATA%\StreamClipper\token.json`, readable only by your Windows
 user. Secrets never go in the project folder.
 
 ### Limits you should know (checked against Google's official docs, Dec 2026)
 
-| Limit | What it is | What Stream Clipper does |
+| Limit | What it is | What Shortlark does |
 |---|---|---|
 | **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler processes up to 10 queued Shorts jobs per run by default. YouTube's API quota and yt-dlp throttling still apply. |
 | **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. |
@@ -154,8 +156,8 @@ doubling while it repeats (up to 24 hours). API caption lookups cost about 250 u
 video, so they stop once the app's own count for the day would leave less than 1,000 units
 for scheduling. Found transcripts are saved and never fetched again. Per-Short job state,
 transcripts, generated text, attempts, next retry time and event history live in
-`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with `stream-clipper shorts list`,
-`stream-clipper schedule-shorts --history [VIDEO_ID]` or the dashboard's **View job history**
+`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with `shortlark shorts list`,
+`shortlark schedule-shorts --history [VIDEO_ID]` or the dashboard's **View job history**
 button. The dashboard history viewer is read-only and does not contact YouTube.
 
 YouTube says an active Community Guidelines strike can keep scheduled videos private during
@@ -170,27 +172,27 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 
 | Command | What it does |
 |---|---|
-| `stream-clipper` | Menu |
-| `stream-clipper setup` | Guided wizard (FFmpeg, OBS, folder, facecam, YouTube) |
-| `stream-clipper doctor [--offline]` | Checks FFmpeg, encoder, folders, OBS connection, facecam in the live scene, replay buffer running, clip length, YouTube login, queue |
-| `stream-clipper run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
-| `stream-clipper sources` | Lists sources in the live scene with their positions and marks your facecam |
-| `stream-clipper youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
-| `stream-clipper schedule-shorts [--apply] [--max-videos N] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history |
-| `stream-clipper shorts list [--status S]` | Every Short in the scheduler queue: status, attempts, next try, publish time, last error |
-| `stream-clipper shorts retry VIDEO_ID... \| --all` | Retry waiting or failed Shorts now (skips backoff and the attempt limit) |
-| `stream-clipper shorts skip VIDEO_ID` / `shorts remove VIDEO_ID` | Leave a Short alone / forget it and its history |
-| `stream-clipper shorts automation on [--time HH:MM] \| off \| status` | Daily automatic scheduling with Windows Task Scheduler |
-| `stream-clipper clip FILE [--no-obs] [--upload/--no-upload] [--output DIR]` | Make a Short from any file |
-| `stream-clipper queue list [--status S]` | Show uploads |
-| `stream-clipper queue retry [ID] [--now]` | Retry failed uploads (`--now` also lifts limit/login pauses) |
-| `stream-clipper queue add FILE [--title T] [--scene S]` | Queue an existing video |
-| `stream-clipper queue clear [done\|failed\|pending\|all]` | Tidy the list (never deletes video files) |
-| `stream-clipper config` | Shows every setting and where it came from (password masked) |
-| `StreamClipperGUI.exe` | Windows dashboard for clipper setup, upload queue, and Shorts scheduling |
-| `stream-clipper tray` / `StreamClipperTray.exe` | Tray app |
+| `shortlark` | Menu |
+| `shortlark setup` | Guided wizard (FFmpeg, OBS, folder, facecam, YouTube) |
+| `shortlark doctor [--offline]` | Checks FFmpeg, encoder, folders, OBS connection, facecam in the live scene, replay buffer running, clip length, YouTube login, queue |
+| `shortlark run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
+| `shortlark sources` | Lists sources in the live scene with their positions and marks your facecam |
+| `shortlark youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
+| `shortlark schedule-shorts [--apply] [--max-videos N] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history |
+| `shortlark shorts list [--status S]` | Every Short in the scheduler queue: status, attempts, next try, publish time, last error |
+| `shortlark shorts retry VIDEO_ID... \| --all` | Retry waiting or failed Shorts now (skips backoff and the attempt limit) |
+| `shortlark shorts skip VIDEO_ID` / `shorts remove VIDEO_ID` | Leave a Short alone / forget it and its history |
+| `shortlark shorts automation on [--time HH:MM] \| off \| status` | Daily automatic scheduling with Windows Task Scheduler |
+| `shortlark clip FILE [--no-obs] [--upload/--no-upload] [--output DIR]` | Make a Short from any file |
+| `shortlark queue list [--status S]` | Show uploads |
+| `shortlark queue retry [ID] [--now]` | Retry failed uploads (`--now` also lifts limit/login pauses) |
+| `shortlark queue add FILE [--title T] [--scene S]` | Queue an existing video |
+| `shortlark queue clear [done\|failed\|pending\|all]` | Tidy the list (never deletes video files) |
+| `shortlark config` | Shows every setting and where it came from (password masked) |
+| `Shortlark.exe` | Windows dashboard for clipper setup, upload queue, and Shorts scheduling |
+| `shortlark tray` / `ShortlarkTray.exe` | Tray app |
 
-`--config PATH` goes before the command: `stream-clipper --config D:\sc.toml run`.
+`--config PATH` goes before the command: `shortlark --config D:\sc.toml run`.
 
 ---
 
@@ -276,7 +278,7 @@ after upload, or YouTube refuses an update permanently, it goes to manual review
 Each Short in review is written to `%APPDATA%\StreamClipper\logs\failures.log` with its title,
 link and every error, and Windows shows a notification.
 
-**Manual retry.** `stream-clipper shorts retry VIDEO_ID` (or `--all`) retries any waiting or
+**Manual retry.** `shortlark shorts retry VIDEO_ID` (or `--all`) retries any waiting or
 failed Short on the next run without waiting for its backoff or the attempt limit. It runs
 after new Shorts and still respects the 20-second yt-dlp gap, any yt-dlp cooldown and the API
 quota; the run prints why it has to wait. `shorts skip` leaves a Short alone (undo with
@@ -294,8 +296,8 @@ and a short, transcript-grounded description with hashtags. The prompt treats tr
 as data, not instructions. Preview is the default:
 
 ```powershell
-stream-clipper schedule-shorts
-stream-clipper schedule-shorts --apply
+shortlark schedule-shorts
+shortlark schedule-shorts --apply
 ```
 
 The preview still sends transcripts to the AI API, but makes no YouTube changes. `--apply`
@@ -350,11 +352,11 @@ Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`. 
 Google Cloud project, create a Desktop OAuth client there, enable the YouTube Data API, and set
 the same YouTube OAuth scopes listed in the setup above. Set
 `youtube.scheduler_client_secret_file` to its downloaded JSON path. Then run
-`stream-clipper youtube-login --scheduler` and choose the same channel as the upload login;
-when no separate client is configured, `stream-clipper youtube-login` authorizes the shared
+`shortlark youtube-login --scheduler` and choose the same channel as the upload login;
+when no separate client is configured, `shortlark youtube-login` authorizes the shared
 upload project. Run
-`stream-clipper schedule-shorts` to preview. Inspect the proposed metadata and times before
-running `stream-clipper schedule-shorts --apply`. The preview calls the configured AI provider
+`shortlark schedule-shorts` to preview. Inspect the proposed metadata and times before
+running `shortlark schedule-shorts --apply`. The preview calls the configured AI provider
 and sends it the transcripts, but it does not change YouTube.
 
 Scheduler and upload API usage are tracked separately by OAuth client. The local quota meter is
@@ -374,12 +376,12 @@ and [Gemini models/pricing](https://ai.google.dev/gemini-api/docs/models) /
 After you have reviewed a preview and want unattended changes, turn on daily automation:
 
 ```powershell
-stream-clipper shorts automation on            # or: StreamClipper.exe shorts automation on
-stream-clipper shorts automation on --time 08:30
-stream-clipper shorts automation off
+shortlark shorts automation on            # or: ShortlarkCLI.exe shorts automation on
+shortlark shorts automation on --time 08:30
+shortlark shorts automation off
 ```
 
-This creates a Windows Task Scheduler task, "StreamClipper Shorts", that runs
+This creates a Windows Task Scheduler task, "Shortlark Shorts", that runs
 `schedule-shorts --apply` every day at 09:00 (or the time you give) as your Windows user. If the
 PC was off or asleep at that time, it runs as soon as it can; it never starts a second copy
 while one is running. Nothing on YouTube changes automatically until you turn this on. Keep the
@@ -407,8 +409,8 @@ the canvas.
 
 ## Extras
 
-- **Tray app:** `pip install -e ".[gui]"` then `stream-clipper tray`, or use
-  `StreamClipperTray.exe` from the release zip. It has Start/Stop, Open clips folder,
+- **Tray app:** `pip install -e ".[gui]"` then `shortlark tray`, or use
+  `ShortlarkTray.exe` from the release zip. It has Start/Stop, Open clips folder,
   Check setup, Upload queue, Retry, Log in to YouTube, Edit settings and Open log. Put a
   shortcut to it in `shell:startup` to start it with Windows.
 - **Captions:** `pip install -e ".[captions]"`, then set `clip.captions = true`. This uses
@@ -429,16 +431,16 @@ the canvas.
 | Message / symptom | Fix |
 |---|---|
 | *OBS is not reachable at localhost:4455* | Start OBS; tick *Enable WebSocket server*; check the port. |
-| *OBS rejected the WebSocket password* | `stream-clipper setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\StreamClipper\.env`. |
-| Facecam WARN in doctor | The live scene doesn't show a source with that exact name. Run `stream-clipper sources` and copy the name. |
+| *OBS rejected the WebSocket password* | `shortlark setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\StreamClipper\.env`. |
+| Facecam WARN in doctor | The live scene doesn't show a source with that exact name. Run `shortlark sources` and copy the name. |
 | Every clip is a centre crop | The cam was hidden or OBS was unreachable when you pressed the hotkey. Set `clip.fallback_facecam` to your usual cam box. |
 | *Replay buffer NOT running* | Click *Start Replay Buffer*, or enable auto-start in OBS's Output settings. |
 | *FFmpeg was not found* | `winget install Gyan.FFmpeg`, then open a **new** terminal. |
 | *...is for a 'Web application' OAuth client* | Create a **Desktop app** client and download that JSON. |
-| *invalid_grant ... 'Testing' mode* | Publish the OAuth app (step 6 of YouTube setup), then `stream-clipper youtube-login`. |
-| Uploaded to the wrong channel | `stream-clipper youtube-login` and pick the brand account on the second screen. |
+| *invalid_grant ... 'Testing' mode* | Publish the OAuth app (step 6 of YouTube setup), then `shortlark youtube-login`. |
+| Uploaded to the wrong channel | `shortlark youtube-login` and pick the brand account on the second screen. |
 | *daily upload limit* / *quota is used up* | Nothing to do: uploads resume automatically. `queue list` shows what's waiting. Phone-verify the channel for a higher limit. |
-| Upload failed for good | `stream-clipper queue list` shows the reason. Fix it, then `queue retry`. |
+| Upload failed for good | `shortlark queue list` shows the reason. Fix it, then `queue retry`. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
 | Logs | `%APPDATA%\StreamClipper\logs\stream-clipper.log` |
 
@@ -453,9 +455,9 @@ Give them the release zip (or this repo), **not** your files from
    setup above). Never share your `client_secret.json` or `token.json`: anyone with them can
    upload to your channel,
 2. install FFmpeg (the wizard does it). It isn't bundled because FFmpeg is GPL,
-3. run `StreamClipper.exe setup`, then `doctor`.
+3. run `ShortlarkCLI.exe setup`, then `doctor`.
 
-For non-technical friends: `StreamClipperTray.exe`, then *Check setup (doctor)*.
+For non-technical friends: `ShortlarkTray.exe`, then *Check setup (doctor)*.
 
 ---
 
@@ -492,7 +494,7 @@ git init -b main                      # skip if the folder already has .git
 python scripts/secret_scan.py         # must say "nothing found"
 git add .
 git status                            # check: no client_secret*.json, token.json or .env
-git commit -m "Stream Clipper 1.1.5"
+git commit -m "Shortlark 1.1.5"
 git remote add origin https://github.com/shad0w7en/stream-clipper.git
 git push -u origin main
 git tag v1.1.5
@@ -507,6 +509,6 @@ chmod +x .git/hooks/pre-commit        # Git Bash on Windows
 
 ## License
 
-The Stream Clipper source is MIT licensed. Windows releases also bundle FFmpeg under its
+The Shortlark source is MIT licensed. Windows releases also bundle FFmpeg under its
 GPL license; see `licenses/ffmpeg` in the release package for the license, build README,
 and source notice.

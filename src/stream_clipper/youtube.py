@@ -51,7 +51,7 @@ TESTING_MODE_HELP = (
     "Google refused to refresh your YouTube login (invalid_grant). The usual cause is an OAuth "
     "consent screen left in 'Testing' mode, where logins expire after 7 days. Fix it once in "
     "Google Cloud Console > Google Auth Platform > Audience > Publish app (to 'In production'), "
-    "then run:  stream-clipper youtube-login"
+    "then run:  shortlark youtube-login"
 )
 
 
@@ -74,7 +74,7 @@ def check_client_secret(path: Path) -> dict[str, Any]:
         raise ClientSecretError(
             f"No client_secret.json at {path}. In Google Cloud Console create an OAuth client "
             "of type 'Desktop app', download its JSON and save it there "
-            "(run 'stream-clipper setup' to be guided).")
+            "(run 'shortlark setup' to be guided).")
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -91,7 +91,7 @@ def check_client_secret(path: Path) -> dict[str, Any]:
         return data
     if "web" in data:
         raise ClientSecretError(
-            f"{path.name} is for a 'Web application' OAuth client. Stream Clipper needs a "
+            f"{path.name} is for a 'Web application' OAuth client. Shortlark needs a "
             "'Desktop app' client (its JSON starts with {\"installed\": ...}). In Google Cloud "
             "Console > Credentials > Create credentials > OAuth client ID, choose Application "
             "type 'Desktop app', then download that JSON instead.")
@@ -148,7 +148,7 @@ def token_meta(path: Path) -> dict[str, Any]:
 def load_credentials(
     token_path: Path,
     refresh: bool = True,
-    login_command: str = "stream-clipper youtube-login",
+    login_command: str = "shortlark youtube-login",
 ) -> Any:
     """Load saved credentials, refreshing if needed. Raises YouTubeError(AUTH)."""
     from google.auth.exceptions import RefreshError, TransportError
@@ -168,7 +168,7 @@ def load_credentials(
         except RefreshError as exc:
             if "invalid_grant" in str(exc):
                 help_text = TESTING_MODE_HELP.replace(
-                    "stream-clipper youtube-login", login_command
+                    "shortlark youtube-login", login_command
                 )
                 raise YouTubeError(AUTH, "invalid_grant", help_text) from None
             raise YouTubeError(AUTH, "refresh", f"YouTube login could not be refreshed: {exc}. "
@@ -198,7 +198,7 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
         host="localhost", port=0, open_browser=open_browser,
         prompt="consent select_account", access_type="offline",
         authorization_prompt_message="If no browser opened, visit this URL:\n{url}\n",
-        success_message="Stream Clipper is logged in. You can close this tab.",
+        success_message="Shortlark is logged in. You can close this tab.",
     )
     token_info = getattr(getattr(flow, "oauth2session", None), "token", {}) or {}
     extra: dict[str, Any] = {"logged_in_at": time.time()}
@@ -429,7 +429,7 @@ def classify(exc: BaseException) -> YouTubeError:
             return YouTubeError(LIMIT, reason, msg)
         if status == 401 or reason in AUTH_REASONS:
             return YouTubeError(AUTH, reason or str(status),
-                                f"{msg}. Run:  stream-clipper youtube-login")
+                                f"{msg}. Run:  shortlark youtube-login")
         if status in (429, 500, 502, 503, 504) or reason in TRANSIENT_REASONS:
             return YouTubeError(TRANSIENT, reason or str(status), msg)
         return YouTubeError(PERMANENT, reason or str(status), msg)

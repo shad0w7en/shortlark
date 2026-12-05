@@ -360,7 +360,7 @@ class DashboardApp:
         tabs.add(scheduler, text="Schedule Shorts")
         header = ttk.Frame(outer)
         header.pack(fill="x")
-        ttk.Label(header, text="Stream Clipper", font=("Segoe UI", 20, "bold")).pack(
+        ttk.Label(header, text="Shortlark", font=("Segoe UI", 20, "bold")).pack(
             side="left", anchor="w"
         )
         ttk.Label(header, text="Created by YT/Shadow7en").pack(side="right", anchor="e")
@@ -1070,9 +1070,9 @@ class DashboardApp:
             return
         if not shutil.which("winget"):
             self._show_error("FFmpeg not found", "Install FFmpeg separately from ffmpeg.org, "
-                             "then restart Stream Clipper or choose ffmpeg.exe above.")
+                             "then restart Shortlark or choose ffmpeg.exe above.")
             return
-        if not messagebox.askyesno("Install FFmpeg", "Stream Clipper does not include FFmpeg. "
+        if not messagebox.askyesno("Install FFmpeg", "Shortlark does not include FFmpeg. "
                                    "Install it separately now using Windows winget?",
                                    parent=self.root):
             return
@@ -1088,7 +1088,7 @@ class DashboardApp:
                                                           "setup again."))
                 else:
                     self._ui.put(lambda: self._show_info("FFmpeg installation finished",
-                                                          "Restart Stream Clipper, then select "
+                                                          "Restart Shortlark, then select "
                                                           "Check setup."))
             except OSError as exc:
                 self._ui.put(lambda error=str(exc): self._show_error(
@@ -1179,7 +1179,7 @@ class DashboardApp:
 
 
 def gui_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="StreamClipperGUI")
+    parser = argparse.ArgumentParser(prog="Shortlark")
     parser.add_argument("--smoke-test", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)

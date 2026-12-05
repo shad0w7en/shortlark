@@ -1,4 +1,4 @@
-"""`stream-clipper setup`: a guided first-run wizard.
+"""`shortlark setup`: a guided first-run wizard.
 
 1. Finds FFmpeg, offering to install it with winget if missing.
 2. Connects to OBS (asks for the WebSocket password locally, hidden as you type).
@@ -49,7 +49,7 @@ def write_env(updates: dict[str, str], path: Path | None = None) -> Path:
     current = {k: v for k, v in dotenv_values(path).items() if v is not None} \
         if path.is_file() else {}
     current.update({k: v for k, v in updates.items() if v is not None})
-    lines = ["# Stream Clipper settings for this PC. Contains secrets: do not share or commit."]
+    lines = ["# Shortlark settings for this PC. Contains secrets: do not share or commit."]
     for k in sorted(current):
         v = current[k].replace("\\", "\\\\").replace('"', '\\"')
         lines.append(f'{k}="{v}"')
@@ -77,7 +77,7 @@ def ensure_ffmpeg(ask: Ask = input) -> Path | None:
                 print(f"  Installed: {ff}")
                 return ff
             print("  Installed, but this window can't see it yet. Close this window, open a "
-                  "new one and run 'stream-clipper setup' again.")
+                  "new one and run 'shortlark setup' again.")
             return None
     print("  Install FFmpeg (https://ffmpeg.org/download.html or 'winget install Gyan.FFmpeg')"
           " and run setup again.")
@@ -103,7 +103,7 @@ def run_wizard(ask: Ask = input, secret_ask: Ask = getpass.getpass) -> int:
     env: dict[str, str] = {}
     existing = {k: v for k, v in dotenv_values(paths.env_file()).items() if v} \
         if paths.env_file().is_file() else {}
-    print("\n=== Stream Clipper setup ===")
+    print("\n=== Shortlark setup ===")
     print(f"Settings and secrets are stored in {paths.app_dir()}\n")
 
     print("Step 1/5: FFmpeg")
@@ -123,7 +123,7 @@ def run_wizard(ask: Ask = input, secret_ask: Ask = getpass.getpass) -> int:
         obs_ok = True
     except ObsError as exc:
         print(f"  {exc}")
-        print("  You can finish setup now and fix OBS later; 'stream-clipper doctor' re-checks.")
+        print("  You can finish setup now and fix OBS later; 'shortlark doctor' re-checks.")
 
     print("\nStep 3/5: Replay folder")
     replay_dir = existing.get("STREAMCLIPPER_PATHS_REPLAY_DIR", "")
@@ -136,7 +136,7 @@ def run_wizard(ask: Ask = input, secret_ask: Ask = getpass.getpass) -> int:
             print(f"  {exc}")
     if rec and _yes("  Watch this folder for replays?", True, ask):
         replay_dir = ""  # empty = always follow OBS's current Recording Path
-        print("  OK. Stream Clipper will follow OBS's Recording Path automatically.")
+        print("  OK. Shortlark will follow OBS's Recording Path automatically.")
     else:
         replay_dir = _ask("  Folder where OBS saves replays", replay_dir or rec or "", ask)
     env["STREAMCLIPPER_PATHS_REPLAY_DIR"] = replay_dir
@@ -188,7 +188,7 @@ def run_wizard(ask: Ask = input, secret_ask: Ask = getpass.getpass) -> int:
             login(target, paths.default_token_file(), expected_channel="")
         except Exception as exc:
             print(f"  YouTube login did not finish: {exc}")
-            print("  Try again later with: stream-clipper youtube-login")
+            print("  Try again later with: shortlark youtube-login")
 
-    print("\nDone. Next: run 'stream-clipper doctor', then 'stream-clipper run'.")
+    print("\nDone. Next: run 'shortlark doctor', then 'shortlark run'.")
     return 0

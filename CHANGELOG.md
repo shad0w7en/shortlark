@@ -6,16 +6,23 @@ versions follow SemVer.
 ## [Unreleased]
 
 ### Added
-- `stream-clipper shorts list | retry | skip | remove` to see and manage every Short in the
+- `shortlark shorts list | retry | skip | remove` to see and manage every Short in the
   scheduler queue. Manual retry (one, several or `--all`) skips the backoff wait and attempt
   limit, runs after new Shorts and explains any wait.
-- `stream-clipper shorts automation on | off | status`: a daily Windows task that catches up
+- `shortlark shorts automation on | off | status`: a daily Windows task that catches up
   after a missed run and never runs twice at once.
 - Notifications for scheduler failures, expired YouTube sign-in and Shorts that need review.
 - `logs\failures.log` with the title, link and full error history of each Short in review.
 - Settings `shorts_transcript_sources`, `shorts_max_attempts` and `shorts_caption_wait_hours`.
 
 ### Changed
+- **The app is now called Shortlark** (formerly Stream Clipper). The programs are
+  `Shortlark.exe` (dashboard), `ShortlarkTray.exe` (tray) and `ShortlarkCLI.exe` (command
+  line); the command is `shortlark`, and `stream-clipper` still works. The installer upgrades
+  the old app in place and removes the old program files and shortcuts. Your settings,
+  sign-in, keys, queue and logs stay in `%APPDATA%\StreamClipper` and keep working. If you
+  made your own Startup-folder shortcut to `StreamClipperTray.exe`, point it to
+  `ShortlarkTray.exe`.
 - Retries: at most 3 counted attempts, backoff from 60 seconds doubling with jitter up to 6
   hours (honouring Retry-After), then manual review. Rate limits, quota and captions not ready
   do not count. Captions missing 48 hours after upload, permanent errors and unconfirmed

@@ -169,7 +169,7 @@ def test_schedule_shorts_uses_configured_scheduler_project(monkeypatch):
     assert cli.main(["schedule-shorts"]) == 0
     assert credentials == [(
         Path("scheduler-token.json"),
-        {"login_command": "stream-clipper youtube-login --scheduler"},
+        {"login_command": "shortlark youtube-login --scheduler"},
     )]
 
 

@@ -1,7 +1,8 @@
-# Stream Clipper: getting started for streamers
+# Shortlark: getting started for streamers
 
-Stream Clipper watches for OBS replay saves, makes a clip, and adds it to the YouTube
-upload queue. New clips are **unlisted by default**.
+Shortlark watches for OBS replay saves, makes a clip, and adds it to the YouTube
+upload queue. New clips are **unlisted by default**. (Shortlark used to be called Stream
+Clipper; if you used it before, your settings carry over.)
 
 You need OBS Studio, an internet connection, and your own Google Desktop OAuth client.
 FFmpeg and the Python dependencies are included in the Windows release. You do not need
@@ -9,17 +10,17 @@ Python, pip, Git, or a separate FFmpeg install.
 
 ## 1. Download and open the Windows app
 
-1. Open the [Stream Clipper Releases page](https://github.com/shad0w7en/stream-clipper/releases).
+1. Open the [Shortlark Releases page](https://github.com/shad0w7en/stream-clipper/releases).
    If neither Windows download is listed yet, an official release has not been published; the
    source download requires Python and is not the no-install option.
 2. Download the Windows portable ZIP and extract it to a permanent folder such as
    `Documents\StreamClipper`, or download and run the Windows installer.
-3. If you chose the ZIP, open the extracted folder. Double-click **StreamClipperGUI.exe**.
+3. If you chose the ZIP, open the extracted folder. Double-click **Shortlark.exe**.
    If Windows shows a SmartScreen warning, check that you downloaded the ZIP or installer
    from the project Releases page before choosing **More info > Run anyway**.
 
 No Python or FFmpeg installation is needed. Keep the extracted folder in place if you chose
-the portable ZIP; you can make a desktop shortcut to `StreamClipperGUI.exe`. The app targets
+the portable ZIP; you can make a desktop shortcut to `Shortlark.exe`. The app targets
 Windows 10/11 x64. OBS Studio remains a separate required application.
 
 ## 2. Prepare OBS
@@ -31,13 +32,13 @@ Windows 10/11 x64. OBS Studio remains a separate required application.
 4. In **Settings > Hotkeys**, assign a key to **Save Replay**.
 5. Make sure your facecam source appears in the OBS scene you use while streaming.
 
-Leave OBS open while Stream Clipper is watching. Use **Check setup** in the app to test the
+Leave OBS open while Shortlark is watching. Use **Check setup** in the app to test the
 OBS connection, replay buffer, facecam, FFmpeg, Google OAuth file/login, and upload queue.
 The report says what needs attention.
 
 ## 3. Configure the app
 
-In the Stream Clipper window:
+In the Shortlark window:
 
 1. Enter the OBS WebSocket password. It is masked and saved only in your Windows user
    app-data folder. You can leave the field blank later to keep the saved password.
@@ -58,7 +59,7 @@ files to anyone or put them in the project repository.
 
 ## 4. Set up your own YouTube login
 
-You must create and use your own Google OAuth **Desktop app** client. Stream Clipper does not
+You must create and use your own Google OAuth **Desktop app** client. Shortlark does not
 ship with anyone else's client secret, token, or Google login.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable
@@ -70,7 +71,7 @@ ship with anyone else's client secret, token, or Google login.
    - `https://www.googleapis.com/auth/youtube.readonly`
 4. Under **Clients**, create an OAuth client of type **Desktop app**, then download its JSON
    file. A correct file has an `"installed"` section; a `"web"` section is the wrong type.
-5. In Stream Clipper, choose **Choose file…** next to Google Desktop OAuth JSON. The app
+5. In Shortlark, choose **Choose file…** next to Google Desktop OAuth JSON. The app
    checks it and stores a private copy under your Windows app-data folder.
 6. Choose **Log in to YouTube**, select your Google account and the channel to upload to,
    then approve the request. The app confirms the selected channel.
@@ -104,13 +105,13 @@ The default schedule starts the next day, spaces Shorts two hours apart, and use
 videos per run (`0` means unlimited).
 
 **Daily automation.** When the preview looks right, open a terminal in the app folder and run
-`StreamClipper.exe shorts automation on`. Every day at 09:00 (or as soon as your PC is on, if
-it was off then) Stream Clipper schedules new unlisted Shorts by itself. Turn it off again with
-`StreamClipper.exe shorts automation off`. Keep the app folder in the same place.
+`ShortlarkCLI.exe shorts automation on`. Every day at 09:00 (or as soon as your PC is on, if
+it was off then) Shortlark schedules new unlisted Shorts by itself. Turn it off again with
+`ShortlarkCLI.exe shorts automation off`. Keep the app folder in the same place.
 
 **If a Short needs review.** Windows shows a notification. Run
-`StreamClipper.exe shorts list --status manual_review` to see why (the reason is in plain
-English), fix it if needed, then `StreamClipper.exe shorts retry VIDEO_ID` (or `--all`). The
+`ShortlarkCLI.exe shorts list --status manual_review` to see why (the reason is in plain
+English), fix it if needed, then `ShortlarkCLI.exe shorts retry VIDEO_ID` (or `--all`). The
 full history of each one is in `%APPDATA%\StreamClipper\logs\failures.log`. Common reasons:
 
 - *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has

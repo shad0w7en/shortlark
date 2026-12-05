@@ -1,4 +1,4 @@
-# Stream Clipper configuration.
+# Shortlark configuration.
 # Copy to config.toml (next to where you run the app, or into %APPDATA%\StreamClipper).
 # Every value can also be set in .env or as an environment variable named
 # STREAMCLIPPER_<SECTION>_<KEY>, e.g. STREAMCLIPPER_OBS_PASSWORD.

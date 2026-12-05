@@ -36,7 +36,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from stream_clipper.doctor import print_report, run_checks
 
     cfg = _load(args)
-    print(f"Stream Clipper {__version__} doctor\n")
+    print(f"Shortlark {__version__} doctor\n")
     return print_report(run_checks(cfg, check_youtube_online=not args.offline))
 
 
@@ -278,7 +278,7 @@ def cmd_shorts(args: argparse.Namespace) -> int:
                 print(f"Note: yt-dlp is cooling down until {_when(next_allowed)} after "
                       f"{reason}. Until then transcripts come from the YouTube API, or the "
                       "retry waits.")
-            print("Run `stream-clipper schedule-shorts --apply` to process them now, or let "
+            print("Run `shortlark schedule-shorts --apply` to process them now, or let "
                   "the daily task do it. The run explains any wait (20 s gap, cooldown, "
                   "quota).")
             return 0
@@ -306,7 +306,7 @@ def _cmd_automation(args: argparse.Namespace) -> int:
         if args.state == "on":
             automation.enable(args.time)
             print(f"Automatic scheduling is ON: every day at {args.time} (or as soon as the "
-                  "PC is on, if that time was missed) Stream Clipper schedules your new "
+                  "PC is on, if that time was missed) Shortlark schedules your new "
                   "unlisted Shorts on YouTube.")
         elif args.state == "off":
             automation.disable()
@@ -471,7 +471,7 @@ MENU = [
 
 
 def menu() -> int:
-    print(f"Stream Clipper {__version__}")
+    print(f"Shortlark {__version__}")
     if not paths.env_file().exists() and not paths.default_config_file().exists():
         print("Looks like the first run. Choose 3 (Setup wizard) to get started.")
     for i, (label, _) in enumerate(MENU, 1):
@@ -493,7 +493,7 @@ def menu() -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="stream-clipper",
+    p = argparse.ArgumentParser(prog="shortlark",
                                 description="OBS replay buffer -> vertical YouTube Shorts.")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--config", help="path to config.toml")
@@ -595,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args) or 0)
     except ConfigError as exc:
         print(exc)
-        print("\nFix these and run again ('stream-clipper config' shows current values).")
+        print("\nFix these and run again ('shortlark config' shows current values).")
         return 2
     except KeyboardInterrupt:
         return 130

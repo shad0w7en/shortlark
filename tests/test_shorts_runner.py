@@ -142,7 +142,7 @@ class FakeSchtasks:
 
 
 def test_daily_task_catches_up_and_never_overlaps():
-    xml = automation.task_xml(r"C:\App\StreamClipper.exe", "schedule-shorts --apply", "09:00",
+    xml = automation.task_xml(r"C:\App\ShortlarkCLI.exe", "schedule-shorts --apply", "09:00",
                               r"C:\Users\me\AppData\Roaming\StreamClipper", r"PC\me")
     assert "<StartWhenAvailable>true</StartWhenAvailable>" in xml
     assert "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>" in xml
@@ -154,7 +154,7 @@ def test_daily_task_catches_up_and_never_overlaps():
 def test_enable_creates_task_from_xml_and_disable_removes_it():
     fake = FakeSchtasks()
     automation.enable("08:30", runner=fake)
-    assert fake.calls[0][:3] == ["/Create", "/TN", "StreamClipper Shorts"]
+    assert fake.calls[0][:3] == ["/Create", "/TN", "Shortlark Shorts"]
     assert "T08:30:00" in fake.xml and "schedule-shorts --apply" in fake.xml
 
     automation.disable(runner=fake)  # not created in the fake: nothing to delete

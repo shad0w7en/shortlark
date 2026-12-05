@@ -1,4 +1,4 @@
-"""PyInstaller entry point for the StreamClipperGUI.exe desktop app."""
+"""PyInstaller entry point for the Shortlark.exe desktop app."""
 
 import multiprocessing
 

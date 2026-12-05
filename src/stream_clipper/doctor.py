@@ -1,4 +1,4 @@
-"""`stream-clipper doctor`: check everything and say what to fix, in plain words."""
+"""`shortlark doctor`: check everything and say what to fix, in plain words."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def run_checks(cfg: Config, obs: ObsSession | None = None, check_youtube_online:
     # FFmpeg + encoder
     ff = find_ffmpeg(cfg.paths.ffmpeg)
     if ff is None:
-        add(Check("FFmpeg", FAIL, "not found. Run 'stream-clipper setup' (installs it with "
+        add(Check("FFmpeg", FAIL, "not found. Run 'shortlark setup' (installs it with "
                   "winget) or set paths.ffmpeg."))
     else:
         add(Check("FFmpeg", OK, f"{ff} ({version(ff)[:60]})"))
@@ -97,7 +97,7 @@ def run_checks(cfg: Config, obs: ObsSession | None = None, check_youtube_online:
             add(Check("Facecam", WARN,
                       f"'{cfg.obs.facecam_source}' is not visible in live scene "
                       f"'{snap.scene}'. Clips from this scene will use {fb}. Use "
-                      "'stream-clipper sources' to see the exact source names."))
+                      "'shortlark sources' to see the exact source names."))
         try:
             active = obs.replay_buffer_active()
             add(Check("Replay buffer", OK if active else WARN,
@@ -142,7 +142,7 @@ def run_checks(cfg: Config, obs: ObsSession | None = None, check_youtube_online:
         tp = cfg.token_path()
         meta = token_meta(tp)
         if not tp.is_file():
-            add(Check("YouTube login", FAIL, "not logged in. Run: stream-clipper youtube-login"))
+            add(Check("YouTube login", FAIL, "not logged in. Run: shortlark youtube-login"))
         elif check_youtube_online:
             try:
                 ch = YouTubeClient(load_credentials(tp)).channel()

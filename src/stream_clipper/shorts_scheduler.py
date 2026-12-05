@@ -304,7 +304,7 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
         import yt_dlp
     except ImportError as exc:
         raise SchedulerError(
-            "yt-dlp is required for transcript fallback; reinstall Stream Clipper's "
+            "yt-dlp is required for transcript fallback; reinstall Shortlark's "
             "project dependencies."
         ) from exc
 
@@ -410,7 +410,7 @@ class MetadataGenerator:
     def _auth_headers(self) -> dict[str, str]:
         if not self.api_key:
             raise AIConfigError(
-                "No AI key is set. Add your AI key in Stream Clipper's scheduler settings "
+                "No AI key is set. Add your AI key in Shortlark's scheduler settings "
                 "(or STREAMCLIPPER_YOUTUBE_AI_API_KEY in your user .env file)."
             )
         if self.provider == "gemini":
@@ -1088,7 +1088,7 @@ class _Run:
             print(f"Waiting: {wait}")
         if r.review_ids:
             print(f"Needs manual review: {', '.join(r.review_ids)} "
-                  "(see logs\\failures.log or `stream-clipper shorts list`).")
+                  "(see logs\\failures.log or `shortlark shorts list`).")
 
 
 def run_schedule_job(

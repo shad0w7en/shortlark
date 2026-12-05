@@ -1,6 +1,6 @@
 """Runs everything together: watcher -> clip worker -> upload worker.
 
-Used by `stream-clipper run` and the tray app.
+Used by `shortlark run` and the tray app.
 """
 
 from __future__ import annotations

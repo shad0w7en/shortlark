@@ -1,4 +1,4 @@
-"""PyInstaller entry point for StreamClipperTray.exe (no console window)."""
+"""PyInstaller entry point for ShortlarkTray.exe (no console window)."""
 
 import multiprocessing
 
