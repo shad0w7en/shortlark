@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.0.0 to build the Windows apps and attach a versioned ZIP.
+# Push a tag like v1.1.0 to build the Windows apps and attach release packages.
 on:
   push:
     tags: ["v*"]

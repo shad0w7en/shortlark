@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
+## [1.1.0] - 2026-12-05
+
+### Added
+- Preview-first Shorts retitling and scheduling in the CLI and desktop dashboard, with
+  transcript retrieval, configurable AI metadata, publishing windows, spacing, and run limits.
+- YouTube API quota diagnostics and tests for scheduler planning and metadata updates.
+- Windows portable ZIP and installer release builds with bundled FFmpeg and its notices.
+
+### Changed
+- New clips upload as unlisted by default.
+
 ## [1.0.1] - 2026-12-01
 
 ### Changed

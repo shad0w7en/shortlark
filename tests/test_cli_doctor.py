@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import FakeObs, needs_ffmpeg
-from stream_clipper import cli, paths
+from stream_clipper import __version__, cli, paths
 from stream_clipper.config import Config
 from stream_clipper.doctor import FAIL, OK, WARN, print_report, run_checks
 from stream_clipper.log import LOGGER_NAME, get_logger, setup_logging, teardown_logging
@@ -104,7 +104,7 @@ def test_obsws_logging_is_silenced(caplog):
 def test_cli_help_and_version(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--version"])
-    assert "1.0.0" in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
 
 def test_cli_config_masks_password(capsys):
