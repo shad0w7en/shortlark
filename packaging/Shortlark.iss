@@ -51,3 +51,39 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Shortlark.exe"; Tasks: deskto
 
 [Run]
 Filename: "{app}\Shortlark.exe"; Description: "Launch Shortlark"; Flags: postinstall nowait skipifsilent
+
+[Code]
+// The Shortlark window uses Microsoft Edge WebView2. It comes with Windows 11 and most
+// Windows 10 PCs. Detection follows Microsoft's WebView2 distribution guide: a "pv" value
+// above 0.0.0.0 under either key means it is installed. Without it the app still opens,
+// using the classic window, so this never blocks the install.
+const
+  WebView2Client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Download = 'https://developer.microsoft.com/microsoft-edge/webview2/consumer/';
+
+function HasVersion(Root: Integer; Key: String): Boolean;
+var
+  Version: String;
+begin
+  Result := RegQueryStringValue(Root, Key, 'pv', Version) and (Version <> '') and
+    (Version <> '0.0.0.0');
+end;
+
+function WebView2Installed(): Boolean;
+begin
+  Result := HasVersion(HKLM, 'SOFTWARE\WOW6432Node\' + WebView2Client) or
+    HasVersion(HKCU, 'Software\' + WebView2Client);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ErrorCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and not WizardSilent() and not WebView2Installed() then
+    if MsgBox('Shortlark works best with Microsoft Edge WebView2, which is missing on this PC.' +
+        #13#10#13#10 + 'Until you install it, Shortlark opens its simpler classic window.' +
+        #13#10#13#10 + 'Open Microsoft''s free download page now? Choose "Evergreen ' +
+        'Bootstrapper", run it, then start Shortlark again.',
+        mbInformation, MB_YESNO) = IDYES then
+      ShellExec('open', WebView2Download, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+end;

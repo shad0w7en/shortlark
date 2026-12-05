@@ -79,5 +79,9 @@ def test_installer_ships_what_the_release_builds_and_removes_old_names():
                 "Stream Clipper.lnk"):
         assert old in script.split("[InstallDelete]")[1].split("[Files]")[0]
 
+    code = script.split("[Code]")[1]                 # WebView2 check, never blocking
+    assert "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" in code and "'pv'" in code
+    assert "Abort" not in code and "InitializeSetup" not in code
+
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
     assert scripts["shortlark"] == scripts["stream-clipper"] == "stream_clipper.cli:main"
