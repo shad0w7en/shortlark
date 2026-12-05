@@ -24,7 +24,10 @@ class Notifier:
         try:
             from winotify import Notification
 
-            toast = Notification(app_id=APP_NAME, title=title, msg=message[:250])
+            from stream_clipper.paths import icon_file
+
+            toast = Notification(app_id=APP_NAME, title=title, msg=message[:250],
+                                 icon=str(icon_file("png").resolve()))
             if open_path is not None:
                 toast.add_actions(label="Open folder", launch=open_path.parent.resolve().as_uri())
             toast.show()

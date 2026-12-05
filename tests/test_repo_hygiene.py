@@ -109,3 +109,20 @@ def test_release_notes_come_from_the_changelog_for_this_version():
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "body_path: release-notes.md" in workflow
     assert "does not match the app version" in workflow
+
+
+def test_the_logo_is_used_by_the_app_the_exes_and_the_installer():
+    from stream_clipper import paths
+    from stream_clipper.gui import make_icon
+
+    assert paths.icon_file("ico").is_file() and paths.icon_file("png").is_file()
+    assert (ROOT / "src" / "stream_clipper" / "data" / "ui" / "logo.png").is_file()
+    watching, stopped = make_icon(True), make_icon(False)
+    assert watching.size == stopped.size == (64, 64)
+    r, g, b, _ = stopped.convert("RGBA").getpixel((32, 32))
+    assert r == g == b                                  # grey while not watching
+
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert workflow.count(r"--icon src\stream_clipper\data\shortlark.ico") == 3
+    script = (ROOT / "packaging" / "Shortlark.iss").read_text()
+    assert r"SetupIconFile=..\src\stream_clipper\data\shortlark.ico" in script

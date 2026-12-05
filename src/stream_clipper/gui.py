@@ -26,14 +26,23 @@ log = get_logger("gui")
 
 
 def make_icon(active: bool):
-    from PIL import Image, ImageDraw
+    """The tray icon: the Shortlark logo in colour while watching OBS, grey when stopped."""
+    from PIL import Image, ImageOps
 
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((10, 2, 54, 62), radius=10,
-                        fill=(46, 160, 67, 255) if active else (110, 110, 110, 255))
-    d.polygon([(25, 20), (25, 44), (44, 32)], fill=(255, 255, 255, 255))
-    return img
+    img = Image.open(paths.icon_file("png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
+    if active:
+        return img
+    grey = ImageOps.grayscale(img).convert("RGBA")
+    grey.putalpha(img.getchannel("A"))
+    return grey
+
+
+def set_window_icon(root) -> None:
+    """Show the Shortlark logo on a Tk window and its taskbar button."""
+    try:
+        root.iconbitmap(default=str(paths.icon_file("ico")))
+    except Exception:  # not on Windows, or Tk cannot read it: keep the default icon
+        log.debug("Could not set the window icon.", exc_info=True)
 
 
 class TrayApp:
@@ -228,6 +237,7 @@ class TrayApp:
         import tkinter as tk
 
         self.root = tk.Tk()
+        set_window_icon(self.root)  # for its pop-up windows
         self.root.withdraw()
         self.icon.run_detached()
         if autostart:
@@ -1013,6 +1023,7 @@ def gui_main(argv: list[str] | None = None) -> int:
     import tkinter as tk
 
     root = tk.Tk()
+    set_window_icon(root)
     DashboardApp(root)
     root.mainloop()
     return 0

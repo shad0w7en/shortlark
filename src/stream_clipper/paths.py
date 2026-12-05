@@ -70,3 +70,8 @@ def shorts_scheduler_db() -> Path:
 
 def shorts_scheduler_lock() -> Path:
     return app_dir() / "shorts-scheduler.lock"
+
+
+def icon_file(kind: str) -> Path:
+    """Shortlark's logo shipped with the app: "ico" (Windows icon) or "png" (256 px)."""
+    return Path(__file__).parent / "data" / f"shortlark.{kind}"
