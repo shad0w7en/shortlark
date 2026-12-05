@@ -239,13 +239,16 @@ def clean_transcript(raw: str) -> str:
 
 
 def _read_subtitle_transcript(output: Path) -> tuple[str, str] | None:
-    files = sorted(output.glob("*.vtt"))
-    files.sort(key=lambda path: path.name.rsplit(".", 1)[0].split(".")[-1]
-               not in {"hi", "en"})
-    for path in files:
+    """Return the original-language auto caption ("<lang>-orig"), never a translation."""
+    tracks: list[tuple[str, Path]] = []
+    for path in sorted(output.glob("*.vtt")):
+        tag = path.name.rsplit(".", 1)[0].split(".")[-1]
+        if tag.endswith("-orig"):
+            tracks.append((tag.removesuffix("-orig"), path))
+    tracks.sort(key=lambda track: track[0].split("-")[0] not in {"hi", "en"})
+    for language, path in tracks:
         text = clean_transcript(path.read_text(encoding="utf-8-sig"))
         if text:
-            language = path.name.rsplit(".", 1)[0].split(".")[-1]
             return text, language
     return None
 
@@ -266,7 +269,9 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
             "skip_download": True,
             "writeautomaticsub": True,
             "writesubtitles": False,
-            "subtitleslangs": ["hi", "en", "en.*"],
+            # Only the original-language ASR track. Plain "hi"/"en" can be machine
+            # translations, which YouTube rate-limits much harder (yt-dlp issue #13831).
+            "subtitleslangs": [".*-orig"],
             "subtitlesformat": "vtt",
             "outtmpl": {
                 "default": str(output / "%(id)s.%(ext)s"),

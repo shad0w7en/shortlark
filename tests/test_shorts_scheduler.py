@@ -205,7 +205,7 @@ def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
 
         def download(self, _urls):
             pattern = self.options["outtmpl"]["default"]
-            path = pattern.split("%(id)s")[0] + "video.en.vtt"
+            path = pattern.split("%(id)s")[0] + "video.en-orig.vtt"
             with open(path, "w", encoding="utf-8") as file:
                 file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello")
 
@@ -218,6 +218,36 @@ def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
     assert seen["sleep_interval_requests"] == 20
     assert seen["outtmpl"]["default"] == seen["outtmpl"]["subtitle"]
     assert "cookiefile" not in seen and "cookiesfrombrowser" not in seen
+
+
+def test_yt_dlp_requests_only_the_original_language_auto_caption(monkeypatch):
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, options):
+            seen.update(options)
+            self.options = options
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def download(self, _urls):
+            folder = self.options["outtmpl"]["default"].split("%(id)s")[0]
+            # A machine translation must be ignored even if one is written.
+            with open(folder + "video.en.vtt", "w", encoding="utf-8") as file:
+                file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nTranslated")
+            with open(folder + "video.hi-orig.vtt", "w", encoding="utf-8") as file:
+                file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nAsli awaaz")
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=FakeYDL))
+
+    assert _yt_dlp_transcript("video") == ("Asli awaaz", "hi")
+    assert seen["subtitleslangs"] == [".*-orig"]
+    assert seen["writeautomaticsub"] is True
+    assert seen["skip_download"] is True
 
 
 def test_yt_dlp_http_429_is_reported_as_rate_limit(monkeypatch):
@@ -255,7 +285,7 @@ def test_yt_dlp_429_preserves_a_subtitle_already_downloaded(monkeypatch):
 
         def download(self, _urls):
             pattern = self.options["outtmpl"]["default"]
-            path = pattern.split("%(id)s")[0] + "video.en.vtt"
+            path = pattern.split("%(id)s")[0] + "video.en-orig.vtt"
             with open(path, "w", encoding="utf-8") as file:
                 file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello")
             raise RuntimeError("HTTP 429: Too Many Requests")
