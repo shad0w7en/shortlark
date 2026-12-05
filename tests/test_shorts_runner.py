@@ -196,3 +196,17 @@ def test_schedule_shorts_video_option_reaches_the_scheduler(monkeypatch, fake_yo
     code = cli.main(["schedule-shorts", "--apply", "--video", "abc", "--video", "def"])
     assert code == 0
     assert seen["apply"] is True and seen["video_ids"] == ["abc", "def"]
+
+
+def test_daily_run_time_is_read_back_from_the_task():
+    xml = automation.task_xml("app.exe", "schedule-shorts --apply", "08:30", "C:/x", "me")
+
+    def query(args, **kwargs):
+        assert args[1:] == ["/Query", "/TN", automation.TASK_NAME, "/XML"]
+        return subprocess.CompletedProcess(args, 0, xml, "")
+
+    def missing(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "", "not found")
+
+    assert automation.start_time(query) == "08:30"
+    assert automation.start_time(missing) is None

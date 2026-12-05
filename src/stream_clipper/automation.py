@@ -118,3 +118,14 @@ def disable(runner: Runner = subprocess.run) -> None:
 
 def is_enabled(runner: Runner = subprocess.run) -> bool:
     return _schtasks(["/Query", "/TN", TASK_NAME], runner).returncode == 0
+
+
+def start_time(runner: Runner = subprocess.run) -> str | None:
+    """The daily run time (HH:MM) of the task, or None if there is no task."""
+    import re
+
+    result = _schtasks(["/Query", "/TN", TASK_NAME, "/XML"], runner)
+    if result.returncode != 0:
+        return None
+    match = re.search(r"<StartBoundary>[^<]*T(\d\d:\d\d)", result.stdout or "")
+    return match.group(1) if match else None
