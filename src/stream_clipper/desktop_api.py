@@ -47,6 +47,11 @@ def review_reason(error: str) -> tuple[str, str]:
                 "YouTube made no captions, so there is nothing to write a title from. The "
                 "clip may have no speech. Add a title in YouTube Studio and skip it, or retry "
                 "if it has speech.")
+    if "No transcript returned" in text:
+        return ("No captions found",
+                "Neither YouTube nor yt-dlp had captions for this Short, so there is nothing "
+                "to write a title from. It may have no speech. Add a title in YouTube Studio "
+                "and skip it, or retry later.")
     if "attempts used" in text:
         return ("All automatic attempts used",
                 "It failed several times in a row. Nothing was changed on YouTube. "
