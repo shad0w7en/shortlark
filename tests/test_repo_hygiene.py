@@ -85,3 +85,27 @@ def test_installer_ships_what_the_release_builds_and_removes_old_names():
 
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
     assert scripts["shortlark"] == scripts["stream-clipper"] == "stream_clipper.cli:main"
+
+
+def test_guide_screenshots_exist_and_ship_with_the_release():
+    import re
+
+    guide = (ROOT / "docs" / "GETTING_STARTED_FOR_STREAMERS.md").read_text(encoding="utf-8")
+    used = set(re.findall(r"\]\(images/([\w-]+\.png)\)", guide))
+    on_disk = {p.name for p in (ROOT / "docs" / "images").glob("*.png")}
+    assert used and used == on_disk
+
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    script = (ROOT / "packaging" / "Shortlark.iss").read_text()
+    assert r"Copy-Item docs\images" in workflow
+    assert r'Source: "..\docs\images\*"' in script
+
+
+def test_release_notes_come_from_the_changelog_for_this_version():
+    from stream_clipper import __version__
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"## [{__version__}] - " in changelog
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "body_path: release-notes.md" in workflow
+    assert "does not match the app version" in workflow

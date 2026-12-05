@@ -1,13 +1,13 @@
 #define AppName "Shortlark"
 #ifndef AppVersion
-  #define AppVersion "1.1.5"
+  #define AppVersion "1.2.0"
 #endif
 
 [Setup]
 AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=Shortlark contributors
+AppPublisher=Shadow7en
 DefaultDirName={localappdata}\Programs\Shortlark
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
@@ -42,6 +42,7 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\GETTING_STARTED_FOR_STREAMERS.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\images\*"; DestDir: "{app}\docs\images"; Flags: ignoreversion
 Source: "..\packaging\FFMPEG-THIRD-PARTY-NOTICE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\dist\licenses\ffmpeg\*"; DestDir: "{app}\licenses\ffmpeg"; Flags: ignoreversion recursesubdirs createallsubdirs
 

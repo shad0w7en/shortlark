@@ -1,9 +1,18 @@
 name: Release
 
-# Push a tag like v1.1.1 to build the Windows apps and attach release packages.
+# Push a tag like v1.2.0 to build the Windows apps and publish a GitHub Release whose notes
+# are that version's section of CHANGELOG.md. A push of packaging changes to any branch
+# other than main runs the same build as a test: nothing is published, and the packages are
+# kept as workflow artifacts for 7 days. (GitHub does not apply `paths` to tag pushes.)
 on:
   push:
     tags: ["v*"]
+    branches-ignore: [main]
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "pyproject.toml"
+      - "src/stream_clipper/data/**"
 
 permissions:
   contents: write
@@ -12,9 +21,9 @@ jobs:
   windows-exe:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -22,6 +31,32 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install ".[gui]" "pyinstaller>=6.5"
+
+      - name: Check the version and write the release notes
+        shell: pwsh
+        run: |
+          $version = python -c "import stream_clipper; print(stream_clipper.__version__)"
+          if ("${{ github.ref_type }}" -eq "tag") {
+            if ("${{ github.ref_name }}" -ne "v$version") {
+              throw "Tag ${{ github.ref_name }} does not match the app version $version. Bump pyproject.toml and src/stream_clipper/__init__.py first."
+            }
+            $label = "v$version"
+          } else {
+            $label = "v$version-test"
+          }
+          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].StartsWith("## [$version]")) { $start = $i; break }
+          }
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $version." }
+          $end = $lines.Count
+          for ($i = $start + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i].StartsWith("## ")) { $end = $i; break }
+          }
+          $lines[($start + 1)..($end - 1)] | Set-Content release-notes.md -Encoding utf8
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "PACKAGE_LABEL=$label" >> $env:GITHUB_ENV
 
       - name: Secret scan
         run: python scripts/secret_scan.py
@@ -122,7 +157,7 @@ jobs:
       - name: Build portable ZIP
         shell: pwsh
         run: |
-          $name = "Shortlark-${{ github.ref_name }}-windows-portable"
+          $name = "Shortlark-$env:PACKAGE_LABEL-windows-portable"
           New-Item -ItemType Directory $name | Out-Null
           New-Item -ItemType Directory "$name\docs" | Out-Null
           New-Item -ItemType Directory "$name\licenses\ffmpeg" | Out-Null
@@ -130,6 +165,7 @@ jobs:
           Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml, `
             packaging\FFMPEG-THIRD-PARTY-NOTICE.txt $name
           Copy-Item docs\GETTING_STARTED_FOR_STREAMERS.md "$name\docs"
+          Copy-Item docs\images "$name\docs\images" -Recurse
           Copy-Item dist\licenses\ffmpeg\* "$name\licenses\ffmpeg" -Recurse
           Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
 
@@ -137,15 +173,29 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup --yes --no-progress
-          $version = "${{ github.ref_name }}".TrimStart("v")
-          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
-          & $iscc "/DAppVersion=$version" packaging\Shortlark.iss
+          $iscc = Get-ChildItem ${env:ProgramFiles(x86)}, $env:ProgramFiles -Filter ISCC.exe `
+            -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) was not found." }
+          & $iscc.FullName "/DAppVersion=$env:APP_VERSION" packaging\Shortlark.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: softprops/action-gh-release@v2
+      - name: Publish the GitHub Release (tags only)
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
         with:
+          name: Shortlark ${{ github.ref_name }}
+          body_path: release-notes.md
           files: |
             Shortlark-*-windows-portable.zip
             Shortlark-*-windows-setup.exe
-          generate_release_notes: true
+
+      - name: Keep the test build (branches only)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: shortlark-test-build
+          retention-days: 7
+          path: |
+            Shortlark-*-windows-portable.zip
+            Shortlark-*-windows-setup.exe
+            release-notes.md
