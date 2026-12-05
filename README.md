@@ -178,7 +178,7 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 | `shortlark run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
 | `shortlark sources` | Lists sources in the live scene with their positions and marks your facecam |
 | `shortlark youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
-| `shortlark schedule-shorts [--apply] [--max-videos N] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history |
+| `shortlark schedule-shorts [--apply] [--max-videos N] [--video VIDEO_ID] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history. `--video` handles only that Short (repeatable) and reuses its previewed text |
 | `shortlark shorts list [--status S]` | Every Short in the scheduler queue: status, attempts, next try, publish time, last error |
 | `shortlark shorts retry VIDEO_ID... \| --all` | Retry waiting or failed Shorts now (skips backoff and the attempt limit) |
 | `shortlark shorts skip VIDEO_ID` / `shorts remove VIDEO_ID` | Leave a Short alone / forget it and its history |

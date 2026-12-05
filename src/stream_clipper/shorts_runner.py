@@ -30,19 +30,21 @@ def run_scheduler(
     apply: bool,
     max_videos: int | None = None,
     notifier: Notifier | None = None,
+    video_ids: list[str] | None = None,
 ) -> int:
-    """Run once and return an exit code (0 = no failures)."""
+    """Run once and return an exit code (0 = no failures). `video_ids` limits the run."""
     notifier = notifier or Notifier(cfg.general.notifications)
     try:
         with single_instance(paths.shorts_scheduler_lock()):
-            return _run(cfg, apply, max_videos, notifier)
+            return _run(cfg, apply, max_videos, notifier, video_ids)
     except AlreadyRunning as exc:
         log.warning("step=run %s", exc)
         print(exc)
         return 1
 
 
-def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier) -> int:
+def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier,
+         video_ids: list[str] | None = None) -> int:
     from stream_clipper import shorts_scheduler, youtube
     from stream_clipper.cli import _print_youtube_quota_usage
     from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
@@ -57,6 +59,7 @@ def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier) -
         job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
         result = shorts_scheduler.run_schedule_job(
             cfg.youtube, client, job_queue=job_queue, apply=apply, max_videos=max_videos,
+            video_ids=video_ids,
         )
     except youtube.YouTubeError as exc:
         if exc.kind == youtube.AUTH:

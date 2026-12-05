@@ -139,10 +139,11 @@ def env(tmp_path, monkeypatch):
     config = YouTubeConfig(shorts_cutoff_date="2026-01-01")
     state = SimpleNamespace(clock=clock, queue=queue, ytdlp=ytdlp, ai=ai, config=config)
 
-    def run(client, apply=False, max_videos=None):
+    def run(client, apply=False, max_videos=None, video_ids=None):
         return run_schedule_job(
             state.config, client, apply=apply, max_videos=max_videos, generator=ai,
             job_queue=queue, clock=clock, sleep=clock.sleep, rng=lambda: 0.0,
+            video_ids=video_ids,
         )
 
     state.run = run
@@ -152,6 +153,34 @@ def env(tmp_path, monkeypatch):
 
 
 # ----------------------------------------------------------------- priority
+def test_named_video_is_the_only_one_handled_and_reuses_previewed_text(env):
+    client = FakeYouTube([video("picked", "2026-12-05T01:00:00Z")])
+    env.ai.results = [GeneratedMetadata("Previewed title", "Previewed text. #a #b #c")]
+    env.run(client)  # preview saves the text
+    client.videos += [video("new1", "2026-12-05T04:00:00Z"),
+                      video("new2", "2026-12-05T05:00:00Z")]
+    env.ytdlp.calls.clear()
+    env.ai.calls.clear()
+
+    result = env.run(client, apply=True, video_ids=["picked"])
+
+    assert [item["id"] for item in client.updated] == ["picked"]
+    assert client.updated[0]["snippet"]["title"] == "Previewed title"
+    assert env.ytdlp.calls == [] and env.ai.calls == []
+    assert result.scheduled == 1
+    assert {job["video_id"]: job["status"] for job in env.queue.jobs(10)}["new1"] == "queued"
+
+
+def test_named_video_that_is_not_eligible_changes_nothing(env, capsys):
+    client = FakeYouTube([video("a", "2026-12-05T01:00:00Z")])
+
+    result = env.run(client, apply=True, video_ids=["missing"])
+
+    assert client.updated == [] and env.ytdlp.calls == []
+    assert result.considered == 0
+    assert "missing" in capsys.readouterr().out
+
+
 def test_new_shorts_go_first_oldest_first_and_retries_last(env):
     env.ytdlp.script["old-retry"] = [RuntimeError("network down")]
     client = FakeYouTube([video("old-retry", "2026-12-05T01:00:00Z")])

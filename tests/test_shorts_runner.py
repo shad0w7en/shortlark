@@ -180,3 +180,19 @@ def test_automation_command(monkeypatch, capsys):
     assert fake.calls == [["on", "07:15"]] and "ON" in capsys.readouterr().out
     assert cli.main(["shorts", "automation", "status"]) == 0
     assert "ON." in capsys.readouterr().out
+
+
+def test_schedule_shorts_video_option_reaches_the_scheduler(monkeypatch, fake_youtube):
+    from stream_clipper import cli
+
+    seen = {}
+
+    def fake_run(*_args, **kwargs):
+        seen.update(kwargs)
+        return ScheduleRun()
+
+    monkeypatch.setattr(shorts_scheduler, "run_schedule_job", fake_run)
+    monkeypatch.setattr(cli, "_load", lambda _args: Config())
+    code = cli.main(["schedule-shorts", "--apply", "--video", "abc", "--video", "def"])
+    assert code == 0
+    assert seen["apply"] is True and seen["video_ids"] == ["abc", "def"]

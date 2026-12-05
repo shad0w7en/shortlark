@@ -202,7 +202,8 @@ def cmd_schedule_shorts(args: argparse.Namespace) -> int:
     if args.max_videos is not None and args.max_videos < 0:
         print("--max-videos must be 0 (unlimited) or more.")
         return 2
-    return run_scheduler(cfg, apply=args.apply, max_videos=args.max_videos)
+    return run_scheduler(cfg, apply=args.apply, max_videos=args.max_videos,
+                         video_ids=args.video)
 
 
 STATUS_WORDS = {
@@ -523,6 +524,10 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument(
         "--max-videos", type=int,
         help="optional per-run cap; 0 means process all eligible Shorts",
+    )
+    ss.add_argument(
+        "--video", action="append", metavar="VIDEO_ID",
+        help="only handle this Short (repeat for more); uses its saved preview text",
     )
     ss.add_argument(
         "--history", nargs="?", const="", metavar="VIDEO_ID",

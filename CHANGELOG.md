@@ -9,6 +9,8 @@ versions follow SemVer.
 - `shortlark shorts list | retry | skip | remove` to see and manage every Short in the
   scheduler queue. Manual retry (one, several or `--all`) skips the backoff wait and attempt
   limit, runs after new Shorts and explains any wait.
+- `shortlark schedule-shorts --video VIDEO_ID` handles only the Shorts you name, using the
+  title and description saved by the preview.
 - `shortlark shorts automation on | off | status`: a daily Windows task that catches up
   after a missed run and never runs twice at once.
 - Notifications for scheduler failures, expired YouTube sign-in and Shorts that need review.

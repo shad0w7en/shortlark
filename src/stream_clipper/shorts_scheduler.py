@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as daytime
@@ -649,8 +649,10 @@ class _Run:
         clock: Callable[[], float],
         sleep: Callable[[float], None],
         rng: Callable[[], float],
+        only: set[str] | None = None,
     ) -> None:
         self.config = config
+        self.only = only
         self.client = client
         self.queue = queue
         self.apply = apply
@@ -694,7 +696,10 @@ class _Run:
         ] + [_as_datetime(value) for value in self.queue.scheduled_publish_times()]
 
     def _next_job(self, handled: set[str]) -> dict[str, Any] | None:
-        for job in self.queue.due_jobs(set(self.videos_by_id), 0, self.clock()):
+        ids = set(self.videos_by_id)
+        if self.only is not None:
+            ids &= self.only
+        for job in self.queue.due_jobs(ids, 0, self.clock()):
             if job["video_id"] not in handled:
                 return job
         return None
@@ -1037,6 +1042,9 @@ class _Run:
         if not self.videos_by_id:
             print(f"No unlisted Shorts uploaded after {self.cutoff.isoformat()} are eligible.")
             return self.result
+        for video_id in sorted((self.only or set()) - set(self.videos_by_id)):
+            print(f"{video_id} is not an eligible unlisted Short (it may be private, public, "
+                  "already scheduled or uploaded before the cutoff); it was left alone.")
         counts = self.queue.counts()
         print("Shorts queue: " + ", ".join(
             f"{status}={count}" for status, count in sorted(counts.items())))
@@ -1103,8 +1111,10 @@ def run_schedule_job(
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
     rng: Callable[[], float] | None = None,
+    video_ids: Iterable[str] | None = None,
 ) -> ScheduleRun:
-    """Run the scheduler once. `now`/`clock`, `sleep` and `rng` exist for tests."""
+    """Run the scheduler once. `video_ids` limits the run to those Shorts.
+    `now`/`clock`, `sleep` and `rng` exist for tests."""
     limit = config.shorts_max_videos if max_videos is None else max_videos
     if limit < 0:
         raise SchedulerError("max_videos must be 0 (unlimited) or more.")
@@ -1118,7 +1128,8 @@ def run_schedule_job(
     args = (config, client)
     kwargs = dict(apply=apply, limit=limit, generator=generator, clock=clock,
                   sleep=sleep or (lambda seconds: time.sleep(seconds)),
-                  rng=rng or random.random)
+                  rng=rng or random.random,
+                  only=set(video_ids) if video_ids else None)
     if job_queue is not None:
         return _Run(*args, job_queue, **kwargs).run()
     with ShortsSchedulerQueue(":memory:") as temporary_queue:

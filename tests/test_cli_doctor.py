@@ -139,13 +139,14 @@ def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
     monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
     monkeypatch.setattr(
         shorts_scheduler, "run_schedule_job",
-        lambda _cfg, _client, job_queue=None, apply=False, max_videos=None: (
-            calls.append((apply, max_videos, job_queue is not None)) or ScheduleRun()
+        lambda _cfg, _client, job_queue=None, apply=False, max_videos=None, video_ids=None: (
+            calls.append((apply, max_videos, job_queue is not None, video_ids))
+            or ScheduleRun()
         ),
     )
 
     assert cli.main(["schedule-shorts"]) == 0
-    assert calls == [(False, None, True)]
+    assert calls == [(False, None, True, None)]
     assert credentials[0][0] == paths.default_token_file()
 
 
