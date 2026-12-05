@@ -103,3 +103,20 @@ def test_tray_menu_and_wait_for_obs(monkeypatch):
     app.toggle()  # cancels the wait
     t.join(10)
     assert app.status == "Stopped" and not t.is_alive()
+
+
+@pytest.mark.parametrize("track_kind", ["ASR", "asr"])
+def test_auto_transcript_accepts_asr_track_kind_in_any_case(track_kind):
+    listing = {"items": [
+        {"id": "manual", "snippet": {"trackKind": "standard", "language": "en",
+                                     "status": "serving"}},
+        {"id": "auto", "snippet": {"trackKind": track_kind, "language": "hi",
+                                   "status": "serving"}},
+    ]}
+    vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nnamaste"
+    client = mocked_client([
+        ({"status": "200"}, json.dumps(listing)),
+        ({"status": "200"}, vtt),
+    ])
+
+    assert client.auto_transcript("video") == (vtt, "hi")

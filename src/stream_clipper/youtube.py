@@ -329,8 +329,10 @@ class YouTubeClient:
                 part="id,snippet", videoId=video_id).execute()
             tracks = [
                 item for item in response.get("items") or []
-                if (item.get("snippet") or {}).get("trackKind") == "ASR"
-                and (item.get("snippet") or {}).get("status", "serving") == "serving"
+                # The docs spell it "ASR"; compare without case so "asr" also matches.
+                if str((item.get("snippet") or {}).get("trackKind", "")).upper() == "ASR"
+                and str((item.get("snippet") or {}).get("status", "serving")).lower()
+                == "serving"
             ]
             if not tracks:
                 return None
