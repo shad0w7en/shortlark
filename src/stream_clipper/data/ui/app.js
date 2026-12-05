@@ -1,0 +1,488 @@
+"use strict";
+// Shortlark window. Talks to Python through window.pywebview.api (desktop_api.DesktopApi).
+// All text from YouTube, the AI or logs is inserted as text, never as HTML.
+
+const page = document.getElementById("page");
+let api = null;
+let current = "";
+let refreshTimer = null;
+let logFilter = "everything";
+let showTechnical = false;
+
+// ---------------------------------------------------------------- tiny DOM helper
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === false || value == null) continue;
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "class") el.className = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue;
+    el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return el;
+}
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function toast(text) {
+  const el = h("div", { class: "toast", role: "status" }, text);
+  document.body.append(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+function confirmDialog(title, text, okLabel) {
+  return new Promise((resolve) => {
+    const close = (answer) => { overlay.remove(); resolve(answer); };
+    const overlay = h("div", { class: "overlay" },
+      h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title },
+        h("h2", {}, title), h("p", { class: "muted" }, text),
+        h("div", { class: "row" },
+          h("button", { onclick: () => close(false) }, "Cancel"),
+          h("button", { class: "primary", onclick: () => close(true) }, okLabel))));
+    document.body.append(overlay);
+    overlay.querySelector("button.primary").focus();
+  });
+}
+
+function textDialog(title, text) {
+  const overlay = h("div", { class: "overlay", onclick: (e) => { if (e.target === overlay) overlay.remove(); } },
+    h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("h2", {}, title), h("pre", { class: "output" }, text),
+      h("div", { class: "row" }, h("button", { onclick: () => overlay.remove() }, "Close"))));
+  document.body.append(overlay);
+}
+
+// Poll a background task until it finishes; `onUpdate(state)` gets each state.
+async function follow(name, onUpdate) {
+  for (;;) {
+    const state = await api.task(name);
+    onUpdate(state);
+    if (!state.running) return state;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+// ---------------------------------------------------------------------- theme
+function applyTheme(theme) {
+  const dark = theme === "dark" ||
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.choice = theme;
+}
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () =>
+  applyTheme(document.documentElement.dataset.choice || "system"));
+
+// --------------------------------------------------------------------- router
+const pages = { dashboard, upcoming, review, logs, settings };
+
+async function show(name) {
+  if (!pages[name]) name = "dashboard";
+  current = name;
+  for (const link of document.querySelectorAll("nav.side a")) {
+    link.classList.toggle("active", link.dataset.page === name);
+    if (link.dataset.page === name) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  clearInterval(refreshTimer);
+  await render();
+  if (name === "dashboard" || name === "logs") refreshTimer = setInterval(render, 15000);
+}
+
+async function render() {
+  const name = current;
+  try {
+    const content = await pages[name]();
+    if (name !== current) return;           // user moved on while this loaded
+    page.replaceChildren(...[].concat(content).filter((part) => part != null && part !== false));
+  } catch (err) {
+    page.replaceChildren(h("div", { class: "card" }, h("h2", {}, "Something went wrong"),
+      h("p", { class: "muted" }, String(err && err.message || err)),
+      h("div", {}, h("button", { onclick: render }, "Try again"))));
+  }
+  updateBadge();
+}
+
+async function updateBadge() {
+  const d = await api.review();
+  const badge = document.getElementById("review-badge");
+  badge.hidden = d.items.length === 0;
+  badge.textContent = d.items.length;
+}
+
+function pageHeader(title, subtitle, ...actions) {
+  return h("header", { class: "page" },
+    h("div", {}, h("h1", {}, title), subtitle ? h("p", {}, subtitle) : null),
+    h("div", { class: "row" }, actions));
+}
+
+// ------------------------------------------------------------------ dashboard
+let schedulerOutput = "";
+
+async function dashboard() {
+  const d = await api.dashboard();
+  const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
+  const runStatus = h("span", { class: "muted small" });
+
+  async function runScheduler(apply) {
+    if (apply && !await confirmDialog("Schedule Shorts now?",
+        "This writes AI titles and descriptions to your new unlisted Shorts and sets when they " +
+        "go public. Shorts that need review are left alone.", "Schedule now")) return;
+    const started = await api.run_scheduler(apply);
+    if (!started.started) { toast(started.message); return; }
+    outputBox.hidden = false;
+    outputBox.textContent = apply ? "Scheduling… this can take a while (20 seconds between caption downloads)."
+      : "Previewing… nothing changes on YouTube.";
+    const end = await follow("scheduler", (s) => {
+      runStatus.replaceChildren(s.running ? h("span", { class: "spinner" }) : "", s.running ? " Running" : "");
+    });
+    schedulerOutput = end.output || "Finished.";
+    outputBox.textContent = schedulerOutput;
+    if (current === "dashboard") render();
+  }
+
+  const automationToggle = h("input", { type: "checkbox", class: "toggle", checked: d.automation.enabled,
+    "aria-label": "Automatic scheduling",
+    onchange: async (e) => {
+      const result = await api.set_automation(e.target.checked, d.automation.time);
+      if (!result.ok) { e.target.checked = !e.target.checked; toast(result.message); }
+      render();
+    } });
+
+  const watchButton = h("button", { onclick: async () => { await api.toggle_watching(); setTimeout(render, 600); } },
+    d.watching.active || /Starting|Waiting/.test(d.watching.status) ? "Stop" : "Start");
+
+  return [
+    pageHeader("Dashboard", d.headline,
+      runStatus,
+      h("button", { onclick: () => runScheduler(false) }, "Preview next run"),
+      h("button", { class: "primary", onclick: () => runScheduler(true) }, "Run now")),
+    h("section", { class: "card", "aria-label": "Automation" },
+      h("label", { class: "switch" },
+        h("div", {},
+          h("h2", {}, `Automatic scheduling is ${d.automation.enabled ? "on" : "off"}`),
+          h("p", { class: "muted" }, d.automation.enabled
+            ? `Runs every day at ${d.automation.time}, or as soon as the PC is on.` +
+              (d.last_activity ? ` Last activity ${d.last_activity}.` : "")
+            : "Turn it on to schedule new unlisted Shorts every day without opening the app.")),
+        automationToggle)),
+    h("div", { class: "grid" },
+      h("div", { class: "tile" }, h("div", { class: "label" }, "Clipper"),
+        h("div", { class: "value" }, h("span", { class: `dot ${d.watching.active ? "on" : ""}` }),
+          h("span", { class: "grow" }, d.watching.status), watchButton)),
+      h("a", { class: "tile", href: "#settings" }, h("div", { class: "label" }, "YouTube"),
+        h("div", { class: "value" }, h("span", { class: `dot ${d.youtube.ok ? "on" : "off"}` }), d.youtube.text)),
+      h("a", { class: "tile", href: "#upcoming" }, h("div", { class: "label" }, "Scheduled"),
+        h("div", { class: "value" }, d.scheduled.count
+          ? `${plural(d.scheduled.count, "Short")}, through ${d.scheduled.until}` : "Nothing yet")),
+      h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
+        h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
+    outputBox,
+    h("div", { class: "cols" },
+      h("section", { class: "card" },
+        h("div", { class: "row between" }, h("h2", {}, "Coming up"),
+          h("a", { href: "#upcoming" }, "See all")),
+        d.upcoming.length ? h("div", { class: "list" }, d.upcoming.map((u) =>
+          h("div", {}, h("span", { class: "when" }, u.when), h("span", { class: "grow" }, u.title))))
+          : h("p", { class: "empty" }, "Nothing scheduled yet."),
+        d.waiting ? h("p", { class: "muted small" }, `${plural(d.waiting, "more Short")} waiting for titles and a time.`) : null),
+      h("section", { class: "card" },
+        h("div", { class: "row between" }, h("h2", {}, "Recent activity"),
+          h("a", { href: "#logs" }, "Open logs")),
+        d.recent.length ? h("div", { class: "list" }, d.recent.map((e) =>
+          h("div", {}, h("span", { class: "when" }, e.time), h("span", { class: `grow ${e.level === "bad" ? "bad" : ""}` }, e.text))))
+          : h("p", { class: "empty" }, "No activity yet."))),
+  ];
+}
+
+// ------------------------------------------------------------------- upcoming
+async function upcoming() {
+  const d = await api.upcoming();
+  const row = (u) => h("div", {},
+    h("span", { class: "when" }, u.when || "No time yet"),
+    h("span", { class: "grow" }, u.title),
+    h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio"));
+  return [
+    pageHeader("Upcoming schedule", "When each Short goes public. You can still change any title in YouTube Studio."),
+    h("section", { class: "card" }, h("h2", {}, `Scheduled (${d.scheduled.length})`),
+      d.scheduled.length ? h("div", { class: "list" }, d.scheduled.map(row)) : h("p", { class: "empty" }, "Nothing scheduled yet.")),
+    d.ready.length ? h("section", { class: "card" }, h("h2", {}, `Title written, waiting for a time (${d.ready.length})`),
+      h("div", { class: "list" }, d.ready.map(row))) : null,
+    d.waiting ? h("p", { class: "muted" }, `${plural(d.waiting, "Short")} still need captions or a title. The next run handles them.`) : null,
+  ];
+}
+
+// --------------------------------------------------------------------- review
+async function review() {
+  const d = await api.review();
+  const doRetry = async (ids) => { const r = await api.retry(ids); toast(r.message); render(); };
+  const items = d.items.map((item) => {
+    const details = h("pre", { class: "output", hidden: true }, item.details);
+    return h("article", { class: "review-item" },
+      h("img", { class: "thumb", alt: "", src: `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/default.jpg` }),
+      h("div", { class: "info" },
+        h("span", { class: "strong" }, item.title),
+        h("span", { class: "muted small" }, item.uploaded ? `Uploaded ${item.uploaded}` : ""),
+        h("span", { class: "bad" }, item.headline),
+        h("span", { class: "muted" }, item.advice),
+        h("span", { class: "row small" },
+          h("a", { onclick: () => api.open("studio", item.video_id) }, "Open in YouTube Studio"),
+          h("a", { onclick: () => { details.hidden = !details.hidden; } }, "Show details")),
+        details),
+      h("div", { class: "row" },
+        h("button", { onclick: async () => { const r = await api.skip(item.video_id); toast(r.message); render(); } }, "Skip"),
+        h("button", { class: "primary", onclick: () => doRetry([item.video_id]) }, "Retry")));
+  });
+  return [
+    pageHeader("Needs review", "These Shorts were not scheduled. Each one says what happened and what you can do.",
+      d.items.length ? h("button", { class: "primary", onclick: () => doRetry(null) }, `Retry all (${d.items.length})`) : null),
+    h("div", { class: "note", role: "note" },
+      h("span", {}, "A retry runs after any new Shorts. It still waits 20 seconds between caption requests, " +
+        "and longer if YouTube has asked the app to slow down.")),
+    h("section", { class: "card list" }, items.length ? items : h("p", { class: "empty" }, "Nothing needs review. 🎉")),
+  ];
+}
+
+// ----------------------------------------------------------------------- logs
+async function logs() {
+  const d = await api.logs(logFilter, 200);
+  const shown = showTechnical ? d.entries : d.entries.filter((e) => !e.detail);
+  const chip = (value, label) => h("button", { class: "chip", "aria-pressed": String(logFilter === value),
+    onclick: () => { logFilter = value; render(); } }, label);
+  return [
+    pageHeader("Logs", "What the app did, newest first. Keys and passwords are never written here.",
+      h("button", { onclick: async () => { await navigator.clipboard.writeText(await api.copy_for_help()); toast("Copied. Paste it in a message to whoever is helping you."); } }, "Copy for help"),
+      h("button", { onclick: () => api.open("logs") }, "Open log folder")),
+    h("div", { class: "row between" },
+      h("div", { class: "row", role: "group", "aria-label": "Show" },
+        chip("everything", "Everything"), chip("problems", "Problems only"),
+        chip("scheduler", "Scheduler"), chip("clips", "Clips and uploads")),
+      h("label", { class: "row muted" }, h("input", { type: "checkbox", checked: showTechnical,
+        onchange: (e) => { showTechnical = e.target.checked; render(); } }), "Show technical details")),
+    h("section", { class: "card list", "aria-label": "Log entries" },
+      shown.length ? shown.map((e) => h("div", { class: `log-entry ${/WARN|ERR|CRIT/.test(e.level) ? "problem" : ""}` },
+        h("span", { class: "when" }, `${e.day.slice(5)} ${e.time}`),
+        h("span", { class: "grow" }, showTechnical ? h("pre", { class: "output" }, e.technical) : e.message)))
+        : h("p", { class: "empty" }, "Nothing to show.")),
+  ];
+}
+
+// ------------------------------------------------------------------- settings
+function field(label, input, hint) {
+  return h("label", { class: "field" }, h("span", {}, label), input, hint ? h("span", { class: "muted small" }, hint) : null);
+}
+
+async function settings() {
+  const s = await api.settings();
+  const f = s.form;
+  const message = h("p", { class: "message", role: "status" });
+  const inputs = {};
+  const text = (name, attrs = {}) => (inputs[name] = h("input", { type: "text", value: f[name] ?? "", ...attrs }));
+  const select = (name, options) => (inputs[name] = h("select", {},
+    options.map(([value, label]) => h("option", { value, selected: String(f[name]) === value }, label))));
+
+  const autoToggle = h("input", { type: "checkbox", class: "toggle", checked: s.automation.enabled });
+  const autoTime = h("input", { type: "time", value: s.automation.time });
+  const windowToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_window_enabled });
+  const aiKey = h("input", { type: "password", placeholder: s.ai_key_saved ? "Saved (type to replace)" : "Paste your AI key", autocomplete: "off" });
+  const obsPassword = h("input", { type: "password", placeholder: s.obs_password_saved ? "Saved (type to replace)" : "OBS WebSocket password", autocomplete: "off" });
+  const aiMessage = h("span", { role: "status" });
+  const obsMessage = h("span", { role: "status" });
+  const signInMessage = h("span", { role: "status", class: "muted" });
+
+  function values() {
+    const v = {};
+    for (const [name, el] of Object.entries(inputs)) v[name] = el.value;
+    v.shorts_window_enabled = windowToggle.checked;
+    v.split = Number(inputs.split.value);
+    if (aiKey.value.trim()) v.ai_api_key = aiKey.value.trim();
+    if (obsPassword.value) v.password = obsPassword.value;
+    return v;
+  }
+
+  async function save() {
+    const result = await api.save_settings(values());
+    if (result.ok) {
+      const auto = await api.set_automation(autoToggle.checked, autoTime.value || "09:00");
+      if (!auto.ok) { message.className = "message bad"; message.textContent = auto.message; return; }
+      aiKey.value = ""; obsPassword.value = "";
+    }
+    message.className = `message ${result.ok ? "good" : "bad"}`;
+    message.textContent = result.message;
+  }
+
+  const themeRadios = ["system", "light", "dark"].map((value) => h("label", { class: "row" },
+    h("input", { type: "radio", name: "theme", value, checked: s.theme === value,
+      onchange: async () => { await api.set_theme(value); applyTheme(value); } }),
+    { system: "Match Windows", light: "Light", dark: "Dark" }[value]));
+
+  return [
+    pageHeader("Settings", "Changes are saved when you press Save. Keys stay on this PC.",
+      h("button", { onclick: () => openWizard() }, "Run setup again"),
+      h("button", { class: "primary", onclick: save }, "Save")),
+    s.problem ? h("div", { class: "note" }, s.problem) : null,
+    message,
+    h("div", { class: "settings-grid" },
+      h("section", { class: "card" }, h("h2", {}, "Automatic scheduling"),
+        h("label", { class: "switch" }, h("span", {}, "Schedule new Shorts every day"), autoToggle),
+        field("Daily run time", autoTime, "If the PC is off at that time, it runs as soon as you turn it on.")),
+      h("section", { class: "card" }, h("h2", {}, "When Shorts go public"),
+        h("label", { class: "switch" }, h("span", {}, "Only between these times (India time)"), windowToggle),
+        h("div", { class: "row" },
+          field("From", text("shorts_window_start", { type: "time" })),
+          field("Until", text("shorts_window_end", { type: "time" })),
+          field("Hours apart", text("shorts_gap_hours", { type: "number", min: "0.5", step: "0.5" }))),
+        field("Only Shorts uploaded after", text("shorts_cutoff", { type: "date" })),
+        field("Most Shorts per run", text("shorts_max_videos", { type: "number", min: "0" }), "0 means all of them.")),
+      h("section", { class: "card" }, h("h2", {}, "AI for titles and descriptions"),
+        field("Provider", select("ai_provider", [["gemini", "Gemini (free tier)"], ["claude", "Claude"], ["gpt", "OpenAI GPT"]])),
+        field("Model", text("ai_model")),
+        field("Your AI key", aiKey),
+        h("div", { class: "row" }, h("button", { onclick: async () => {
+          aiMessage.className = ""; aiMessage.textContent = "Checking…";
+          const r = await api.test_ai(inputs.ai_provider.value, inputs.ai_model.value, aiKey.value);
+          aiMessage.className = r.ok ? "good" : "bad"; aiMessage.textContent = r.message; } }, "Test key and model"), aiMessage)),
+      h("section", { class: "card" }, h("h2", {}, "YouTube"),
+        h("p", {}, s.oauth_saved ? "Your Google client file is saved." : "No Google client file yet."),
+        h("div", { class: "row" },
+          h("button", { onclick: async () => { const r = await api.choose_google_file(false); if (r.message) toast(r.message); } }, "Choose Google client file"),
+          h("button", { onclick: async () => {
+            const r = await api.sign_in(s.scheduler_oauth_saved); if (!r.started) { toast(r.message); return; }
+            signInMessage.textContent = "Finish signing in in your browser…";
+            const end = await follow("sign_in", () => {});
+            signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, "Sign in to YouTube")),
+        signInMessage),
+      h("section", { class: "card" }, h("h2", {}, "OBS and clips"),
+        h("div", { class: "row" }, field("OBS host", text("host")), field("Port", text("port", { type: "number" }))),
+        field("OBS WebSocket password", obsPassword),
+        field("Facecam source name", text("facecam")),
+        field("Replay folder", text("replay_dir"), "Leave empty to use the folder OBS records to."),
+        h("div", { class: "row" },
+          field("Shape", select("aspect", [["9:16", "Tall (9:16)"], ["1:1", "Square (1:1)"]])),
+          field("Gameplay share (%)", (inputs.split = h("input", { type: "number", min: "20", max: "90", value: Math.round(f.split) })))),
+        h("div", { class: "row" },
+          h("button", { onclick: async () => {
+            obsMessage.className = ""; obsMessage.textContent = "Connecting…";
+            const r = await api.test_obs({ host: inputs.host.value, port: inputs.port.value, password: obsPassword.value });
+            obsMessage.className = r.ok ? "good" : "bad"; obsMessage.textContent = r.message; } }, "Test OBS connection"),
+          h("button", { onclick: async () => {
+            const r = await api.check_setup(); if (!r.started) { toast(r.message); return; }
+            const end = await follow("doctor", () => {}); textDialog("Setup check", end.output); } }, "Run setup check")),
+        obsMessage),
+      h("section", { class: "card" }, h("h2", {}, "Appearance"),
+        h("div", { class: "row", role: "radiogroup", "aria-label": "Theme" }, themeRadios),
+        h("p", { class: "muted small" }, "The tray icon (ShortlarkTray) keeps watching OBS when this window is closed."))),
+  ];
+}
+
+// --------------------------------------------------------------------- wizard
+async function openWizard() {
+  const s = await api.settings();
+  const f = s.form;
+  const steps = ["Welcome", "OBS", "Google", "YouTube", "AI", "Schedule"];
+  let step = 0;
+  const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", provider: f.ai_provider,
+    model: f.ai_model, key: "", automation: true, time: s.automation.time,
+    start: f.shorts_window_start, end: f.shorts_window_end, gap: f.shorts_gap_hours };
+  const overlay = h("div", { class: "overlay" });
+  const box = h("div", { class: "dialog wizard", role: "dialog", "aria-modal": "true", "aria-label": "Setup" });
+  overlay.append(box);
+  document.body.append(overlay);
+
+  const bind = (key, attrs = {}) => h("input", { type: "text", value: state[key] ?? "", ...attrs,
+    oninput: (e) => { state[key] = e.target.type === "checkbox" ? e.target.checked : e.target.value; } });
+  const status = () => h("p", { class: "message", role: "status" });
+
+  function body() {
+    const msg = status();
+    const say = (r) => { msg.className = `message ${r.ok ? "good" : "bad"}`; msg.textContent = r.message || r.output || ""; };
+    switch (steps[step]) {
+      case "Welcome": return [h("h1", {}, "Welcome to Shortlark"),
+        h("p", {}, "This takes about 10 minutes. You will connect OBS, your own Google project, your YouTube channel and your own AI key."),
+        h("p", { class: "muted" }, "Everything stays on this PC. Nothing is shared with the app's makers.")];
+      case "OBS": return [h("h1", {}, "Connect OBS"),
+        h("p", { class: "muted" }, "In OBS: Tools → WebSocket Server Settings → Enable. Copy the port and password here."),
+        h("div", { class: "row" }, field("Host", bind("host")), field("Port", bind("port", { type: "number" }))),
+        field("Password", bind("password", { type: "password", placeholder: s.obs_password_saved ? "Saved" : "" })),
+        field("Facecam source name", bind("facecam"), "The exact name of your camera source in OBS."),
+        h("div", { class: "row" }, h("button", { onclick: async () => { msg.textContent = "Connecting…";
+          say(await api.test_obs({ host: state.host, port: state.port, password: state.password })); } }, "Test connection")), msg];
+      case "Google": return [h("h1", {}, "Your Google project"),
+        h("p", {}, "Shortlark uses your own free Google Cloud project, so your quota and sign-in are yours alone."),
+        h("ol", { class: "muted" },
+          h("li", {}, "Open console.cloud.google.com and create a project."),
+          h("li", {}, "APIs & Services → Library → enable YouTube Data API v3."),
+          h("li", {}, "OAuth consent screen → External; add yourself as a test user."),
+          h("li", {}, "Credentials → Create credentials → OAuth client ID → Desktop app → Download JSON.")),
+        h("p", {}, s.oauth_saved ? "A Google client file is already saved. You can choose a new one." : ""),
+        h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => say(await api.choose_google_file(false)) }, "Choose the downloaded file")), msg];
+      case "YouTube": return [h("h1", {}, "Sign in to YouTube"),
+        h("p", {}, "Your browser opens. Pick your Google account, then the channel your Shorts are on."),
+        h("p", { class: "muted" }, "If Google says the app is not verified, press Advanced → Go to (unsafe). It is your own project."),
+        h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
+          const r = await api.sign_in(false); if (!r.started) { say({ ok: false, message: r.message }); return; }
+          msg.textContent = "Waiting for you to finish in the browser…";
+          say(await follow("sign_in", () => {})); } }, "Sign in")), msg];
+      case "AI": return [h("h1", {}, "Your AI key"),
+        h("p", {}, "Titles and descriptions are written by AI. Gemini has a free tier: get a key at aistudio.google.com."),
+        h("div", { class: "row" },
+          field("Provider", (() => { const el = h("select", { onchange: (e) => { state.provider = e.target.value; } },
+            [["gemini", "Gemini (free tier)"], ["claude", "Claude"], ["gpt", "OpenAI GPT"]].map(([v, l]) =>
+              h("option", { value: v, selected: state.provider === v }, l))); return el; })()),
+          field("Model", bind("model"))),
+        field("Key", bind("key", { type: "password", placeholder: s.ai_key_saved ? "Saved" : "Paste your key" })),
+        h("div", { class: "row" }, h("button", { onclick: async () => { msg.textContent = "Checking…";
+          say(await api.test_ai(state.provider, state.model, state.key)); } }, "Test key")), msg];
+      case "Schedule": return [h("h1", {}, "When should Shorts go public?"),
+        h("div", { class: "row" }, field("From", bind("start", { type: "time" })), field("Until", bind("end", { type: "time" })),
+          field("Hours apart", bind("gap", { type: "number", min: "0.5", step: "0.5" }))),
+        h("label", { class: "switch" }, h("span", {}, "Schedule new Shorts automatically every day"),
+          h("input", { type: "checkbox", class: "toggle", checked: state.automation, onchange: (e) => { state.automation = e.target.checked; } })),
+        field("Daily run time", bind("time", { type: "time" })), msg];
+    }
+    return [];
+  }
+
+  async function finish() {
+    const values = { host: state.host, port: state.port, facecam: state.facecam, ai_provider: state.provider,
+      ai_model: state.model, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap };
+    if (state.password) values.password = state.password;
+    if (state.key) values.ai_api_key = state.key;
+    const r = await api.save_settings(values);
+    if (!r.ok) { toast(r.message); return; }
+    const a = await api.set_automation(state.automation, state.time || "09:00");
+    if (!a.ok) toast(a.message);
+    overlay.remove();
+    toast("Setup finished.");
+    render();
+  }
+
+  function draw() {
+    box.replaceChildren(
+      h("div", { class: "steps", "aria-hidden": "true" }, steps.map((_, i) => h("span", { class: i <= step ? "done" : "" }))),
+      h("p", { class: "muted small" }, `Step ${step + 1} of ${steps.length}`),
+      ...body(),
+      h("div", { class: "row between" },
+        h("button", { onclick: () => overlay.remove() }, "Close"),
+        h("div", { class: "row" },
+          step > 0 ? h("button", { onclick: () => { step--; draw(); } }, "Back") : null,
+          step < steps.length - 1
+            ? h("button", { class: "primary", onclick: () => { step++; draw(); } }, step === 0 ? "Start" : "Next")
+            : h("button", { class: "primary", onclick: finish }, "Finish"))));
+  }
+  draw();
+}
+
+// ----------------------------------------------------------------------- boot
+async function boot() {
+  api = window.pywebview.api;
+  const info = await api.app_info();
+  applyTheme(info.theme);
+  document.getElementById("side-foot").textContent = `Version ${info.version}`;
+  window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+  await show(location.hash.slice(1) || "dashboard");
+  if (info.needs_setup) openWizard();
+}
+if (window.pywebview && window.pywebview.api) boot();
+else window.addEventListener("pywebviewready", boot);

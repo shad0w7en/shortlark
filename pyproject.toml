@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["pystray>=0.19", "Pillow>=10"]
+gui = ["pystray>=0.19", "Pillow>=10", "pywebview>=6.2"]
 captions = ["faster-whisper>=1.0"]
 dev = ["pytest>=8", "ruff>=0.6", "pyinstaller>=6.5"]
 
@@ -46,7 +46,7 @@ stream-clipper-gui = "stream_clipper.gui:gui_main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-stream_clipper = ["data/*"]
+stream_clipper = ["data/*", "data/ui/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

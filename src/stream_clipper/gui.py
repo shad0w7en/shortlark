@@ -972,6 +972,8 @@ def gui_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="Shortlark")
     parser.add_argument("--smoke-test", action="store_true",
                         help=argparse.SUPPRESS)
+    parser.add_argument("--classic", action="store_true",
+                        help="open the older, simpler dashboard instead")
     args = parser.parse_args(argv)
     if args.smoke_test:
         import tkinter as tk
@@ -992,6 +994,14 @@ def gui_main(argv: list[str] | None = None) -> int:
             except FfmpegError:
                 return 1
         return 0
+    if not args.classic:
+        try:
+            from stream_clipper import desktop_app
+
+            desktop_app.run()
+            return 0
+        except Exception:  # no WebView2 or pywebview: the classic dashboard still works
+            log.exception("The new window could not open; using the classic dashboard.")
     import tkinter as tk
 
     root = tk.Tk()
