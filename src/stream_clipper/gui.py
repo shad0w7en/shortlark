@@ -37,6 +37,22 @@ def make_icon(active: bool):
     return grey
 
 
+APP_USER_MODEL_ID = "Shadow7en.Shortlark"
+
+
+def use_own_taskbar_button() -> None:
+    """Give Shortlark its own taskbar button and icon. Without this, a run from source is
+    grouped with python.exe and shows Python's icon."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        log.debug("Could not set the taskbar app ID.", exc_info=True)
+
+
 def set_window_icon(root) -> None:
     """Show the Shortlark logo on a Tk window and its taskbar button."""
     try:
@@ -1012,6 +1028,7 @@ def gui_main(argv: list[str] | None = None) -> int:
         from stream_clipper.desktop_app import bundle_problems
 
         return 2 if bundle_problems() else 0  # 2: the new window could not open
+    use_own_taskbar_button()
     if not args.classic:
         try:
             from stream_clipper import desktop_app

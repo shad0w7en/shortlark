@@ -56,6 +56,8 @@ def test_review_items_explain_what_happened_and_what_to_do():
     assert items[0]["headline"] == "No captions 48 hours after upload"
     assert "YouTube Studio" in items[0]["advice"]
     assert review_reason("Failed (3 of 3 attempts used)")[0] == "All automatic attempts used"
+    headline, advice = review_reason("No transcript returned by either source.")
+    assert headline == "No captions found" and "YouTube Studio" in advice
 
 
 def test_dashboard_summarises_queue_sign_in_and_automation():
@@ -210,3 +212,20 @@ def test_credit_links_open_the_makers_pages():
     assert api.open("instagram")["ok"] is True and api.open("youtube")["ok"] is True
     assert opened == ["https://www.instagram.com/shadow7en/",
                       "https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w"]
+
+
+def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
+    import ctypes
+    import sys
+    from types import SimpleNamespace
+
+    from stream_clipper import gui
+
+    if sys.platform != "win32":
+        return
+    seen = []
+    fake = SimpleNamespace(shell32=SimpleNamespace(
+        SetCurrentProcessExplicitAppUserModelID=seen.append))
+    monkeypatch.setattr(ctypes, "windll", fake)
+    gui.use_own_taskbar_button()
+    assert seen == ["Shadow7en.Shortlark"]

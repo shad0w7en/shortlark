@@ -60,4 +60,5 @@ def run(config_path: str | None = None) -> None:
     window.events.closed += api.shutdown
     threading.Thread(target=_update_daily_task, name="update-daily-task", daemon=True).start()
     log.info("step=desktop Opening the %s window.", APP_NAME)
-    webview.start(gui="edgechromium", storage_path=str(paths.app_dir() / "webview"))
+    webview.start(gui="edgechromium", storage_path=str(paths.app_dir() / "webview"),
+                  icon=str(paths.icon_file("ico")))  # also when run from source
