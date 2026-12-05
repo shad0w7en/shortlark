@@ -1,0 +1,16 @@
+Stream Clipper Windows releases bundle the FFmpeg 9.1 Essentials build for Windows x64
+provided by Gyan Doshi:
+https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+
+The bundled FFmpeg reports that it is licensed under the GNU General Public License,
+version 3 or later. It is an independent executable launched by Stream Clipper.
+The matching FFmpeg source is available at:
+https://github.com/FFmpeg/FFmpeg/commit/74e4393595
+
+The matching build README and license from the FFmpeg package are included in the
+release under licenses/ffmpeg. Build details and external library information are
+available from:
+https://github.com/GyanD/codexffmpeg
+
+FFmpeg is a trademark of Fabrice Bellard. Stream Clipper is not affiliated with or
+endorsed by the FFmpeg project or Gyan Doshi.

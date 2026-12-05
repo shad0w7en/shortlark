@@ -26,24 +26,62 @@ jobs:
       - name: Secret scan
         run: python scripts/secret_scan.py
 
-      # FFmpeg is NOT bundled. Users install it separately from the dashboard or winget.
+      - name: Download verified FFmpeg build
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-9.1-essentials_build.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-9.1"
+          $url = "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedHash = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          if ($actualHash -ne $expectedHash) {
+            throw "FFmpeg archive checksum did not match the pinned release."
+          }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $ffmpeg = Get-ChildItem $extract -Filter "ffmpeg.exe" -Recurse |
+            Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe was not found in the verified archive." }
+          $ffprobe = Join-Path $ffmpeg.Directory.FullName "ffprobe.exe"
+          if (-not (Test-Path $ffprobe)) { throw "ffprobe.exe was not found beside ffmpeg.exe." }
+          "STREAMCLIPPER_FFMPEG_DIR=$($ffmpeg.Directory.FullName)" >> $env:GITHUB_ENV
+          $packageRoot = Split-Path $ffmpeg.Directory.FullName -Parent
+          $licenseDir = "dist\licenses\ffmpeg"
+          New-Item -ItemType Directory -Force $licenseDir | Out-Null
+          $license = Get-ChildItem $packageRoot -Filter "LICENSE*" -File -Recurse |
+            Select-Object -First 1
+          $readme = Get-ChildItem $packageRoot -Filter "README*" -File -Recurse |
+            Select-Object -First 1
+          if (-not $license -or -not $readme) {
+            throw "The FFmpeg archive must include its license and build README."
+          }
+          Copy-Item $license.FullName "$licenseDir\FFMPEG-LICENSE.txt"
+          Copy-Item $readme.FullName "$licenseDir\FFMPEG-BUILD-README.txt"
+          Copy-Item packaging\FFMPEG-THIRD-PARTY-NOTICE.txt $licenseDir
+
       - name: Build StreamClipper.exe (console)
         run: >
           pyinstaller --noconfirm --clean --onefile --console --name StreamClipper
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
+          --collect-all yt_dlp
           --hidden-import winotify
           packaging/entry.py
 
       - name: Build StreamClipperGUI.exe (desktop dashboard)
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name StreamClipperGUI
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
+          --collect-all yt_dlp
           --collect-all pystray
           --collect-all PIL
           --hidden-import winotify
@@ -53,10 +91,13 @@ jobs:
       - name: Build StreamClipperTray.exe (tray, no console)
         run: >
           pyinstaller --noconfirm --onefile --windowed --name StreamClipperTray
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffmpeg.exe;."
+          --add-binary "$env:STREAMCLIPPER_FFMPEG_DIR\ffprobe.exe;."
           --collect-data stream_clipper
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
+          --collect-all yt_dlp
           --hidden-import winotify
           --hidden-import pystray._win32
           packaging/entry_tray.py
@@ -75,18 +116,33 @@ jobs:
             $env:PATH = $pythonPath
           }
 
-      - name: Zip
+      - name: Build portable ZIP
         shell: pwsh
         run: |
-          $name = "StreamClipper-${{ github.ref_name }}-windows"
+          $name = "StreamClipper-${{ github.ref_name }}-windows-portable"
           New-Item -ItemType Directory $name | Out-Null
           New-Item -ItemType Directory "$name\docs" | Out-Null
+          New-Item -ItemType Directory "$name\licenses\ffmpeg" | Out-Null
           Copy-Item dist\StreamClipper.exe, dist\StreamClipperGUI.exe, dist\StreamClipperTray.exe $name
-          Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml $name
+          Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml, `
+            packaging\FFMPEG-THIRD-PARTY-NOTICE.txt $name
           Copy-Item docs\GETTING_STARTED_FOR_STREAMERS.md "$name\docs"
+          Copy-Item dist\licenses\ffmpeg\* "$name\licenses\ffmpeg" -Recurse
           Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          & $iscc "/DAppVersion=$version" packaging\StreamClipper.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: StreamClipper-*-windows.zip
+          files: |
+            StreamClipper-*-windows-portable.zip
+            StreamClipper-*-windows-setup.exe
           generate_release_notes: true

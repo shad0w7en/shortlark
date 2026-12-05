@@ -11,6 +11,7 @@ import json
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
+from datetime import date, time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -82,7 +83,7 @@ class ClipConfig:
 @dataclass
 class YouTubeConfig:
     enabled: bool = True
-    privacy: str = "private"
+    privacy: str = "unlisted"
     category_id: str = "20"  # Gaming
     title_template: str = "{game} | {date} {time} #Shorts"
     description_template: str = "Clipped live on {date} at {time} ({tz}).\n\n#Shorts"
@@ -98,6 +99,16 @@ class YouTubeConfig:
     limit_pause_hours: float = 6.0
     client_secret_file: str = ""
     token_file: str = ""
+    shorts_cutoff_date: str = "2026-01-01"
+    shorts_max_videos: int = 0
+    shorts_window_enabled: bool = True
+    shorts_window_start: str = "10:00"
+    shorts_window_end: str = "22:00"
+    shorts_gap_hours: float = 2.0
+    ai_provider: str = "gemini"
+    ai_model: str = "gemini-3.5-flash-lite"
+    ai_api_key: str = ""
+    ai_min_interval_seconds: float = 4.0
 
 
 @dataclass
@@ -349,6 +360,30 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.max_attempts must be at least 1")
     if y.limit_pause_hours <= 0:
         p.append("youtube.limit_pause_hours must be more than 0")
+    if y.shorts_max_videos < 0:
+        p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
+    if y.shorts_gap_hours <= 0:
+        p.append("youtube.shorts_gap_hours must be more than 0")
+    if y.ai_min_interval_seconds < 0:
+        p.append("youtube.ai_min_interval_seconds must be 0 or more")
+    if y.ai_provider not in {"gemini", "claude", "gpt"}:
+        p.append("youtube.ai_provider must be gemini, claude or gpt")
+    if not y.ai_model.strip():
+        p.append("youtube.ai_model must not be empty")
+    try:
+        date.fromisoformat(y.shorts_cutoff_date)
+    except ValueError:
+        p.append("youtube.shorts_cutoff_date must be an ISO date (YYYY-MM-DD)")
+    try:
+        start = time.fromisoformat(y.shorts_window_start)
+        end = time.fromisoformat(y.shorts_window_end)
+        if (start.isoformat(timespec="minutes") != y.shorts_window_start
+                or end.isoformat(timespec="minutes") != y.shorts_window_end):
+            p.append("youtube.shorts_window_start and shorts_window_end must use HH:MM")
+        if y.shorts_window_enabled and start >= end:
+            p.append("youtube.shorts_window_start must be earlier than shorts_window_end")
+    except ValueError:
+        p.append("youtube.shorts_window_start and shorts_window_end must use HH:MM")
     if not y.title_template.strip():
         p.append("youtube.title_template must not be empty")
     try:

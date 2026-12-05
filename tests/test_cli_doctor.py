@@ -108,10 +108,14 @@ def test_cli_help_and_version(capsys):
 
 
 def test_cli_config_masks_password(capsys):
-    write_env({"STREAMCLIPPER_OBS_PASSWORD": "hunter2"})
+    write_env({
+        "STREAMCLIPPER_OBS_PASSWORD": "hunter2",
+        "STREAMCLIPPER_YOUTUBE_AI_API_KEY": "fake-key-value",
+    })
     assert cli.main(["config"]) == 0
     out = capsys.readouterr().out
-    assert "hunter2" not in out and "********" in out and "# .env" in out
+    assert "hunter2" not in out and "fake-key-value" not in out
+    assert out.count("********") == 2 and "# .env" in out
 
 
 def test_cli_reports_all_config_errors(capsys, monkeypatch):
@@ -120,6 +124,24 @@ def test_cli_reports_all_config_errors(capsys, monkeypatch):
     assert cli.main(["config"]) == 2
     out = capsys.readouterr().out
     assert "obs.port" in out and "clip.layout" in out
+
+
+def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
+    from stream_clipper import shorts_scheduler, youtube
+    from stream_clipper.shorts_scheduler import ScheduleRun
+
+    calls = []
+    monkeypatch.setattr(youtube, "load_credentials", lambda _path: object())
+    monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
+    monkeypatch.setattr(
+        shorts_scheduler, "run_schedule_job",
+        lambda _cfg, _client, apply=False, max_videos=None: (
+            calls.append((apply, max_videos)) or ScheduleRun()
+        ),
+    )
+
+    assert cli.main(["schedule-shorts"]) == 0
+    assert calls == [(False, None)]
 
 
 def test_cli_queue_add_list_retry_clear(capsys, tmp_path):

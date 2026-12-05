@@ -8,13 +8,14 @@ import sys
 import threading
 from dataclasses import fields
 from pathlib import Path
+from typing import Any
 
 from stream_clipper import __version__, paths
 from stream_clipper.config import SECTIONS, Config, ConfigError, load_config
 from stream_clipper.log import get_logger, setup_logging
 
 log = get_logger("cli")
-SECRET_KEYS = {"obs.password"}
+SECRET_KEYS = {"obs.password", "youtube.ai_api_key"}
 
 
 def _load(args: argparse.Namespace) -> Config:
@@ -120,6 +121,68 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
         print("Uploads that were waiting for login will resume.")
     q.close()
     return 0
+
+
+def cmd_schedule_shorts(args: argparse.Namespace) -> int:
+    from stream_clipper.shorts_scheduler import SchedulerError, run_schedule_job
+    from stream_clipper.youtube import YouTubeClient, YouTubeError, load_credentials
+
+    cfg = _load(args)
+    if args.max_videos is not None and args.max_videos < 0:
+        print("--max-videos must be 0 (unlimited) or more.")
+        return 2
+    client = None
+    try:
+        client = YouTubeClient(load_credentials(cfg.token_path()))
+        result = run_schedule_job(
+            cfg.youtube, client, apply=args.apply, max_videos=args.max_videos,
+        )
+    except (SchedulerError, YouTubeError, OSError) as exc:
+        print(f"Shorts scheduler could not run: {exc}")
+        if client is not None:
+            _print_youtube_quota_usage(client)
+        return 1
+    _print_youtube_quota_usage(client)
+    return 1 if result.failed else 0
+
+
+def _print_youtube_quota_usage(client: Any) -> None:
+    quota_exceeded = getattr(client, "project_quota_exceeded", False)
+    get_usage = getattr(client, "quota_usage", None)
+    usage = get_usage() if get_usage is not None else None
+    if quota_exceeded:
+        print(
+            "YouTube reported quotaExceeded: the project's applicable daily quota is "
+            "exhausted (0 remaining for requests using that quota)."
+        )
+    if usage is None:
+        return
+    from stream_clipper.youtube_quota import (
+        DEFAULT_DAILY_QUOTA_UNITS,
+        DEFAULT_DAILY_UPLOAD_CALLS,
+    )
+
+    print(
+        f"App-local YouTube API tracking for {usage.quota_day} Pacific Time: "
+        f"{usage.units_used:,}/{DEFAULT_DAILY_QUOTA_UNITS:,} default units recorded "
+        "by this app (not the project total)."
+    )
+    if usage.calls_by_method:
+        details = ", ".join(
+            f"{method} {usage.calls_by_method[method]} call(s)/"
+            f"{usage.units_by_method[method]:,} units"
+            for method in sorted(usage.calls_by_method)
+        )
+        print(f"  By method: {details}")
+    if usage.video_upload_calls:
+        print(
+            f"  Video uploads: {usage.video_upload_calls}/"
+            f"{DEFAULT_DAILY_UPLOAD_CALLS} calls in the separate default upload bucket."
+        )
+    print(
+        "  Project-wide remaining quota is unknown locally; tracking excludes other apps "
+        "and usage before local tracking. Check Google Cloud Console for the project total."
+    )
 
 
 def cmd_clip(args: argparse.Namespace) -> int:
@@ -272,6 +335,18 @@ def build_parser() -> argparse.ArgumentParser:
     yl = sub.add_parser("youtube-login", help="log in and choose the channel")
     yl.add_argument("--no-browser", action="store_true", help="print the URL instead")
     yl.set_defaults(func=cmd_youtube_login)
+
+    ss = sub.add_parser(
+        "schedule-shorts",
+        help="preview metadata and schedule eligible unlisted Shorts (use --apply to write)",
+    )
+    ss.add_argument("--apply", action="store_true",
+                    help="write title, description and publish schedule to YouTube")
+    ss.add_argument(
+        "--max-videos", type=int,
+        help="optional per-run cap; 0 means process all eligible Shorts",
+    )
+    ss.set_defaults(func=cmd_schedule_shorts)
 
     c = sub.add_parser("clip", help="make a Short from one file")
     c.add_argument("file")

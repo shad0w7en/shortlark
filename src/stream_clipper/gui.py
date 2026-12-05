@@ -266,8 +266,8 @@ class DashboardApp:
         self.tk, self.ttk = tk, ttk
         self.root = root
         self.root.title(f"{APP_NAME} - Setup and status")
-        self.root.geometry("790x800")
-        self.root.minsize(720, 700)
+        self.root.geometry("900x820")
+        self.root.minsize(760, 700)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.config_path = paths.default_config_file()
         self.engine = None
@@ -285,6 +285,18 @@ class DashboardApp:
         self.oauth_path = tk.StringVar()
         self.aspect = tk.StringVar(value="9:16")
         self.split = tk.DoubleVar(value=60)
+        self.shorts_cutoff = tk.StringVar()
+        self.shorts_max_videos = tk.StringVar()
+        self.shorts_window_enabled = tk.BooleanVar(value=True)
+        self.shorts_window_start = tk.StringVar()
+        self.shorts_window_end = tk.StringVar()
+        self.shorts_gap_hours = tk.StringVar()
+        self.ai_provider = tk.StringVar()
+        self.ai_model = tk.StringVar()
+        self.ai_api_key = tk.StringVar()
+        self.ai_key_status = tk.StringVar()
+        self.scheduler_status = tk.StringVar(value="Ready to preview.")
+        self._scheduler_running = False
         self._build()
         self._load_settings()
         self._pump()
@@ -292,8 +304,12 @@ class DashboardApp:
 
     def _build(self) -> None:
         tk, ttk = self.tk, self.ttk
-        outer = ttk.Frame(self.root, padding=16)
-        outer.pack(fill="both", expand=True)
+        tabs = ttk.Notebook(self.root)
+        tabs.pack(fill="both", expand=True)
+        outer = ttk.Frame(tabs, padding=16)
+        scheduler = ttk.Frame(tabs, padding=16)
+        tabs.add(outer, text="Clipper")
+        tabs.add(scheduler, text="Schedule Shorts")
         header = ttk.Frame(outer)
         header.pack(fill="x")
         ttk.Label(header, text="Stream Clipper", font=("Segoe UI", 20, "bold")).pack(
@@ -302,8 +318,8 @@ class DashboardApp:
         ttk.Label(header, text="Created by YT/Shadow7en").pack(side="right", anchor="e")
         ttk.Label(
             outer,
-            text=("Save a replay in OBS to make a clip. OBS and your own Google Desktop OAuth "
-                  "setup are required. FFmpeg is installed separately and is never included."),
+            text=("Save a replay in OBS to make a clip. OBS and YouTube sign-in are required. "
+                  "FFmpeg is included in the Windows release."),
             wraplength=740,
         ).pack(anchor="w", pady=(3, 12))
 
@@ -394,6 +410,99 @@ class DashboardApp:
         ttk.Label(outer, text=f"Settings and private login files are kept in {paths.app_dir()}",
                   wraplength=740).pack(anchor="w", pady=(10, 0))
         self._draw_preview()
+        self._build_scheduler_tab(scheduler)
+
+    def _build_scheduler_tab(self, parent) -> None:
+        from tkinter import scrolledtext
+
+        ttk = self.ttk
+        ttk.Label(parent, text="YouTube Shorts scheduler",
+                  font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(
+            parent,
+            text=("Preview is safe and makes no YouTube changes. Apply updates eligible unlisted "
+                  "Shorts with AI-generated titles/descriptions, then schedules them as private."),
+            wraplength=820,
+        ).pack(anchor="w", pady=(4, 12))
+
+        settings = ttk.LabelFrame(parent, text="Schedule and AI settings", padding=12)
+        settings.pack(fill="x")
+        settings.columnconfigure(1, weight=1)
+
+        def entry_row(row: int, label: str, variable, show: str | None = None) -> None:
+            ttk.Label(settings, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10),
+                                                pady=5)
+            ttk.Entry(settings, textvariable=variable, show=show).grid(
+                row=row, column=1, sticky="ew", pady=5
+            )
+
+        entry_row(0, "Only videos uploaded after (YYYY-MM-DD)", self.shorts_cutoff)
+        ttk.Label(settings, text="AI provider").grid(row=1, column=0, sticky="w",
+                                                    padx=(0, 10), pady=5)
+        ttk.Combobox(settings, textvariable=self.ai_provider, state="readonly",
+                     values=("gemini", "claude", "gpt"), width=18).grid(
+            row=1, column=1, sticky="w", pady=5
+        )
+        entry_row(2, "AI model", self.ai_model)
+        entry_row(3, "AI API key (blank keeps the saved key)", self.ai_api_key, show="*")
+        ttk.Label(settings, textvariable=self.ai_key_status).grid(
+            row=4, column=1, sticky="w", pady=(0, 6)
+        )
+        ttk.Label(
+            settings,
+            text=("This is your AI provider key, not your YouTube login. Keys are saved only "
+                  "in your Windows user settings."),
+            wraplength=760,
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        ttk.Checkbutton(
+            settings, text="Use a daily publishing window",
+            variable=self.shorts_window_enabled,
+        ).grid(row=6, column=0, columnspan=2, sticky="w", pady=4)
+        ttk.Label(settings, text="Window start (Asia/Kolkata)").grid(
+            row=7, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        ttk.Entry(settings, textvariable=self.shorts_window_start, width=12).grid(
+            row=7, column=1, sticky="w", pady=5
+        )
+        ttk.Label(settings, text="Window end (Asia/Kolkata)").grid(
+            row=8, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        ttk.Entry(settings, textvariable=self.shorts_window_end, width=12).grid(
+            row=8, column=1, sticky="w", pady=5
+        )
+        ttk.Label(settings, text="Hours between scheduled Shorts").grid(
+            row=9, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        ttk.Entry(settings, textvariable=self.shorts_gap_hours, width=12).grid(
+            row=9, column=1, sticky="w", pady=5
+        )
+        ttk.Label(settings, text="Maximum videos per run (0 = unlimited)").grid(
+            row=10, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        ttk.Entry(settings, textvariable=self.shorts_max_videos, width=12).grid(
+            row=10, column=1, sticky="w", pady=5
+        )
+
+        actions = ttk.Frame(parent)
+        actions.pack(fill="x", pady=(10, 6))
+        ttk.Button(actions, text="Save scheduler settings",
+                   command=self.save_settings).pack(side="left", padx=(0, 8))
+        ttk.Button(actions, text="Sign in to YouTube",
+                   command=self.youtube_login).pack(side="left", padx=8)
+        self.preview_schedule_button = ttk.Button(
+            actions, text="Preview", command=lambda: self.run_shorts_scheduler(apply=False)
+        )
+        self.preview_schedule_button.pack(side="right", padx=(8, 0))
+        self.apply_schedule_button = ttk.Button(
+            actions, text="Apply schedule", command=lambda: self.run_shorts_scheduler(apply=True)
+        )
+        self.apply_schedule_button.pack(side="right")
+        ttk.Label(parent, textvariable=self.scheduler_status).pack(anchor="w", pady=(0, 6))
+        self.scheduler_output = scrolledtext.ScrolledText(
+            parent, wrap="word", height=16, font=("Consolas", 10), state="disabled",
+        )
+        self.scheduler_output.pack(fill="both", expand=True)
 
     def _load_settings(self) -> None:
         try:
@@ -408,6 +517,17 @@ class DashboardApp:
         self.ffmpeg.set(cfg.paths.ffmpeg)
         self.aspect.set(cfg.clip.aspect_ratio)
         self.split.set(cfg.clip.gameplay_ratio * 100)
+        self.shorts_cutoff.set(cfg.youtube.shorts_cutoff_date)
+        self.shorts_max_videos.set(str(cfg.youtube.shorts_max_videos))
+        self.shorts_window_enabled.set(cfg.youtube.shorts_window_enabled)
+        self.shorts_window_start.set(cfg.youtube.shorts_window_start)
+        self.shorts_window_end.set(cfg.youtube.shorts_window_end)
+        self.shorts_gap_hours.set(str(cfg.youtube.shorts_gap_hours))
+        self.ai_provider.set(cfg.youtube.ai_provider)
+        self.ai_model.set(cfg.youtube.ai_model)
+        self.ai_key_status.set(
+            "An AI key is saved on this PC." if cfg.youtube.ai_api_key else "No AI key saved yet."
+        )
         secret = cfg.client_secret_path()
         self.oauth_path.set(str(secret) if secret.is_file() else "")
 
@@ -445,6 +565,22 @@ class DashboardApp:
             cfg.clip.gameplay_ratio = self.split.get() / 100
         except ValueError as exc:
             raise ConfigError([f"OBS port must be a whole number: {exc}"]) from None
+        try:
+            cfg.youtube.shorts_gap_hours = float(self.shorts_gap_hours.get().strip())
+        except ValueError:
+            raise ConfigError(["Hours between Shorts must be a number."]) from None
+        try:
+            cfg.youtube.shorts_max_videos = int(self.shorts_max_videos.get().strip())
+        except ValueError:
+            raise ConfigError(["Maximum videos per run must be a whole number."]) from None
+        cfg.youtube.shorts_cutoff_date = self.shorts_cutoff.get().strip()
+        cfg.youtube.shorts_window_enabled = self.shorts_window_enabled.get()
+        cfg.youtube.shorts_window_start = self.shorts_window_start.get().strip()
+        cfg.youtube.shorts_window_end = self.shorts_window_end.get().strip()
+        cfg.youtube.ai_provider = self.ai_provider.get().strip()
+        cfg.youtube.ai_model = self.ai_model.get().strip()
+        if self.ai_api_key.get().strip():
+            cfg.youtube.ai_api_key = self.ai_api_key.get().strip()
         problems = validate(cfg)
         if problems:
             raise ConfigError(problems)
@@ -463,14 +599,34 @@ class DashboardApp:
                 "STREAMCLIPPER_PATHS_FFMPEG": cfg.paths.ffmpeg,
                 "STREAMCLIPPER_CLIP_ASPECT_RATIO": cfg.clip.aspect_ratio,
                 "STREAMCLIPPER_CLIP_GAMEPLAY_RATIO": f"{cfg.clip.gameplay_ratio:.2f}",
+                "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE":
+                    cfg.youtube.shorts_cutoff_date,
+                "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS":
+                    str(cfg.youtube.shorts_max_videos),
+                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_ENABLED":
+                    str(cfg.youtube.shorts_window_enabled).lower(),
+                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_START":
+                    cfg.youtube.shorts_window_start,
+                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_END":
+                    cfg.youtube.shorts_window_end,
+                "STREAMCLIPPER_YOUTUBE_SHORTS_GAP_HOURS":
+                    str(cfg.youtube.shorts_gap_hours),
+                "STREAMCLIPPER_YOUTUBE_AI_PROVIDER": cfg.youtube.ai_provider,
+                "STREAMCLIPPER_YOUTUBE_AI_MODEL": cfg.youtube.ai_model,
             }
             if self._oauth_override:
                 updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
                     str(paths.default_client_secret())
             if self.password.get():
                 updates["STREAMCLIPPER_OBS_PASSWORD"] = self.password.get()
+            if self.ai_api_key.get().strip():
+                updates["STREAMCLIPPER_YOUTUBE_AI_API_KEY"] = self.ai_api_key.get().strip()
             write_env(updates)
             self.password.set("")
+            self.ai_api_key.set("")
+            self.ai_key_status.set(
+                "An AI key is saved on this PC." if cfg.youtube.ai_api_key else "No AI key saved."
+            )
             if show_message:
                 self._show_info("Settings saved",
                                 f"Your settings were saved in {paths.app_dir()}.")
@@ -478,6 +634,65 @@ class DashboardApp:
         except (ConfigError, OSError) as exc:
             self._show_error("Could not save settings", str(exc))
             return None
+
+    def run_shorts_scheduler(self, apply: bool) -> None:
+        from tkinter import messagebox
+
+        if self._scheduler_running:
+            return
+        if apply and not messagebox.askyesno(
+            "Apply YouTube schedule",
+            "This will update titles and descriptions, set eligible videos to private, and "
+            "schedule them for publication. Continue?",
+            icon="warning",
+            parent=self.root,
+        ):
+            return
+        cfg = self.save_settings(show_message=False)
+        if cfg is None:
+            return
+        self._scheduler_running = True
+        self.preview_schedule_button.configure(state="disabled")
+        self.apply_schedule_button.configure(state="disabled")
+        self.scheduler_status.set("Running scheduler…")
+        self.scheduler_output.configure(state="normal")
+        self.scheduler_output.delete("1.0", "end")
+        self.scheduler_output.insert("end", "Connecting to YouTube and checking eligible Shorts…\n")
+        self.scheduler_output.configure(state="disabled")
+
+        def work() -> None:
+            output = io.StringIO()
+            client = None
+            try:
+                from stream_clipper.shorts_scheduler import run_schedule_job
+                from stream_clipper.youtube import YouTubeClient, load_credentials
+
+                with redirect_stdout(output):
+                    client = YouTubeClient(load_credentials(cfg.token_path()))
+                    run_schedule_job(cfg.youtube, client, apply=apply)
+                    from stream_clipper.cli import _print_youtube_quota_usage
+                    _print_youtube_quota_usage(client)
+            except Exception as exc:
+                log.exception("Shorts scheduler failed in the desktop UI")
+                output.write(f"\nShorts scheduler could not run: {exc}\n")
+                if client is not None:
+                    with redirect_stdout(output):
+                        from stream_clipper.cli import _print_youtube_quota_usage
+                        _print_youtube_quota_usage(client)
+            result = output.getvalue().strip() or "Scheduler finished without output."
+            self._ui.put(lambda text=result: self._finish_shorts_scheduler(text))
+
+        self._background(work)
+
+    def _finish_shorts_scheduler(self, output: str) -> None:
+        self._scheduler_running = False
+        self.preview_schedule_button.configure(state="normal")
+        self.apply_schedule_button.configure(state="normal")
+        self.scheduler_status.set("Finished. Review the output below.")
+        self.scheduler_output.configure(state="normal")
+        self.scheduler_output.delete("1.0", "end")
+        self.scheduler_output.insert("end", output + "\n")
+        self.scheduler_output.configure(state="disabled")
 
     def _browse_replay(self) -> None:
         from tkinter import filedialog
@@ -801,6 +1016,16 @@ def gui_main(argv: list[str] | None = None) -> int:
         if validate(Config()):
             return 1
         tk.Tcl()
+        if getattr(sys, "frozen", False):
+            from stream_clipper.ffmpeg import FfmpegError, find_ffmpeg, version
+
+            ffmpeg = find_ffmpeg()
+            if ffmpeg is None:
+                return 1
+            try:
+                version(ffmpeg)
+            except FfmpegError:
+                return 1
         return 0
     import tkinter as tk
 

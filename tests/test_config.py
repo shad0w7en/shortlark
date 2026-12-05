@@ -20,7 +20,9 @@ def test_defaults_without_files():
     assert cfg.clip.gameplay_ratio == 0.6
     assert cfg.clip.aspect_ratio == "9:16"
     assert cfg.clip.audio_tracks == [1]
-    assert cfg.youtube.privacy == "private"
+    assert cfg.youtube.privacy == "unlisted"
+    assert cfg.youtube.shorts_max_videos == 0
+    assert cfg.youtube.ai_model == "gemini-3.5-flash-lite"
     assert cfg.general.timezone == "Asia/Calcutta"
     assert cfg.tz.key == "Asia/Calcutta"
 
@@ -64,12 +66,16 @@ def test_env_value_types():
         "STREAMCLIPPER_CLIP_AUDIO_TRACKS": "1,2",
         "STREAMCLIPPER_YOUTUBE_TAGS": '["a", "b c"]',
         "STREAMCLIPPER_YOUTUBE_ENABLED": "no",
+        "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE": "2025-08-15",
+        "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS": "0",
         "STREAMCLIPPER_CLIP_FALLBACK_FACECAM": "1350, 750, 550, 310",
         "STREAMCLIPPER_YOUTUBE_SCENE_GAMES": '{"Main": "Valorant"}',
     })
     assert cfg.clip.audio_tracks == [1, 2]
     assert cfg.youtube.tags == ["a", "b c"]
     assert cfg.youtube.enabled is False
+    assert cfg.youtube.shorts_cutoff_date == "2025-08-15"
+    assert cfg.youtube.shorts_max_videos == 0
     assert cfg.clip.fallback_facecam == [1350, 750, 550, 310]
     assert cfg.youtube.scene_games == {"Main": "Valorant"}
 
@@ -94,6 +100,24 @@ def test_invalid_toml_is_reported(tmp_path):
     with pytest.raises(ConfigError) as ei:
         load_config(write(tmp_path / "c.toml", "[obs\nport=1"), environ={})
     assert "not valid TOML" in ei.value.problems[0]
+
+
+def test_scheduler_settings_are_validated(tmp_path):
+    config = write(
+        tmp_path / "c.toml",
+        '[youtube]\nshorts_cutoff_date = "not-a-date"\n'
+        'shorts_max_videos = -1\nshorts_gap_hours = 0\n'
+        'ai_provider = "unknown"\nshorts_window_start = "22:00"\n'
+        'shorts_window_end = "10:00"\n',
+    )
+    with pytest.raises(ConfigError) as ei:
+        load_config(config, environ={})
+    text = "\n".join(ei.value.problems)
+    assert "shorts_cutoff_date" in text
+    assert "shorts_max_videos" in text
+    assert "shorts_gap_hours" in text
+    assert "ai_provider" in text
+    assert "shorts_window_start" in text
 
 
 def test_reserved_env_not_flagged():

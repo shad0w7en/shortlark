@@ -57,7 +57,7 @@ def test_engine_end_to_end(tmp_path, replay_file):
     path, title, privacy = yt.uploads[0]
     assert path.name == "Short 2026-11-30 22-15-03.mp4"
     assert title.startswith("Gameplay | ")  # layout/title from the moment of the save
-    assert privacy == "private"
+    assert privacy == "unlisted"
     jobs = eng.queue.list()
     assert len(jobs) == 1 and jobs[0].status == DONE and jobs[0].video_id == "abc123"
     assert not path.exists()  # deleted after YouTube confirmed

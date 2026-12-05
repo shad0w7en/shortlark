@@ -39,6 +39,11 @@ def find_ffmpeg(configured: str = "") -> Path | None:
         if p.is_dir():
             p = p / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
         return p if p.is_file() else None
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir:
+        bundled = Path(bundle_dir) / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+        if bundled.is_file():
+            return bundled
     found = shutil.which("ffmpeg")
     if found:
         return Path(found)

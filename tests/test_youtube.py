@@ -127,3 +127,18 @@ def test_load_credentials_without_token(tmp_path):
     with pytest.raises(yt.YouTubeError) as ei:
         yt.load_credentials(tmp_path / "token.json")
     assert ei.value.kind == AUTH and "youtube-login" in str(ei.value)
+
+
+def test_youtube_edit_scope_is_requested():
+    assert "https://www.googleapis.com/auth/youtube.force-ssl" in yt.SCOPES
+
+
+@pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded"])
+def test_client_tracks_server_reported_project_quota_exhaustion(reason):
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._project_quota_exceeded = False
+
+    error = client._classify_api_error(http_error(403, reason))
+
+    assert error.reason == reason
+    assert client.project_quota_exceeded

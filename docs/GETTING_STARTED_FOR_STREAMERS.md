@@ -1,26 +1,26 @@
 # Stream Clipper: getting started for streamers
 
 Stream Clipper watches for OBS replay saves, makes a clip, and adds it to the YouTube
-upload queue. Uploads are **private by default**.
+upload queue. New clips are **unlisted by default**.
 
-You need OBS Studio, an internet connection for YouTube uploads, and your own Google
-Desktop OAuth client. FFmpeg is a separate install; it is not included in the app or ZIP.
-You do not need Python, pip, Git, or project dependencies when using a Windows release ZIP.
+You need OBS Studio, an internet connection, and your own Google Desktop OAuth client.
+FFmpeg and the Python dependencies are included in the Windows release. You do not need
+Python, pip, Git, or a separate FFmpeg install.
 
 ## 1. Download and open the Windows app
 
 1. Open the [Stream Clipper Releases page](https://github.com/shad0w7en/stream-clipper/releases).
-   If there is no Windows ZIP listed yet, an official ZIP has not been published; the source
-   download requires Python and is not the no-install option.
-2. Download `StreamClipper-vX.Y.Z-windows.zip`.
-3. In File Explorer, right-click the ZIP, choose **Extract All**, and extract it to a
-   permanent folder such as `Documents\StreamClipper`.
-4. Open that folder and double-click **StreamClipperGUI.exe**. If Windows shows a SmartScreen
-   warning, check that you downloaded the ZIP from the project Releases page before choosing
-   **More info > Run anyway**.
+   If neither Windows download is listed yet, an official release has not been published; the
+   source download requires Python and is not the no-install option.
+2. Download the Windows portable ZIP and extract it to a permanent folder such as
+   `Documents\StreamClipper`, or download and run the Windows installer.
+3. If you chose the ZIP, open the extracted folder. Double-click **StreamClipperGUI.exe**.
+   If Windows shows a SmartScreen warning, check that you downloaded the ZIP or installer
+   from the project Releases page before choosing **More info > Run anyway**.
 
-No installation or administrator access is normally needed. Keep the extracted folder in
-place; you can make a desktop shortcut to `StreamClipperGUI.exe`.
+No Python or FFmpeg installation is needed. Keep the extracted folder in place if you chose
+the portable ZIP; you can make a desktop shortcut to `StreamClipperGUI.exe`. The app targets
+Windows 10/11 x64. OBS Studio remains a separate required application.
 
 ## 2. Prepare OBS
 
@@ -79,21 +79,40 @@ For more detail, see [YouTube setup in the README](../README.md#youtube-setup). 
 Testing mode, logins can expire after 7 days; publishing your OAuth app to Production avoids
 that for your account.
 
-## 5. Install FFmpeg separately
+## 5. Set up Shorts retitling and scheduling (optional)
 
-FFmpeg is a separate program and is not bundled. In Stream Clipper choose **Install FFmpeg
-(winget)** and confirm, or install FFmpeg separately and select `ffmpeg.exe` in the settings.
-If you install it manually, use a Windows FFmpeg build that includes `ffprobe` and the
-`libx264` encoder. Restart Stream Clipper after installing, then choose **Check setup**.
+The **Schedule Shorts** tab finds eligible unlisted Shorts uploaded after the cutoff date,
+uses their transcript to propose a title and description, and lets you preview or apply a
+publishing schedule. The regular clip-upload flow does not require an AI key.
+
+1. In the **Schedule Shorts** tab, set the cutoff date and choose an AI provider and model.
+2. Enter your own AI provider API key. It is saved in your Windows user settings, not in the
+   application folder. Gemini has a free tier; check the provider's current terms and limits.
+3. Choose **Save scheduler settings**, then **Sign in to YouTube** if you have not already.
+   The sign-in asks for upload, read-only, and `youtube.force-ssl` access. Google uses the
+   last scope for reading captions and updating existing video details and schedules; review
+   the scope warning in [YouTube setup](../README.md#youtube-setup).
+4. Choose **Preview** first. Review each proposed title, description, and publish time.
+   Preview sends transcript text to the selected AI provider but does not change YouTube.
+5. Choose **Apply schedule** only when the preview looks right. Applying updates the metadata
+   and schedules the videos to become public at their scheduled times. YouTube's API project
+   eligibility can restrict public publishing; see the compliance note in
+   [YouTube setup](../README.md#youtube-setup).
+
+The default schedule starts the next day, spaces Shorts two hours apart, and uses a
+10:00-22:00 Asia/Kolkata window. The tab lets you change the cutoff, window, gap, and maximum
+videos per run (`0` means unlimited). For daily automation, use the Task Scheduler instructions
+in the project README; keep the app folder in the same place and make sure your Windows account
+is signed in when the task runs.
 
 ## 6. Check and start
 
 1. Choose **Check setup** and resolve any **FAIL** items. OBS must be running for its
-   connection and replay buffer checks.
+   connection and replay buffer checks. FFmpeg is included in the Windows release.
 2. Choose **Start watching**. The status shows which replay folder is being watched.
 3. During your stream, press the OBS **Save Replay** hotkey.
 4. Use **Open clips folder** to view the result, or **View upload queue** to see upload
-   progress. Uploads are private by default. **Retry failed uploads** retries failed jobs.
+   progress. Uploads are unlisted by default. **Retry failed uploads** retries failed jobs.
 5. Choose **Stop watching** when you are done.
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
@@ -107,7 +126,8 @@ beside the replay folder unless you have an output folder configured.
 - **Replay buffer is not running:** start it in OBS or enable automatic start when streaming.
 - **Facecam not found:** check the exact OBS source name and make sure it is visible in the
   live scene. The app reports when a scene uses a fallback crop.
-- **FFmpeg not found:** install it separately, restart the app, or select `ffmpeg.exe`.
+- **FFmpeg not found:** reinstall or re-extract the Windows release package. If you use a
+  source install, install FFmpeg separately or select `ffmpeg.exe`.
 - **YouTube setup failed:** choose a Desktop app OAuth JSON, ensure YouTube Data API v3 is
   enabled, and confirm the Google account has a YouTube channel.
 - **Logs:** `%APPDATA%\StreamClipper\logs\stream-clipper.log`.

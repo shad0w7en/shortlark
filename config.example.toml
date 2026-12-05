@@ -48,7 +48,7 @@ captions_language = ""     # "" = auto-detect, or e.g. "en", "hi"
 
 [youtube]
 enabled = true
-privacy = "private"        # private | unlisted | public
+privacy = "unlisted"       # private | unlisted | public
 category_id = "20"         # 20 = Gaming
 title_template = "{game} | {date} {time} #Shorts"
 description_template = "Clipped live on {date} at {time} ({tz}).\n\n#Shorts"
@@ -63,6 +63,16 @@ max_attempts = 10
 limit_pause_hours = 6.0
 client_secret_file = ""    # empty = %APPDATA%\StreamClipper\client_secret.json
 token_file = ""            # empty = %APPDATA%\StreamClipper\token.json
+shorts_cutoff_date = "2026-01-01" # Strictly after this date; cutoff day is excluded
+shorts_max_videos = 0      # 0 = examine all eligible Shorts; API quotas still apply
+shorts_window_enabled = true
+shorts_window_start = "10:00"
+shorts_window_end = "22:00"
+shorts_gap_hours = 2.0
+ai_provider = "gemini"     # gemini | claude | gpt
+ai_model = "gemini-3.5-flash-lite"
+ai_api_key = ""            # Set STREAMCLIPPER_YOUTUBE_AI_API_KEY in %APPDATA%\StreamClipper\.env
+ai_min_interval_seconds = 4.0
 
 [youtube.scene_games]
 # "OBS scene name" = "Game name used in {game}"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,20 @@ pytestmark = [needs_ffmpeg, pytest.mark.ffmpeg]
 def tools():
     ff = find_ffmpeg()
     return ff, find_ffprobe(ff)
+
+
+def test_find_bundled_ffmpeg_and_ffprobe(monkeypatch, tmp_path):
+    suffix = ".exe" if sys.platform == "win32" else ""
+    ffmpeg = tmp_path / f"ffmpeg{suffix}"
+    ffprobe = tmp_path / f"ffprobe{suffix}"
+    ffmpeg.touch()
+    ffprobe.touch()
+    monkeypatch.setattr("stream_clipper.ffmpeg.sys._MEIPASS", str(tmp_path), raising=False)
+    monkeypatch.setattr("stream_clipper.ffmpeg.shutil.which", lambda _name: None)
+    monkeypatch.setattr("stream_clipper.ffmpeg._winget_dirs", lambda: [])
+
+    assert find_ffmpeg() == ffmpeg
+    assert find_ffprobe(ffmpeg) == ffprobe
 
 
 def test_clip_window():
@@ -159,7 +174,7 @@ def test_clipper_end_to_end_queues_upload(tmp_path, replay_file, fake_obs):
     assert res.output.name == "Short 2026-11-30 22-15-03.mp4"
     assert res.plan.kind == "stacked"
     job = q.get(res.job_id)
-    assert job.title.startswith("Gameplay | ") and job.privacy == "private"
+    assert job.title.startswith("Gameplay | ") and job.privacy == "unlisted"
     assert not src.exists()  # source deleted after clipping
     # same name again gets a numbered file
     shutil.copy(replay_file, src)

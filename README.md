@@ -2,7 +2,7 @@
 
 Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
 is made and queued for upload: gameplay on top, your facecam below. A Windows dashboard
-provides first-run setup, settings, setup checks, and upload status.
+provides setup, clipping controls, upload status, and a preview-first Shorts scheduler.
 
 - Finds your facecam in whatever scene is live: moved, mirrored, partly off-screen, inside
   groups or nested scenes. If the cam covers half the screen or more (a "Talking" scene),
@@ -22,11 +22,12 @@ for download, setup, and your first clip.
 
 ## Quick start (Windows)
 
-**Windows release ZIP (no Python needed).** Download
-`StreamClipper-vX.Y.Z-windows.zip` from the [Releases page](https://github.com/shad0w7en/stream-clipper/releases),
-extract it somewhere permanent, and double-click `StreamClipperGUI.exe`. The dashboard guides
-you through OBS, your own Google Desktop OAuth JSON, layout settings, and setup checks. OBS,
-your own Google OAuth login, and separately installed FFmpeg are still required.
+**Windows release (no Python or FFmpeg install needed).** From the
+[Releases page](https://github.com/shad0w7en/stream-clipper/releases), either download the
+portable ZIP and extract it, or run the Windows installer. Open `StreamClipperGUI.exe`. The
+dashboard includes clipper setup and Shorts preview/apply controls. OBS Studio is still required
+for replay capture; each user also needs their own Google Desktop OAuth client and AI provider
+key for AI metadata.
 
 **Developer/source install (Python 3.11+ required).** Install Python from
 <https://www.python.org/downloads/windows/> and check that `py --version` reports 3.11 or
@@ -70,18 +71,19 @@ Then, in either case:
    stream-clipper run          # or double-click StreamClipperTray.exe
    ```
    Press the Save Replay hotkey. A toast appears when the Short is ready, and another when
-   it's on YouTube (private by default).
+   it's on YouTube (unlisted by default).
 
 Running `stream-clipper` (or double-clicking `StreamClipper.exe`) with no arguments shows
 a menu.
 
 ## Windows release (maintainers)
 
-The [release workflow](.github/workflows/release.yml) runs when a `v*` version tag is pushed.
-It builds `StreamClipperGUI.exe`, the CLI and tray executables, then publishes
-`StreamClipper-vX.Y.Z-windows.zip` with this guide. PyInstaller bundles the application and
-Python dependencies. FFmpeg and each streamer's OAuth files are not included. The executable
-is currently unsigned, so Windows SmartScreen may show a warning.
+The [release workflow](.github/workflows/release.yml) runs when a `v*` version tag is pushed
+(an ordinary branch push does not publish a release). It builds the dashboard, CLI, and tray
+executables, bundles Python dependencies and FFmpeg 9.1, then publishes a portable ZIP and a
+Windows installer. Releases target Windows 10/11 x64. OBS, per-user OAuth files, and AI keys are
+not bundled. FFmpeg's license, build README, and source notice ship with the packages. The
+executables are unsigned, so Windows SmartScreen may show a warning.
 
 ---
 
@@ -95,7 +97,10 @@ Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's f
    - *Branding*: app name "Stream Clipper", your email.
    - *Audience*: User type **External**. While it's in **Testing**, add your Google account
      under *Test users*.
-   - *Data access*: add the scopes `.../auth/youtube.upload` and `.../auth/youtube.readonly`.
+   - *Data access*: add the scopes `.../auth/youtube.upload`, `.../auth/youtube.readonly`,
+     and `.../auth/youtube.force-ssl`. The last scope is needed to read captions and update
+     existing video details/schedules; Google grants it broad edit/delete access to YouTube
+     videos, captions, ratings and comments.
 4. **Clients > Create client**: Application type **Desktop app**, then **Create**, then
    **Download JSON**.
    - The file must start with `{"installed": ...`. If yours starts with `{"web": ...` you
@@ -107,6 +112,13 @@ Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's f
      accounts are listed there),
    - approve the permissions. The app prints which channel it got. If it's the wrong one,
      run `stream-clipper youtube-login` again.
+   - If you already had a saved login before adding `youtube.force-ssl`, run
+     `stream-clipper youtube-login` again; a refresh token does not gain newly requested
+     scopes by itself.
+   - The API compliance audit for publishing public/unlisted videos is separate from Google
+     OAuth consent verification. Google says a sensitive-scope review may be required for
+     public apps; personal-use apps can qualify for an exception. See
+     [Google's OAuth verification guidance](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification).
 6. **Stop logins from expiring:** in *Google Auth Platform > Audience*, click **Publish
    app** ("In production"). In *Testing* mode, Google expires the login after 7 days and
    uploads pause with an `invalid_grant` message. For a personal tool you don't need
@@ -116,15 +128,29 @@ Everyone who uses Stream Clipper needs **their own** Google OAuth client. It's f
 The login is saved to `%APPDATA%\StreamClipper\token.json`, readable only by your Windows
 user. Secrets never go in the project folder.
 
-### Limits you should know (checked against Google's docs, Nov 2026)
+### Limits you should know (checked against Google's official docs, Dec 2026)
 
 | Limit | What it is | What Stream Clipper does |
 |---|---|---|
-| **API quota** | `videos.insert` has its own "Video Uploads" bucket: **100 calls per day**, 1 unit each. It resets at **midnight Pacific Time** (12:30 or 1:30 PM IST, depending on US daylight saving). Every call counts, including failed ones. | On `quotaExceeded`, pauses uploads until just after midnight PT, then resumes. |
+| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | The scheduler examines all eligible videos by default. YouTube's API quota and yt-dlp throttling still apply. |
 | **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. |
-| **Unverified API project = private?** | This was the rule from July 2020. On **2 Nov 2026** Google reversed it: uploads from unverified projects are no longer forced to private. | Uploads use your `privacy` setting (default `private`). If YouTube reports a different privacy than requested, the app warns you. |
+| **API compliance audit** | Google's current upload guide says uploads from unverified API projects are not restricted to private and an API Compliance Audit is not required to upload public or unlisted videos. Channel/account restrictions can still affect publishing. | Uploads use your `youtube.privacy` setting (default `unlisted`); the uploader warns if YouTube reports another privacy. |
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
 | **Shorts length** | Vertical or square videos up to **3 minutes** count as Shorts. | Clips longer than `max_seconds` (180) keep the last 3 minutes. |
+
+After `schedule-shorts`, the CLI reports this app's locally tracked API units for the current
+Pacific-time quota day and `videos.insert` calls separately from the default 100-call upload
+bucket. It does not infer project-wide remaining quota from that local count. If Google returns
+`quotaExceeded`, the CLI reports that the applicable project quota is exhausted. Tracking starts
+when this version first makes API calls; it cannot recover earlier usage or count calls from other
+apps using the same Google Cloud project. For authoritative project-wide usage, check the
+YouTube Data API v3 quota page in Google Cloud Console.
+
+YouTube says an active Community Guidelines strike can keep scheduled videos private during
+the penalty period; reschedule after the freeze. Shorts between one and three minutes with an
+active Content ID claim may also be blocked from playback. See
+[Community Guidelines strike effects](https://support.google.com/youtube/answer/2802032) and
+YouTube's [Shorts length rules](https://support.google.com/youtube/answer/15424877).
 
 ---
 
@@ -138,13 +164,14 @@ user. Secrets never go in the project folder.
 | `stream-clipper run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
 | `stream-clipper sources` | Lists sources in the live scene with their positions and marks your facecam |
 | `stream-clipper youtube-login [--no-browser]` | Log in and choose the channel |
+| `stream-clipper schedule-shorts [--apply] [--max-videos N]` | Preview or schedule metadata for eligible unlisted Shorts |
 | `stream-clipper clip FILE [--no-obs] [--upload/--no-upload] [--output DIR]` | Make a Short from any file |
 | `stream-clipper queue list [--status S]` | Show uploads |
 | `stream-clipper queue retry [ID] [--now]` | Retry failed uploads (`--now` also lifts limit/login pauses) |
 | `stream-clipper queue add FILE [--title T] [--scene S]` | Queue an existing video |
 | `stream-clipper queue clear [done\|failed\|pending\|all]` | Tidy the list (never deletes video files) |
 | `stream-clipper config` | Shows every setting and where it came from (password masked) |
-| `StreamClipperGUI.exe` | Windows setup dashboard, layout controls, setup check, watching and upload queue |
+| `StreamClipperGUI.exe` | Windows dashboard for clipper setup, upload queue, and Shorts scheduling |
 | `stream-clipper tray` / `StreamClipperTray.exe` | Tray app |
 
 `--config PATH` goes before the command: `stream-clipper --config D:\sc.toml run`.
@@ -192,7 +219,7 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `clip.delete_source_after_clip` | `false` | Delete the replay .mkv once the Short exists |
 | `clip.captions` / `captions_model` / `captions_language` | `false` / `small` / `""` | Burned-in captions (extra install, see below) |
 | `youtube.enabled` | `true` | Upload at all |
-| `youtube.privacy` | `private` | `private`, `unlisted` or `public` |
+| `youtube.privacy` | `unlisted` | `private`, `unlisted` or `public` |
 | `youtube.category_id` | `20` | Gaming |
 | `youtube.title_template` | `{game} \| {date} {time} #Shorts` | Fields: `{time} {date} {datetime} {weekday} {tz} {scene} {game} {hook} {n}` |
 | `youtube.description_template` | `Clipped live on {date} at {time} ({tz}).\n\n#Shorts` | Same fields |
@@ -209,6 +236,105 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
 | `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB) |
+
+### Retitle and schedule Shorts
+
+The independent `schedule-shorts` job checks only **unlisted** videos on your selected
+channel, uploaded after `youtube.shorts_cutoff_date`, no longer than 180 seconds, and
+portrait or square. Private videos are never candidates. It asks YouTube for an ASR caption
+first; if none is ready or the API cannot provide it, it tries `yt-dlp` without cookies.
+yt-dlp requests are paced; if YouTube responds with HTTP 429, the fallback is disabled for
+the rest of that run. Wait before retrying. Videos without a transcript are skipped and
+considered again on the next run.
+The run summary reports per-video lookup counts for both sources and any API limit reason or
+yt-dlp HTTP 429. These are video lookups, not individual HTTP request counts; YouTube does not
+publish a fixed yt-dlp request allowance or return an exact remaining API quota in these errors.
+
+The transcript is sent to the configured AI provider to generate a title (under 90 characters)
+and a short, transcript-grounded description with hashtags. The prompt treats transcript text
+as data, not instructions. Preview is the default:
+
+```powershell
+stream-clipper schedule-shorts
+stream-clipper schedule-shorts --apply
+```
+
+The preview still sends transcripts to the AI API, but makes no YouTube changes. `--apply`
+performs one `videos.update` for each video, setting title, description, private visibility
+and future `publishAt` together while retaining existing tags/category and other writable
+video settings. It starts no earlier than the next day, uses Asia/Kolkata, defaults to a
+10:00-22:00 window, and keeps the configured gap from already-scheduled private videos.
+Each run examines all eligible videos by default. One failed item is logged and does not stop
+the rest. `--max-videos N` or `youtube.shorts_max_videos` can optionally cap a run; `0` means
+unlimited. If YouTube's API quota or rate limit is reached, remaining API writes are deferred
+to a later run. The regular uploader/clip hotkey path remains separate.
+
+Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `youtube.shorts_cutoff_date` | `2026-01-01` | ISO date (`YYYY-MM-DD`); only videos uploaded strictly after it are eligible. For example, `2026-01-01` excludes Jan 1 and earlier. |
+| `youtube.shorts_max_videos` | `0` (unlimited) | Optional per-run cap; the dashboard exposes this setting; `0` examines all eligible videos |
+| `youtube.shorts_window_enabled` | `true` | Set `false` to remove the daily time window |
+| `youtube.shorts_window_start` / `shorts_window_end` | `10:00` / `22:00` | Asia/Kolkata scheduling window |
+| `youtube.shorts_gap_hours` | `2.0` | Minimum gap between scheduled Shorts |
+| `youtube.ai_provider` | `gemini` | `gemini`, `claude` or `gpt` |
+| `youtube.ai_model` | `gemini-3.5-flash-lite` | Provider model ID |
+| `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\StreamClipper\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
+| `youtube.ai_min_interval_seconds` | `4.0` | Minimum time between AI requests; 429 responses are retried using `Retry-After` |
+
+Google's current Gemini pricing page lists **`gemini-3.5-flash-lite`** as free on the standard
+Gemini API tier. On the free tier, Google may use submitted content to improve its products;
+review its current terms before sending transcripts. Claude and GPT providers are configurable
+but their API usage is billed or requires available credits. Keep the provider key in the
+per-user `.env`, never in the repository or a committed config file.
+
+In the desktop app, open **Schedule Shorts**, set the cutoff, provider/model, schedule window,
+gap, and maximum videos per run, enter your AI key, then choose **Save scheduler settings**.
+Choose **Sign in to YouTube**, run **Preview**, and inspect the proposed metadata and times
+before choosing **Apply schedule**.
+
+For a CLI first run, open the per-user `.env` with
+`notepad "$env:APPDATA\StreamClipper\.env"` and add
+`STREAMCLIPPER_YOUTUBE_AI_API_KEY=your-key-here` (replace the placeholder with your key).
+Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`, run
+`stream-clipper youtube-login` to authorize the new scope, and run
+`stream-clipper schedule-shorts` to preview. Inspect the proposed metadata and times before
+running `stream-clipper schedule-shorts --apply`. The preview calls the configured AI provider
+and sends it the transcripts, but it does not change YouTube.
+
+Official references checked for this feature: [YouTube upload/audit guidance](https://developers.google.com/youtube/data/guides/uploading_a_video),
+[videos.update](https://developers.google.com/youtube/data/reference/rest/v3/videos/update),
+[caption listing](https://developers.google.com/youtube/data/reference/rest/v3/captions/list),
+[caption download](https://developers.google.com/youtube/data/reference/rest/v3/captions/download),
+[quota costs](https://developers.google.com/youtube/data/determine_quota_cost),
+[OAuth refresh-token expiry](https://developers.google.com/identity/protocols/oauth2#expiration),
+[Shorts length/aspect ratio](https://support.google.com/youtube/answer/15424877),
+and [Gemini models/pricing](https://ai.google.dev/gemini-api/docs/models) /
+[pricing](https://ai.google.dev/gemini-api/docs/pricing).
+
+After you have reviewed a preview and want unattended changes, create a Windows Task Scheduler
+task to run daily. In PowerShell, use the matching command from the folder containing the app
+executable. For the portable Windows release:
+
+```powershell
+$exe = (Resolve-Path .\StreamClipper.exe).Path
+$action = "`"$exe`" schedule-shorts --apply"
+schtasks /Create /SC DAILY /ST 09:00 /TN "StreamClipper Shorts" /TR $action /F /IT
+```
+
+For a source install, use the virtual-environment Python in the action:
+
+```powershell
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+$action = "`"$python`" -m stream_clipper schedule-shorts --apply"
+schtasks /Create /SC DAILY /ST 09:00 /TN "StreamClipper Shorts" /TR $action /F /IT
+```
+
+Run the preview manually first; the scheduled `--apply` command changes YouTube. The task runs
+at the Windows account's local 09:00 and uses the app's rotating log at
+`%APPDATA%\StreamClipper\logs\stream-clipper.log`. To remove the task, run
+`schtasks /Delete /TN "StreamClipper Shorts" /F`.
 
 ### How the layout is chosen
 
@@ -302,8 +428,8 @@ update `CHANGELOG.md`, then push a tag:
 git tag v1.0.0
 git push origin v1.0.0
 ```
-GitHub Actions builds `StreamClipper.exe` and `StreamClipperTray.exe` with PyInstaller
-and attaches `StreamClipper-v1.0.0-windows.zip` to a GitHub Release.
+GitHub Actions builds the GUI, CLI, and tray executables with PyInstaller, bundles FFmpeg,
+and attaches a portable ZIP and Windows installer to a GitHub Release.
 
 ### Pushing this project to GitHub (first time)
 
@@ -330,4 +456,6 @@ chmod +x .git/hooks/pre-commit        # Git Bash on Windows
 
 ## License
 
-MIT. FFmpeg is not included; it is installed separately under its own license.
+The Stream Clipper source is MIT licensed. Windows releases also bundle FFmpeg under its
+GPL license; see `licenses/ffmpeg` in the release package for the license, build README,
+and source notice.

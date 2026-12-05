@@ -1,13 +1,13 @@
 """YouTube Data API v3: OAuth (installed-app flow), uploads and error classification.
 
-Facts checked against Google's docs (Nov 2026):
+Facts checked against Google's official docs (Dec 2026):
 - videos.insert has its own "Video Uploads" quota bucket: 100 calls/day by default, 1 unit
-  per call, reset at midnight Pacific Time. Every request costs quota, even failed ones.
+  per call. Other methods share a 10,000-unit/day quota, reset at midnight Pacific Time.
 - The per-channel daily upload limit (error uploadLimitExceeded) is separate from API
   quota. Verifying the channel's phone number raises it ("higher daily limit").
-- Since 2 Nov 2026 uploads from unverified API projects are no longer forced to private.
-  Older projects/videos may still show it, so we compare the privacy YouTube reports back
-  with what we asked for and warn if they differ.
+- Google's upload guide says unverified projects aren't restricted to private for public or
+  unlisted uploads and don't need an API Compliance Audit for those uploads.
+- Caption listing/download and video updates require the youtube.force-ssl OAuth scope.
 - An OAuth consent screen in "Testing" with external users gets refresh tokens that expire
   after 7 days (error invalid_grant). Publishing the app to "In production" fixes that.
 """
@@ -16,22 +16,27 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from stream_clipper.log import get_logger
+from stream_clipper.paths import queue_db
+from stream_clipper.youtube_quota import YouTubeQuotaMeter, YouTubeQuotaUsage
 
 log = get_logger("youtube")
 
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
 ]
 
 LIMIT, AUTH, TRANSIENT, PERMANENT = "LIMIT", "AUTH", "TRANSIENT", "PERMANENT"
@@ -226,18 +231,124 @@ class YouTubeClient:
         from googleapiclient.discovery import build
 
         self._yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+        client_id = getattr(creds, "client_id", "") or ""
+        project_key = sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
+        self._project_quota_exceeded = False
+        try:
+            self._quota_meter = YouTubeQuotaMeter(queue_db(), project_key)
+        except (OSError, sqlite3.Error) as exc:
+            self._quota_meter = None
+            log.warning("Could not initialize YouTube API quota tracking: %s", exc)
+
+    def _record_quota(self, method: str, units: int) -> None:
+        meter = getattr(self, "_quota_meter", None)
+        if meter is not None:
+            try:
+                meter.record(method, units)
+            except (OSError, sqlite3.Error) as exc:
+                log.warning("Could not record YouTube API quota estimate: %s", exc)
+
+    def quota_usage(self) -> YouTubeQuotaUsage | None:
+        meter = getattr(self, "_quota_meter", None)
+        if meter is None:
+            return None
+        try:
+            return meter.snapshot()
+        except (OSError, sqlite3.Error) as exc:
+            log.warning("Could not read YouTube API quota estimate: %s", exc)
+            return None
+
+    @property
+    def project_quota_exceeded(self) -> bool:
+        return getattr(self, "_project_quota_exceeded", False)
+
+    def _classify_api_error(self, exc: Exception) -> YouTubeError:
+        error = classify(exc)
+        if error.reason in {"quotaExceeded", "dailyLimitExceeded"}:
+            self._project_quota_exceeded = True
+        return error
 
     def channel(self) -> dict[str, str]:
         try:
+            self._record_quota("channels.list", 1)
             resp = self._yt.channels().list(part="snippet", mine=True).execute()
         except Exception as exc:
-            raise classify(exc) from None
+            raise self._classify_api_error(exc) from None
         items = resp.get("items") or []
         if not items:
             raise YouTubeError(PERMANENT, "noChannel",
                                "This Google account has no YouTube channel. Log in again and "
                                "pick the channel (brand account) on the chooser screen.")
         return {"id": items[0]["id"], "title": items[0]["snippet"]["title"]}
+
+    def uploaded_videos(self) -> list[dict[str, Any]]:
+        """Return the authenticated channel's uploads with owner-only video details."""
+        try:
+            self._record_quota("channels.list", 1)
+            response = self._yt.channels().list(
+                part="contentDetails", mine=True).execute()
+            items = response.get("items") or []
+            if not items:
+                raise YouTubeError(PERMANENT, "noChannel",
+                                   "This Google account has no YouTube channel.")
+            playlist_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+            ids: list[str] = []
+            page_token = None
+            while True:
+                self._record_quota("playlistItems.list", 1)
+                page = self._yt.playlistItems().list(
+                    part="contentDetails", playlistId=playlist_id, maxResults=50,
+                    pageToken=page_token).execute()
+                ids.extend(item["contentDetails"]["videoId"]
+                           for item in page.get("items") or [])
+                page_token = page.get("nextPageToken")
+                if not page_token:
+                    break
+            videos: list[dict[str, Any]] = []
+            for start in range(0, len(ids), 50):
+                self._record_quota("videos.list", 1)
+                page = self._yt.videos().list(
+                    part="snippet,status,contentDetails,fileDetails",
+                    id=",".join(ids[start:start + 50])).execute()
+                videos.extend(page.get("items") or [])
+            return videos
+        except Exception as exc:
+            raise self._classify_api_error(exc) from None
+
+    def auto_transcript(self, video_id: str) -> tuple[str, str] | None:
+        """Download a serving, autogenerated caption track through the Data API."""
+        try:
+            self._record_quota("captions.list", 50)
+            response = self._yt.captions().list(
+                part="id,snippet", videoId=video_id).execute()
+            tracks = [
+                item for item in response.get("items") or []
+                if (item.get("snippet") or {}).get("trackKind") == "ASR"
+                and (item.get("snippet") or {}).get("status", "serving") == "serving"
+            ]
+            if not tracks:
+                return None
+            tracks.sort(key=lambda item: (
+                (item.get("snippet") or {}).get("language", "").split("-")[0]
+                not in {"hi", "en"},
+                (item.get("snippet") or {}).get("language", ""),
+            ))
+            track = tracks[0]
+            self._record_quota("captions.download", 200)
+            body = self._yt.captions().download(id=track["id"], tfmt="vtt").execute()
+            text = body.decode("utf-8-sig", errors="replace") if isinstance(body, bytes) \
+                else str(body)
+            return text, (track.get("snippet") or {}).get("language", "")
+        except Exception as exc:
+            raise self._classify_api_error(exc) from None
+
+    def update_video(self, resource: dict[str, Any]) -> dict[str, Any]:
+        try:
+            self._record_quota("videos.update", 50)
+            return self._yt.videos().update(
+                part="snippet,status", body=resource).execute()
+        except Exception as exc:
+            raise self._classify_api_error(exc) from None
 
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = "20", made_for_kids: bool = False,
@@ -254,13 +365,14 @@ class YouTubeClient:
         media = MediaFileUpload(str(path), mimetype="video/mp4", chunksize=8 * 1024 * 1024,
                                 resumable=True)
         try:
+            self._record_quota("videos.insert", 0)
             req = self._yt.videos().insert(part="snippet,status", body=body, media_body=media,
                                            notifySubscribers=notify_subscribers)
             resp = None
             while resp is None:
                 _status, resp = req.next_chunk(num_retries=3)
         except Exception as exc:
-            raise classify(exc) from None
+            raise self._classify_api_error(exc) from None
         return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"))
 
 
