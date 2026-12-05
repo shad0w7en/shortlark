@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Added
 - **A new Shortlark window** with a Dashboard, Upcoming schedule, Needs review (Retry, Retry
   all, Skip, with plain-English reasons and advice), Logs (friendly view, problem filter,
@@ -16,6 +18,10 @@ versions follow SemVer.
   downloads the newest yt-dlp from PyPI, checks its hash and uses it from the next run.
   **Use built-in version** undoes it, and a download that will not load is dropped by itself.
 - The installer offers Microsoft's WebView2 download page when WebView2 is missing.
+- Settings shows separate **Sign in for uploads** and **Sign in for scheduling** buttons when
+  scheduling uses its own Google project.
+- The getting-started guide has screenshots of every screen and each setup step.
+- Credits for the maker in the app, README and guide: Insta Shadow7en, YT Shadow7en.
 - `shortlark shorts list | retry | skip | remove` to see and manage every Short in the
   scheduler queue. Manual retry (one, several or `--all`) skips the backoff wait and attempt
   limit, runs after new Shorts and explains any wait.
@@ -31,6 +37,9 @@ versions follow SemVer.
 - The daily task runs without opening a console window. Opening Shortlark updates a task made
   by an earlier version, keeping its time.
 - The release smoke test now really waits for `Shortlark.exe` and checks its window files.
+- Releases: the tag must match the app version, the release notes are this changelog's
+  section, and a push of packaging changes to a branch makes a test build without
+  publishing. GitHub Actions updated to their current versions.
 - **The app is now called Shortlark** (formerly Stream Clipper). The programs are
   `Shortlark.exe` (dashboard), `ShortlarkTray.exe` (tray) and `ShortlarkCLI.exe` (command
   line); the command is `shortlark`, and `stream-clipper` still works. The installer upgrades
