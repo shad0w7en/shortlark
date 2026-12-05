@@ -32,120 +32,111 @@ Windows 10/11 x64. OBS Studio remains a separate required application.
 4. In **Settings > Hotkeys**, assign a key to **Save Replay**.
 5. Make sure your facecam source appears in the OBS scene you use while streaming.
 
-Leave OBS open while Shortlark is watching. Use **Check setup** in the app to test the
-OBS connection, replay buffer, facecam, FFmpeg, Google OAuth file/login, and upload queue.
-The report says what needs attention.
+Leave OBS open while Shortlark is watching.
 
-## 3. Configure the app
+## 3. Run the setup wizard
 
-In the Shortlark window:
+The first time you open Shortlark, a setup wizard opens by itself. It takes about 10
+minutes. You can close it and come back with **Settings > Run setup again**.
 
-1. Enter the OBS WebSocket password. It is masked and saved only in your Windows user
-   app-data folder. You can leave the field blank later to keep the saved password.
-2. Choose the folder where OBS saves replays, or leave it blank to follow OBS's Recording
-   Path automatically.
-3. Check the facecam source name. It must match the source name in OBS.
-4. Select **9:16** (the default) or **1:1**. Square clips may not be recognized as YouTube
-   Shorts. The preview shows the selected canvas and split.
-5. Adjust **Gameplay on top** if you want. The default is 60% gameplay and 40% facecam. This
-   slider only applies when the app detects a stacked gameplay/facecam layout; it does not
-   stretch the source. The chosen canvas and panel shapes can crop the source to fill them;
-   the preview shows the split and the app never stretches video to fit.
-6. Choose **Save settings**.
+1. **Connect OBS:** type the port and password from OBS's WebSocket settings and the exact
+   name of your camera source, then press **Test connection**.
+2. **Your Google project:** follow the four steps on screen (details in section 4), then
+   press **Choose the downloaded file** and pick the JSON file Google gave you.
+3. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
+   and then the channel your Shorts are on. If Google says the app is not verified, press
+   **Advanced > Go to (unsafe)**: it is your own project.
+4. **Your AI key:** pick a provider (Gemini has a free tier; get a key at
+   aistudio.google.com), paste your key and press **Test key**.
+5. **When Shorts go public:** the times of day and hours between Shorts, and whether to
+   schedule new Shorts automatically every day.
+6. Press **Finish**.
 
-The settings, OBS password, OAuth client copy, and YouTube login are stored in
-`%APPDATA%\StreamClipper`, outside the extracted release folder. Never send these private
-files to anyone or put them in the project repository.
+Your keys, password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
+outside the app folder. They are never shown again in the app (you see "Saved"). Never send
+these files to anyone.
 
-## 4. Set up your own YouTube login
+## 4. Your own Google project (details)
 
 You must create and use your own Google OAuth **Desktop app** client. Shortlark does not
 ship with anyone else's client secret, token, or Google login.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable
    **YouTube Data API v3**.
-2. In **Google Auth Platform**, complete the app details. If the app is in Testing mode, add
-   your Google account as a test user.
-3. Add the YouTube upload and read-only scopes:
-   - `https://www.googleapis.com/auth/youtube.upload`
-   - `https://www.googleapis.com/auth/youtube.readonly`
-4. Under **Clients**, create an OAuth client of type **Desktop app**, then download its JSON
+2. In **Google Auth Platform**, complete the app details and add your Google account as a
+   test user.
+3. Under **Clients**, create an OAuth client of type **Desktop app**, then download its JSON
    file. A correct file has an `"installed"` section; a `"web"` section is the wrong type.
-5. In Shortlark, choose **Choose file…** next to Google Desktop OAuth JSON. The app
-   checks it and stores a private copy under your Windows app-data folder.
-6. Choose **Log in to YouTube**, select your Google account and the channel to upload to,
-   then approve the request. The app confirms the selected channel.
-
-For more detail, see [YouTube setup in the README](../README.md#youtube-setup). In Google's
-Testing mode, logins can expire after 7 days; publishing your OAuth app to Production avoids
-that for your account.
-
-## 5. Set up Shorts retitling and scheduling (optional)
-
-The **Schedule Shorts** tab finds eligible unlisted Shorts uploaded after the cutoff date,
-uses their transcript to propose a title and description, and lets you preview or apply a
-publishing schedule. The regular clip-upload flow does not require an AI key.
-
-1. In the **Schedule Shorts** tab, set the cutoff date and choose an AI provider and model.
-2. Enter your own AI provider API key. It is saved in your Windows user settings, not in the
-   application folder. Gemini has a free tier; check the provider's current terms and limits.
-3. Choose **Save scheduler settings**, then **Sign in to YouTube** if you have not already.
-   The sign-in asks for upload, read-only, and `youtube.force-ssl` access. Google uses the
-   last scope for reading captions and updating existing video details and schedules; review
-   the scope warning in [YouTube setup](../README.md#youtube-setup).
-4. Choose **Preview** first. Review each proposed title, description, and publish time.
-   Preview sends transcript text to the selected AI provider but does not change YouTube.
-5. Choose **Apply schedule** only when the preview looks right. Applying updates the metadata
-   and schedules the videos to become public at their scheduled times. YouTube's API project
-   eligibility can restrict public publishing; see the compliance note in
+4. Choose the file in Shortlark and sign in (wizard steps 2 and 3, or **Settings > YouTube**).
+   The sign-in asks for upload, read-only and `youtube.force-ssl` access. Google uses the
+   last one for reading captions and changing your Shorts' titles and schedules; see
    [YouTube setup](../README.md#youtube-setup).
 
-The default schedule starts the next day, spaces Shorts two hours apart, and uses a
-10:00-22:00 Asia/Kolkata window. The tab lets you change the cutoff, window, gap, and maximum
-videos per run (`0` means unlimited).
+**Signing in again every 7 days.** While your Google project is in Testing mode, Google ends
+the sign-in after 7 days. Shortlark tells you when this happens; press **Sign in to YouTube**
+in Settings. Publishing your project to Production avoids this (see the README).
 
-**Daily automation.** When the preview looks right, open a terminal in the app folder and run
-`ShortlarkCLI.exe shorts automation on`. Every day at 09:00 (or as soon as your PC is on, if
-it was off then) Shortlark schedules new unlisted Shorts by itself. Turn it off again with
-`ShortlarkCLI.exe shorts automation off`. Keep the app folder in the same place.
+For more detail, see [YouTube setup in the README](../README.md#youtube-setup).
 
-**If a Short needs review.** Windows shows a notification. Run
-`ShortlarkCLI.exe shorts list --status manual_review` to see why (the reason is in plain
-English), fix it if needed, then `ShortlarkCLI.exe shorts retry VIDEO_ID` (or `--all`). The
-full history of each one is in `%APPDATA%\StreamClipper\logs\failures.log`. Common reasons:
+## 5. Retitle and schedule your Shorts
+
+Shortlark finds your unlisted Shorts, reads their captions, asks your AI for a title and
+description, and schedules them to go public at good times.
+
+- **Dashboard > Preview next run** shows what it would do without changing anything on
+  YouTube. The preview sends caption text to your AI provider.
+- **Dashboard > Run now** does it for real. It asks you first.
+- **Automatic scheduling** (the switch on the Dashboard, or in Settings) does it every day
+  at the time you chose, or as soon as your PC is on if it was off then. No window opens.
+- **Upcoming schedule** lists when each Short goes public, with a link to it in YouTube
+  Studio, where you can still change anything.
+
+The default schedule spaces Shorts two hours apart between 10:00 and 22:00 India time,
+starting the next day. Change it in **Settings > When Shorts go public**. **Most Shorts per
+run** `0` means all of them.
+
+**If a Short needs review**, Windows shows a notification and the **Needs review** page
+explains what happened and what to do. Press **Retry**, **Retry all**, or **Skip** (for a
+Short you will title yourself). Common reasons:
 
 - *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has
-  no speech. Set a title yourself in YouTube Studio, then `shorts skip VIDEO_ID`.
-- *3 of 3 attempts used*: something kept failing (network, AI reply). Retry it.
-- *Shorts scheduler needs attention*: your AI key, model or credits need fixing. No video was
-  changed; fix it in the scheduler settings and run again.
+  no speech. Set a title yourself in YouTube Studio, then press **Skip**.
+- *All automatic attempts used*: something kept failing (network, AI reply). Press **Retry**.
+- *The AI key, model or credits need fixing*: no video was changed. Fix it in **Settings >
+  AI for titles and descriptions**, press **Test key and model**, then **Retry all**.
 
-## 6. Check and start
+## 6. Make clips while you stream
 
-1. Choose **Check setup** and resolve any **FAIL** items. OBS must be running for its
-   connection and replay buffer checks. FFmpeg is included in the Windows release.
-2. Choose **Start watching**. The status shows which replay folder is being watched.
-3. During your stream, press the OBS **Save Replay** hotkey.
-4. Use **Open clips folder** to view the result, or **View upload queue** to see upload
-   progress. Uploads are unlisted by default. **Retry failed uploads** retries failed jobs.
-5. Choose **Stop watching** when you are done.
+1. In **Settings > OBS and clips**, check the replay folder (leave it empty to use OBS's),
+   the shape (**Tall 9:16** or **Square 1:1**) and the gameplay share (60% by default), then
+   press **Save**. **Run setup check** tests OBS, FFmpeg, your Google file and sign-in.
+2. On the Dashboard, press **Start** on the **Clipper** card. The tray icon
+   (`ShortlarkTray.exe`) can also watch OBS while the window is closed.
+3. During your stream, press the OBS **Save Replay** hotkey. A notification appears when the
+   Short is made, and another when it is uploaded (unlisted by default).
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
-square option renders at 1080x1080. Audio is preserved. Clips are placed in a `Shorts` folder
-beside the replay folder unless you have an output folder configured.
+square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay
+folder unless you set another output folder.
 
 ## Troubleshooting
 
+- **Something went wrong and you need help:** open **Logs**, press **Copy for help** and
+  paste it in a message to whoever is helping you. Keys and passwords are never in the logs.
 - **OBS connection failed:** keep OBS open, confirm the WebSocket server is enabled, and
   recheck the host, port, and password.
 - **Replay buffer is not running:** start it in OBS or enable automatic start when streaming.
 - **Facecam not found:** check the exact OBS source name and make sure it is visible in the
-  live scene. The app reports when a scene uses a fallback crop.
-- **FFmpeg not found:** reinstall or re-extract the Windows release package. If you use a
-  source install, install FFmpeg separately or select `ffmpeg.exe`.
-- **YouTube setup failed:** choose a Desktop app OAuth JSON, ensure YouTube Data API v3 is
-  enabled, and confirm the Google account has a YouTube channel.
-- **Logs:** `%APPDATA%\StreamClipper\logs\stream-clipper.log`.
+  live scene.
+- **Captions stopped downloading for every Short:** YouTube may have changed something. Press
+  **Settings > Caption downloader > Check for update**. If a new version causes trouble,
+  press **Use built-in version**.
+- **YouTube sign-in expired:** press **Sign in to YouTube** in Settings (see section 4).
+- **The app opens a plain, older-looking window:** Microsoft Edge WebView2 is missing (rare
+  on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from
+  Microsoft's [WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/),
+  then open Shortlark again. Everything still works in the older window meanwhile.
+- **Logs folder:** `%APPDATA%\StreamClipper\logs`.
 
 Advanced users can still use the CLI documented in the project README; all CLI commands and
 existing configuration files continue to work.

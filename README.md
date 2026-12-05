@@ -26,10 +26,16 @@ for download, setup, and your first clip.
 
 **Windows release (no Python or FFmpeg install needed).** From the
 [Releases page](https://github.com/shad0w7en/stream-clipper/releases), either download the
-portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. The
-dashboard includes clipper setup and Shorts preview/apply controls. OBS Studio is still required
-for replay capture; each user also needs their own Google Desktop OAuth client and AI provider
-key for AI metadata.
+portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
+wizard connects OBS, your Google project, your YouTube channel and your AI key. The window has
+a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. OBS Studio
+is still required for replay capture; each user also needs their own Google Desktop OAuth
+client and AI provider key for AI metadata.
+
+The window uses Microsoft Edge WebView2, which comes with Windows 11 and almost every
+Windows 10 PC. If it is missing, the installer offers Microsoft's download page, and
+`Shortlark.exe` opens the older classic window until it is installed (`Shortlark.exe
+--classic` always opens the classic one).
 
 **Developer/source install (Python 3.11+ required).** Install Python from
 <https://www.python.org/downloads/windows/> and check that `py --version` reports 3.11 or
@@ -84,7 +90,9 @@ The [release workflow](.github/workflows/release.yml) runs when a `v*` version t
 (an ordinary branch push does not publish a release). It builds the dashboard, CLI, and tray
 executables, bundles Python dependencies and FFmpeg 9.1, then publishes a portable ZIP and a
 Windows installer. Releases target Windows 10/11 x64. OBS, per-user OAuth files, and AI keys are
-not bundled. FFmpeg's license, build README, and source notice ship with the packages. The
+not bundled. The smoke test checks that `Shortlark.exe` contains its window (pywebview,
+pythonnet and the WebView2 library; exit code 2 if not) and FFmpeg. pywebview and pythonnet
+ship their own PyInstaller hooks, so no extra build flags are needed. FFmpeg's license, build README, and source notice ship with the packages. The
 executables are unsigned, so Windows SmartScreen may show a warning.
 
 ---
@@ -157,8 +165,8 @@ video, so they stop once the app's own count for the day would leave less than 1
 for scheduling. Found transcripts are saved and never fetched again. Per-Short job state,
 transcripts, generated text, attempts, next retry time and event history live in
 `%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with `shortlark shorts list`,
-`shortlark schedule-shorts --history [VIDEO_ID]` or the dashboard's **View job history**
-button. The dashboard history viewer is read-only and does not contact YouTube.
+`shortlark schedule-shorts --history [VIDEO_ID]`, or in the window's **Upcoming schedule**,
+**Needs review** and **Logs** pages. These read the local queue and do not contact YouTube.
 
 YouTube says an active Community Guidelines strike can keep scheduled videos private during
 the penalty period; reschedule after the freeze. Shorts between one and three minutes with an
@@ -337,13 +345,18 @@ review its current terms before sending transcripts. Claude and GPT providers ar
 but their API usage is billed or requires available credits. Keep the provider key in the
 per-user `.env`, never in the repository or a committed config file.
 
-In the desktop app, open **Schedule Shorts**, set the cutoff, provider/model, schedule window,
-gap, and maximum videos per run, enter your AI key, then choose **Save scheduler settings**.
-Optionally choose a Desktop OAuth JSON from a separate Google Cloud project under **Scheduler
-YouTube API project** and choose **Sign in to scheduler project**. Leave it blank to keep using
-the upload project's credentials and quota. The separate project uses a separate login token;
-the hotkey upload flow continues to use the original upload credentials. Run **Preview** and
-inspect the proposed metadata and times before choosing **Apply schedule**.
+In the Shortlark window, open **Settings**. Set the provider, model and key under **AI for
+titles and descriptions** (**Test key and model** checks them), and the cutoff, times, gap and
+maximum videos per run under **When Shorts go public**, then press **Save**. On the Dashboard,
+press **Preview next run** and inspect the proposed metadata and times before **Run now**.
+
+Optionally, scheduling can use a separate Google Cloud project with its own quota. Set it up in
+the classic window (`Shortlark.exe --classic`, **Schedule Shorts** tab: choose its Desktop
+OAuth JSON under **Scheduler YouTube API project**, then **Sign in to scheduler project**).
+Leave it blank to keep using the upload project's credentials and quota. The separate project
+uses a separate login token; the hotkey upload flow continues to use the original upload
+credentials. Once it is set up, the new window's Settings shows **Sign in for uploads** and
+**Sign in for scheduling**.
 
 For a CLI first run, open the per-user `.env` with
 `notepad "$env:APPDATA\StreamClipper\.env"` and add
@@ -373,7 +386,8 @@ Official references checked for this feature: [YouTube upload/audit guidance](ht
 and [Gemini models/pricing](https://ai.google.dev/gemini-api/docs/models) /
 [pricing](https://ai.google.dev/gemini-api/docs/pricing).
 
-After you have reviewed a preview and want unattended changes, turn on daily automation:
+After you have reviewed a preview and want unattended changes, turn on daily automation with
+the **Automatic scheduling** switch on the Dashboard (or in Settings), or from the command line:
 
 ```powershell
 shortlark shorts automation on            # or: ShortlarkCLI.exe shorts automation on
@@ -381,11 +395,13 @@ shortlark shorts automation on --time 08:30
 shortlark shorts automation off
 ```
 
-This creates a Windows Task Scheduler task, "Shortlark Shorts", that runs
-`schedule-shorts --apply` every day at 09:00 (or the time you give) as your Windows user. If the
+This creates a Windows Task Scheduler task, "Shortlark Shorts", that schedules new Shorts
+every day at 09:00 (or the time you give) as your Windows user, with no window: it runs
+`Shortlark.exe --run-shorts` (or `pythonw -m stream_clipper.background` from source). If the
 PC was off or asleep at that time, it runs as soon as it can; it never starts a second copy
-while one is running. Nothing on YouTube changes automatically until you turn this on. Keep the
-app folder in the same place, and sign in to Windows; the task writes to the app's rotating log
+while one is running. Nothing on YouTube changes automatically until you turn this on. Opening
+the Shortlark window updates an older task (one that opened a console window, or points at a
+folder the app has moved from) and keeps its time. Sign in to Windows; the task writes to the app's rotating log
 at `%APPDATA%\StreamClipper\logs\stream-clipper.log` and notifies you of failures, an expired
 YouTube sign-in and Shorts that need review.
 
@@ -442,7 +458,10 @@ the canvas.
 | *daily upload limit* / *quota is used up* | Nothing to do: uploads resume automatically. `queue list` shows what's waiting. Phone-verify the channel for a higher limit. |
 | Upload failed for good | `shortlark queue list` shows the reason. Fix it, then `queue retry`. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
-| Logs | `%APPDATA%\StreamClipper\logs\stream-clipper.log` |
+| Captions stopped downloading for every Short | YouTube changed something. **Settings > Caption downloader > Check for update** downloads the newest yt-dlp from PyPI (hash-checked) into `%APPDATA%\StreamClipper\yt-dlp`, used from the next run. **Use built-in version** undoes it; a download that will not load is dropped automatically. |
+| The window looks plain and old | WebView2 is missing; install Microsoft's Evergreen Bootstrapper from <https://developer.microsoft.com/microsoft-edge/webview2/consumer/>. |
+| Someone is helping you | **Logs > Copy for help** copies recent log lines. Keys and passwords are never in the logs. |
+| Logs | `%APPDATA%\StreamClipper\logs\stream-clipper.log` (also the **Logs** page) |
 
 ---
 

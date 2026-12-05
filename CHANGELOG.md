@@ -6,6 +6,16 @@ versions follow SemVer.
 ## [Unreleased]
 
 ### Added
+- **A new Shortlark window** with a Dashboard, Upcoming schedule, Needs review (Retry, Retry
+  all, Skip, with plain-English reasons and advice), Logs (friendly view, problem filter,
+  Copy for help) and Settings, in light, dark or matching Windows. A setup wizard opens on
+  first use for OBS, your Google project, YouTube sign-in, your AI key and the schedule. It
+  uses Microsoft Edge WebView2; without it, the classic window opens (`--classic` forces it).
+- Turn daily automatic scheduling on or off, and pick its time, from the window.
+- **Update yt-dlp without a new Shortlark**: Settings > Caption downloader > Check for update
+  downloads the newest yt-dlp from PyPI, checks its hash and uses it from the next run.
+  **Use built-in version** undoes it, and a download that will not load is dropped by itself.
+- The installer offers Microsoft's WebView2 download page when WebView2 is missing.
 - `shortlark shorts list | retry | skip | remove` to see and manage every Short in the
   scheduler queue. Manual retry (one, several or `--all`) skips the backoff wait and attempt
   limit, runs after new Shorts and explains any wait.
@@ -18,6 +28,9 @@ versions follow SemVer.
 - Settings `shorts_transcript_sources`, `shorts_max_attempts` and `shorts_caption_wait_hours`.
 
 ### Changed
+- The daily task runs without opening a console window. Opening Shortlark updates a task made
+  by an earlier version, keeping its time.
+- The release smoke test now really waits for `Shortlark.exe` and checks its window files.
 - **The app is now called Shortlark** (formerly Stream Clipper). The programs are
   `Shortlark.exe` (dashboard), `ShortlarkTray.exe` (tray) and `ShortlarkCLI.exe` (command
   line); the command is `shortlark`, and `stream-clipper` still works. The installer upgrades
