@@ -568,3 +568,20 @@ def test_log_lines_name_video_step_source_and_attempt(env, caplog):
 
     assert any("video=v step=transcript source=yt-dlp attempt=1/3" in r.getMessage()
                for r in caplog.records)
+
+
+def test_manual_retry_log_does_not_show_an_attempt_past_the_limit(env, caplog):
+    env.config.shorts_transcript_sources = ["yt-dlp"]
+    env.config.shorts_max_attempts = 1
+    env.ytdlp.script["stuck"] = [RuntimeError("boom")]
+    client = FakeYouTube([video("stuck")])
+    env.run(client)
+    env.queue.request_manual_retry(["stuck"], now=env.clock())
+    caplog.clear()
+    caplog.set_level(logging.INFO)
+
+    env.run(client)
+
+    lines = [r.getMessage() for r in caplog.records if "video=stuck step=" in r.getMessage()]
+    assert lines and all("attempt=manual retry (after 1 automatic)" in line for line in lines)
+    assert not any("attempt=2/1" in line for line in lines)

@@ -326,6 +326,7 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
             "sleep_interval_requests": YT_DLP_REQUEST_INTERVAL_SECONDS,
             "quiet": True,
             "no_warnings": True,
+            "noprogress": True,
         }
         try:
             with yt_dlp.YoutubeDL(options) as downloader:
@@ -674,9 +675,11 @@ class _Run:
     # -------------------------------------------------------------- helpers
     def _log(self, level: int, job: dict[str, Any], step: str, source: str,
              message: str, *args: Any) -> None:
-        attempt = f"{int(job.get('retry_attempts') or 0) + 1}/{self.config.shorts_max_attempts}"
-        if job.get("manual_retry"):
-            attempt += " (manual)"
+        done = int(job.get("retry_attempts") or 0)
+        if job.get("manual_retry"):  # manual retries skip the attempt limit
+            attempt = f"manual retry (after {done} automatic)"
+        else:
+            attempt = f"{done + 1}/{self.config.shorts_max_attempts}"
         log.log(level, "video=%s step=%s source=%s attempt=%s " + message,
                 job["video_id"], step, source or "-", attempt, *args)
 

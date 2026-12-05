@@ -248,6 +248,7 @@ def test_yt_dlp_requests_only_the_original_language_auto_caption(monkeypatch):
     assert seen["subtitleslangs"] == [".*-orig"]
     assert seen["writeautomaticsub"] is True
     assert seen["skip_download"] is True
+    assert seen["noprogress"] is True  # no download progress bar in the output
 
 
 def test_yt_dlp_http_429_is_reported_as_rate_limit(monkeypatch):
