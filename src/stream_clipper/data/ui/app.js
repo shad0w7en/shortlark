@@ -290,6 +290,7 @@ async function settings() {
   const aiMessage = h("span", { role: "status" });
   const obsMessage = h("span", { role: "status" });
   const signInMessage = h("span", { role: "status", class: "muted" });
+  const ytdlpMessage = h("span", { role: "status" });
 
   function values() {
     const v = {};
@@ -370,6 +371,18 @@ async function settings() {
             const r = await api.check_setup(); if (!r.started) { toast(r.message); return; }
             const end = await follow("doctor", () => {}); textDialog("Setup check", end.output); } }, "Run setup check")),
         obsMessage),
+      h("section", { class: "card" }, h("h2", {}, "Caption downloader (yt-dlp)"),
+        h("p", {}, `Version ${s.ytdlp.version}${s.ytdlp.downloaded ? " (updated by you)" : " (built in)"}.`),
+        h("p", { class: "muted small" }, "If captions stop downloading, YouTube may have changed something. Updating yt-dlp usually fixes it, without a new Shortlark."),
+        h("div", { class: "row" },
+          h("button", { onclick: async () => {
+            const r = await api.update_ytdlp(); if (!r.started) { toast(r.message); return; }
+            ytdlpMessage.className = ""; ytdlpMessage.textContent = "Checking…";
+            const end = await follow("ytdlp", () => {});
+            ytdlpMessage.className = end.ok ? "good" : "bad"; ytdlpMessage.textContent = end.output; } }, "Check for update"),
+          s.ytdlp.downloaded ? h("button", { onclick: async () => {
+            const r = await api.use_built_in_ytdlp(); toast(r.message); render(); } }, "Use built-in version") : null),
+        ytdlpMessage),
       h("section", { class: "card" }, h("h2", {}, "Appearance"),
         h("div", { class: "row", role: "radiogroup", "aria-label": "Theme" }, themeRadios),
         h("p", { class: "muted small" }, "The tray icon (ShortlarkTray) keeps watching OBS when this window is closed."))),

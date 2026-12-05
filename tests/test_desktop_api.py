@@ -174,3 +174,30 @@ def test_everything_the_window_needs_is_installed():
 
     assert bundle_problems() == []
     assert gui_main(["--smoke-test"]) == 0
+
+
+def test_yt_dlp_can_be_updated_and_switched_back_from_the_window(monkeypatch):
+    import time as real_time
+
+    from stream_clipper import ytdlp_update
+    from test_ytdlp_update import FakePyPI, wheel
+
+    monkeypatch.setattr(ytdlp_update, "bundled_version", lambda: "2026.11.23")
+    api = DesktopApi(clock=lambda: NOW, schtasks=no_task,
+                     fetch=FakePyPI("2026.12.1", wheel("2026.12.1")))
+
+    def finish(name):
+        deadline = real_time.monotonic() + 5   # the work runs in a thread; no fake waits
+        while api.task(name)["running"] and real_time.monotonic() < deadline:
+            real_time.sleep(0.01)
+        return api.task(name)
+
+    assert api.update_ytdlp()["started"] is True
+    done = finish("ytdlp")
+    assert done["ok"] is True and "Updated yt-dlp to 2026.12.1" in done["output"]
+    assert api.settings()["ytdlp"] == {"version": "2026.12.1", "downloaded": True}
+
+    api.update_ytdlp()
+    assert "already have the newest" in finish("ytdlp")["output"]
+    assert api.use_built_in_ytdlp()["ok"] is True
+    assert api.settings()["ytdlp"] == {"version": "2026.11.23", "downloaded": False}

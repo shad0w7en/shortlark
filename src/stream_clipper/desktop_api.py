@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from stream_clipper import __version__, app_actions, automation, paths
+from stream_clipper import __version__, app_actions, automation, paths, ytdlp_update
 from stream_clipper.config import Config, ConfigError, load_config
 from stream_clipper.log import get_logger
 
@@ -122,8 +122,10 @@ class DesktopApi:
 
     def __init__(self, config_path: str | None = None, clock: Callable[[], float] = time.time,
                  opener: Callable[[str], Any] = webbrowser.open,
-                 schtasks: Callable[..., Any] | None = None) -> None:
+                 schtasks: Callable[..., Any] | None = None,
+                 fetch: Callable[[str], bytes] = ytdlp_update.fetch_url) -> None:
         self._config_path = config_path
+        self._fetch = fetch
         self._clock = clock
         self._opener = opener
         self._schtasks = schtasks
@@ -426,6 +428,7 @@ class DesktopApi:
                            "time": (self._automation("start_time") if enabled else None)
                            or "09:00"},
             "theme": self._prefs().get("theme", "system"),
+            "ytdlp": ytdlp_update.status(),
         }
 
     def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:
@@ -512,6 +515,22 @@ class DesktopApi:
     def check_setup(self) -> dict[str, Any]:
         cfg = self._cfg()
         return self._background("doctor", lambda: app_actions.doctor_report(cfg))
+
+    # ---- yt-dlp, which downloads captions; updated without a new Shortlark release
+    def update_ytdlp(self) -> dict[str, Any]:
+        def work() -> str:
+            found = ytdlp_update.check(self._fetch)
+            if not found.newer:
+                return f"You already have the newest yt-dlp ({found.current})."
+            version = ytdlp_update.install(self._fetch, found)
+            return (f"Updated yt-dlp to {version}. It is used from the next daily run, "
+                    "or after you restart Shortlark.")
+        return self._background("ytdlp", work)
+
+    def use_built_in_ytdlp(self) -> dict[str, Any]:
+        ytdlp_update.use_built_in()
+        return {"ok": True, "message": "Shortlark will use its built-in yt-dlp from the "
+                                       "next run."}
 
     # ---- clipper (watch OBS replays)
     def toggle_watching(self) -> dict[str, Any]:
