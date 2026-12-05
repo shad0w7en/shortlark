@@ -746,7 +746,9 @@ def _run_schedule_job(
         elif lookup.yt_dlp_result == "empty" and lookup.api_result == "empty":
             empty_attempts = int(job["empty_attempts"]) + 1
             if empty_attempts > MAX_EMPTY_CAPTION_RETRIES:
-                job_queue.mark_manual_review(video_id, empty_attempts, error, outcome_time)
+                job_queue.mark_manual_review(
+                    video_id, error, outcome_time, empty_attempts=empty_attempts,
+                )
                 log.info(
                     "Moving %s to manual review after %s captionless attempts.",
                     video_id, empty_attempts,
