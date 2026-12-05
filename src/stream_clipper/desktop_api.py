@@ -32,6 +32,10 @@ LOG_LINE = re.compile(
 )
 TECH_PREFIX = re.compile(r"^(?:(?:video|step|source|attempt|event)=\S+(?: \([^)]*\))?\s*)+")
 STUDIO = "https://studio.youtube.com/video/{}/edit"
+CREDITS = {  # the maker's pages, shown under the app name
+    "instagram": "https://www.instagram.com/shadow7en/",
+    "youtube": "https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w",
+}
 
 
 # ----------------------------------------------------------------- plain-English bits
@@ -220,6 +224,8 @@ class DesktopApi:
                 self._opener(STUDIO.format(video_id))
             elif what == "help":
                 self._opener("https://github.com/shad0w7en/stream-clipper#readme")
+            elif what in CREDITS:
+                self._opener(CREDITS[what])
             else:
                 return {"ok": False, "message": "Nothing to open."}
         except (ConfigError, OSError) as exc:

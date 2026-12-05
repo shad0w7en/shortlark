@@ -496,6 +496,7 @@ async function boot() {
   const info = await api.app_info();
   applyTheme(info.theme);
   document.getElementById("side-foot").textContent = `Version ${info.version}`;
+  document.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => api.open(el.dataset.open)));
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   await show(location.hash.slice(1) || "dashboard");
   if (info.needs_setup) openWizard();

@@ -201,3 +201,12 @@ def test_yt_dlp_can_be_updated_and_switched_back_from_the_window(monkeypatch):
     assert "already have the newest" in finish("ytdlp")["output"]
     assert api.use_built_in_ytdlp()["ok"] is True
     assert api.settings()["ytdlp"] == {"version": "2026.11.23", "downloaded": False}
+
+
+def test_credit_links_open_the_makers_pages():
+    opened: list[str] = []
+    api = make_api(opened)
+
+    assert api.open("instagram")["ok"] is True and api.open("youtube")["ok"] is True
+    assert opened == ["https://www.instagram.com/shadow7en/",
+                      "https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w"]
