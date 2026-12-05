@@ -49,8 +49,10 @@ def _read_subtitle_transcript(output: Path) -> tuple[str, str] | None:
 
 def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
     """Download subtitles only (no video, no cookies) for one video."""
+    from stream_clipper.ytdlp_update import import_yt_dlp
+
     try:
-        import yt_dlp
+        yt_dlp = import_yt_dlp()  # a newer downloaded copy when there is one
     except ImportError as exc:
         raise SchedulerError(
             "yt-dlp is required for transcript fallback; reinstall Shortlark's "
