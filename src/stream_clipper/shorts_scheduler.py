@@ -30,7 +30,13 @@ class SchedulerError(Exception):
 
 
 class TranscriptRateLimitError(SchedulerError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        transcript: tuple[str, str] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.transcript = transcript
 
 
 @dataclass
@@ -211,6 +217,18 @@ def clean_transcript(raw: str) -> str:
     return " ".join(lines)
 
 
+def _read_subtitle_transcript(output: Path) -> tuple[str, str] | None:
+    files = sorted(output.glob("*.vtt"))
+    files.sort(key=lambda path: path.name.rsplit(".", 1)[0].split(".")[-1]
+               not in {"hi", "en"})
+    for path in files:
+        text = clean_transcript(path.read_text(encoding="utf-8-sig"))
+        if text:
+            language = path.name.rsplit(".", 1)[0].split(".")[-1]
+            return text, language
+    return None
+
+
 def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
     try:
         import yt_dlp
@@ -240,18 +258,11 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
         except Exception as exc:
             if re.search(r"\b429\b|too many requests", str(exc), re.IGNORECASE):
                 raise TranscriptRateLimitError(
-                    "YouTube rate-limited yt-dlp subtitle requests."
+                    "YouTube rate-limited yt-dlp subtitle requests.",
+                    transcript=_read_subtitle_transcript(output),
                 ) from exc
             raise
-        files = sorted(output.glob("*.vtt"))
-        files.sort(key=lambda path: path.name.rsplit(".", 1)[0].split(".")[-1]
-                   not in {"hi", "en"})
-        for path in files:
-            text = clean_transcript(path.read_text(encoding="utf-8-sig"))
-            if text:
-                language = path.name.rsplit(".", 1)[0].split(".")[-1]
-                return text, language
-    return None
+        return _read_subtitle_transcript(output)
 
 
 def video_transcript(
@@ -287,9 +298,16 @@ def video_transcript(
     try:
         sources.yt_dlp_video_lookups += 1
         return _yt_dlp_transcript(video_id)
-    except TranscriptRateLimitError:
+    except TranscriptRateLimitError as exc:
         sources.yt_dlp_available = False
         sources.yt_dlp_rate_limited = True
+        if exc.transcript:
+            log.warning(
+                "yt-dlp was rate-limited after retrieving a transcript for %s; "
+                "using that transcript and skipping fallback for the remaining videos.",
+                video_id,
+            )
+            return exc.transcript
         raise
     except Exception as exc:
         log.warning("yt-dlp transcript fallback failed for %s: %s", video_id, exc)

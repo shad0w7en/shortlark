@@ -15,6 +15,12 @@ versions follow SemVer.
 - Resolve Windows installer inputs relative to the repository root and place its output where
   the release workflow can upload it.
 
+## [1.1.3] - 2026-12-05
+
+### Fixed
+- Preserve a transcript yt-dlp already downloaded if a subsequent subtitle request is
+  rate-limited, while deferring further yt-dlp requests for that run.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

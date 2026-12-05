@@ -224,6 +224,34 @@ def test_yt_dlp_http_429_is_reported_as_rate_limit(monkeypatch):
         _yt_dlp_transcript("video")
 
 
+def test_yt_dlp_429_preserves_a_subtitle_already_downloaded(monkeypatch):
+    class PartialRateLimitedYDL:
+        def __init__(self, options):
+            self.options = options
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def download(self, _urls):
+            pattern = self.options["outtmpl"]["subtitle"]
+            path = pattern.split("%(id)s")[0] + "video.en.vtt"
+            with open(path, "w", encoding="utf-8") as file:
+                file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello")
+            raise RuntimeError("HTTP 429: Too Many Requests")
+
+    monkeypatch.setitem(
+        sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=PartialRateLimitedYDL),
+    )
+
+    with pytest.raises(TranscriptRateLimitError) as error:
+        _yt_dlp_transcript("video")
+
+    assert error.value.transcript == ("Hello", "en")
+
+
 def test_yt_dlp_429_disables_fallback_for_rest_of_run(monkeypatch, caplog, capsys):
     videos = [video("first"), video("second"), video("third")]
     client = FakeClient(videos, transcript_errors={"first", "second", "third"})
@@ -253,6 +281,37 @@ def test_yt_dlp_429_disables_fallback_for_rest_of_run(monkeypatch, caplog, capsy
     assert "YouTube Data API 3 video(s)" in totals
     assert "yt-dlp 1 video(s)" in totals
     assert "HTTP 429 rate-limited" in totals
+
+
+def test_yt_dlp_429_uses_partial_transcript_and_defers_remaining_videos(
+    monkeypatch, capsys,
+):
+    videos = [video("first"), video("second"), video("third")]
+    client = FakeClient(videos, transcript_errors={"first", "second", "third"})
+    fallback_calls = []
+
+    def rate_limited(video_id):
+        fallback_calls.append(video_id)
+        raise TranscriptRateLimitError(
+            "HTTP 429", transcript=("Downloaded transcript", "en"),
+        )
+
+    monkeypatch.setattr(
+        "stream_clipper.shorts_scheduler._yt_dlp_transcript",
+        rate_limited,
+    )
+    cfg = YouTubeConfig(shorts_cutoff_date="2026-01-01")
+
+    result = run_schedule_job(
+        cfg, client, now=datetime(2026, 12, 5, 15, 0, tzinfo=IST),
+        generator=FakeGenerator(),
+    )
+
+    assert fallback_calls == ["first"]
+    assert result.deferred == 2
+    assert result.previewed == 1
+    assert not client.updated
+    assert "PREVIEW first:" in capsys.readouterr().out
 
 
 def test_youtube_api_quota_uses_yt_dlp_without_repeating_api_calls(monkeypatch, capsys):
