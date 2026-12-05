@@ -1,0 +1,165 @@
+"""The data and actions behind the Shortlark window (no window needed)."""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import UTC, datetime
+
+from stream_clipper import paths
+from stream_clipper.desktop_api import DesktopApi, parse_log_lines, review_reason
+from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+
+NOW = datetime(2026, 12, 6, 4, 0, tzinfo=UTC).timestamp()
+
+
+def no_task(args, **kwargs):
+    return subprocess.CompletedProcess(args, 1, "", "not found")
+
+
+def make_api(opened=None) -> DesktopApi:
+    return DesktopApi(clock=lambda: NOW, opener=(opened.append if opened is not None else print),
+                      schtasks=no_task)
+
+
+def short(video_id: str, published: str = "2026-12-04T10:00:00Z") -> dict:
+    return {"id": video_id, "snippet": {"publishedAt": published, "title": f"clip {video_id}"}}
+
+
+def fill_queue() -> None:
+    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as q:
+        q.discover([short("sched1"), short("sched2"), short("old"), short("rev"), short("new")],
+                   now=NOW - 600)
+        q.mark_ready("sched1", "Title one", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
+        q.mark_scheduled("sched1", "2026-12-08T04:30:00Z", now=NOW - 400)
+        q.mark_ready("sched2", "Title two", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
+        q.mark_scheduled("sched2", "2026-12-07T04:30:00Z", now=NOW - 300)
+        q.mark_ready("old", "Old one", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
+        q.mark_scheduled("old", "2026-12-01T04:30:00Z", now=NOW - 300)   # already public
+        q.mark_manual_review("rev", "No captions 48 hours after upload (yt-dlp=empty).",
+                             now=NOW - 200)
+
+
+def test_upcoming_lists_future_schedules_in_order_and_counts_the_rest():
+    fill_queue()
+    data = make_api().upcoming()
+
+    assert [item["video_id"] for item in data["scheduled"]] == ["sched2", "sched1"]
+    assert data["scheduled"][0]["title"] == "Title two"
+    assert data["waiting"] == 1          # "new" still needs a transcript and title
+
+
+def test_review_items_explain_what_happened_and_what_to_do():
+    fill_queue()
+    items = make_api().review()["items"]
+
+    assert len(items) == 1 and items[0]["video_id"] == "rev"
+    assert items[0]["headline"] == "No captions 48 hours after upload"
+    assert "YouTube Studio" in items[0]["advice"]
+    assert review_reason("Failed (3 of 3 attempts used)")[0] == "All automatic attempts used"
+
+
+def test_dashboard_summarises_queue_sign_in_and_automation():
+    fill_queue()
+    data = make_api().dashboard()
+
+    assert data["headline"] == "1 Short needs your review."
+    assert data["scheduled"] == {"count": 2, "until": data["upcoming"][-1]["when"]}
+    assert data["automation"] == {"enabled": False, "time": "09:00"}
+    assert data["youtube"] == {"ok": False, "text": "Not signed in"}
+
+
+def test_recent_activity_is_written_in_plain_sentences():
+    fill_queue()
+    activity = make_api().activity(limit=10)
+    texts = [entry["text"] for entry in activity]
+
+    assert texts[0] == "Needs review: No captions 48 hours after upload"
+    assert any(text.startswith("Scheduled “Title two” to go public ") for text in texts)
+    assert texts[-1] == "Found 5 new unlisted Shorts"
+    assert not any("status=" in text or "retry_attempts" in text for text in texts)
+    assert activity[0]["level"] == "bad"
+
+
+def test_retry_and_skip_change_the_queue():
+    fill_queue()
+    api = make_api()
+
+    assert api.retry(["rev"])["ok"] is True
+    assert api.review()["items"] == []
+    assert api.skip("new")["ok"] is True
+    assert api.retry(None)["count"] == 2  # "rev" again and the skipped "new"
+
+
+def test_log_lines_are_parsed_friendly_and_filtered():
+    raw = [
+        "2026-12-06 03:57:01,123 INFO    stream_clipper.shorts_scheduler: video=abc "
+        "step=transcript source=yt-dlp attempt=1/3 Requesting original-language captions.\n",
+        "2026-12-06 03:57:02,000 WARNING stream_clipper.uploader: Upload paused.\n",
+        "  second line of the warning\n",
+    ]
+    entries = parse_log_lines(raw)
+
+    assert entries[0]["message"] == "Requesting original-language captions."
+    assert entries[0]["video"] == "abc" and entries[0]["area"] == "scheduler"
+    assert entries[1]["area"] == "clips" and "second line" in entries[1]["technical"]
+
+    assert entries[0]["detail"] is False
+
+
+def test_plain_log_view_hides_queue_bookkeeping_and_reads_times_naturally():
+    raw = [
+        "2026-12-06 04:00:11,937 INFO    stream_clipper.shorts_queue: video=abc "
+        "event=processing_started status=queued; retry_attempts=0; empty_attempts=0; manual=0\n",
+        "2026-12-06 04:00:08,842 INFO    stream_clipper.shorts_scheduler: video=abc "
+        "step=schedule source=youtube_api attempt=1/3 videos.update to private, "
+        "publish at 2026-12-09T22:00:00+05:30.\n",
+        "2026-12-06 04:00:11,937 INFO    stream_clipper.shorts_scheduler: video=abc "
+        "step=schedule source=youtube_api attempt=1/3 "
+        "Scheduled for 2026-12-09T22:00:00+05:30 Asia/Kolkata.\n",
+    ]
+    queue, request, done = parse_log_lines(raw)
+
+    assert queue["detail"] is True and request["detail"] is False
+    assert "2026-12-09T" not in request["message"] + done["message"]
+    assert request["message"].startswith("Asking YouTube to schedule it for Wed 9 Dec, ")
+    assert done["message"].startswith("Scheduled for Wed 9 Dec, ")
+    assert "Asia/Kolkata" not in done["message"]
+
+
+def test_problem_filter_reads_the_log_file():
+    raw = [
+        "2026-12-06 03:57:01,123 INFO    stream_clipper.shorts_scheduler: ok\n",
+        "2026-12-06 03:57:02,000 WARNING stream_clipper.uploader: Upload paused.\n",
+    ]
+    paths.log_dir().joinpath("stream-clipper.log").write_text("".join(raw), encoding="utf-8")
+    problems = make_api().logs("problems")["entries"]
+    assert [e["message"] for e in problems] == ["Upload paused."]
+
+
+def test_settings_never_return_secrets_and_save_validates(monkeypatch):
+    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_AI_API_KEY", "secret-value")
+    api = make_api()
+    data = api.settings()
+
+    assert data["ai_key_saved"] is True
+    assert "secret-value" not in str(data)
+    assert api.save_settings({"port": "not a number"})["ok"] is False
+    result = api.save_settings({"port": "4470", "shorts_max_videos": "0"})
+    assert result == {"ok": True, "message": "Settings saved."}
+    assert 'STREAMCLIPPER_OBS_PORT="4470"' in paths.env_file().read_text()
+
+
+def test_only_youtube_studio_links_for_real_video_ids_are_opened():
+    opened: list[str] = []
+    api = make_api(opened)
+
+    assert api.open("studio", "abcDEF_123-x")["ok"] is True
+    assert api.open("studio", "https://evil.example")["ok"] is False
+    assert opened == ["https://studio.youtube.com/video/abcDEF_123-x/edit"]
+
+
+def test_theme_choice_is_remembered():
+    api = make_api()
+    assert api.set_theme("dark") == {"ok": True}
+    assert api.app_info()["theme"] == "dark"
+    assert api.set_theme("purple")["ok"] is False
