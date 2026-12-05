@@ -132,7 +132,7 @@ user. Secrets never go in the project folder.
 
 | Limit | What it is | What Stream Clipper does |
 |---|---|---|
-| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | The scheduler examines all eligible videos by default. YouTube's API quota and yt-dlp throttling still apply. |
+| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler processes up to 10 queued Shorts jobs per run by default. YouTube's API quota and yt-dlp throttling still apply. |
 | **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. |
 | **API compliance audit** | Google's current upload guide says uploads from unverified API projects are not restricted to private and an API Compliance Audit is not required to upload public or unlisted videos. Channel/account restrictions can still affect publishing. | Uploads use your `youtube.privacy` setting (default `unlisted`); the uploader warns if YouTube reports another privacy. |
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
@@ -145,6 +145,16 @@ bucket. It does not infer project-wide remaining quota from that local count. If
 when this version first makes API calls; it cannot recover earlier usage or count calls from other
 apps using the same Google Cloud project. For authoritative project-wide usage, check the
 YouTube Data API v3 quota page in Google Cloud Console.
+
+Transcript lookup tries yt-dlp first, without cookies, then falls back to the official
+YouTube Data API if yt-dlp has no usable transcript. yt-dlp is spaced at least 20 seconds
+apart and transient failures use persisted exponential backoff from 20 seconds up to one
+hour. A run stops making yt-dlp requests after a 429. Shorts with no captions are retried
+three times after the first attempt, then moved to manual review instead of being retried
+automatically. Per-Short job state and event history live in
+`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with
+`stream-clipper schedule-shorts --history [VIDEO_ID]` or the dashboard's **View job history**
+button. The dashboard history viewer is read-only and does not contact YouTube.
 
 YouTube says an active Community Guidelines strike can keep scheduled videos private during
 the penalty period; reschedule after the freeze. Shorts between one and three minutes with an
@@ -163,8 +173,8 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 | `stream-clipper doctor [--offline]` | Checks FFmpeg, encoder, folders, OBS connection, facecam in the live scene, replay buffer running, clip length, YouTube login, queue |
 | `stream-clipper run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
 | `stream-clipper sources` | Lists sources in the live scene with their positions and marks your facecam |
-| `stream-clipper youtube-login [--no-browser]` | Log in and choose the channel |
-| `stream-clipper schedule-shorts [--apply] [--max-videos N]` | Preview or schedule metadata for eligible unlisted Shorts |
+| `stream-clipper youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
+| `stream-clipper schedule-shorts [--apply] [--max-videos N] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history |
 | `stream-clipper clip FILE [--no-obs] [--upload/--no-upload] [--output DIR]` | Make a Short from any file |
 | `stream-clipper queue list [--status S]` | Show uploads |
 | `stream-clipper queue retry [ID] [--now]` | Retry failed uploads (`--now` also lifts limit/login pauses) |
@@ -232,7 +242,9 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `youtube.delete_clip_after_upload` | `false` | Delete the local Short only after YouTube confirms |
 | `youtube.max_attempts` | `10` | Network/server retries (60 s, 120 s, ... up to 6 h) |
 | `youtube.limit_pause_hours` | `6` | Pause after the channel upload limit |
-| `youtube.client_secret_file` / `token_file` | `""` | Default `%APPDATA%\StreamClipper\...` |
+| `youtube.client_secret_file` / `token_file` | `""` | Upload OAuth client and token; default `%APPDATA%\StreamClipper\...` |
+| `youtube.scheduler_client_secret_file` | `""` | Optional separate Google Cloud Desktop OAuth client for scheduler API calls; blank reuses upload credentials |
+| `youtube.scheduler_token_file` | `""` | Separate scheduler token; defaults to `%APPDATA%\StreamClipper\shorts-scheduler-token.json` when the scheduler client is configured |
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
 | `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB) |
@@ -241,14 +253,15 @@ are reported together. See [`config.example.toml`](config.example.toml).
 
 The independent `schedule-shorts` job checks only **unlisted** videos on your selected
 channel, uploaded after `youtube.shorts_cutoff_date`, no longer than 180 seconds, and
-portrait or square. Private videos are never candidates. It asks YouTube for an ASR caption
-first; if none is ready or the API cannot provide it, it tries `yt-dlp` without cookies.
-yt-dlp requests are paced; if YouTube responds with HTTP 429, the fallback is disabled for
-the rest of that run. Wait before retrying. Videos without a transcript are skipped and
-considered again on the next run.
+portrait or square. Private videos are never candidates. It tries yt-dlp without cookies
+first and falls back to the YouTube Data API for captions. If neither source has a ready
+caption, the job is retried three times after the first attempt, then left in manual review.
+yt-dlp is paced and uses persistent exponential backoff after transient failures.
 The run summary reports per-video lookup counts for both sources and any API limit reason or
 yt-dlp HTTP 429. These are video lookups, not individual HTTP request counts; YouTube does not
 publish a fixed yt-dlp request allowance or return an exact remaining API quota in these errors.
+The scheduler queue prioritizes unseen videos so retries cannot starve the rest of the channel;
+`schedule-shorts --history [VIDEO_ID]` shows job states and per-video events.
 
 The transcript is sent to the configured AI provider to generate a title (under 90 characters)
 and a short, transcript-grounded description with hashtags. The prompt treats transcript text
@@ -264,8 +277,9 @@ performs one `videos.update` for each video, setting title, description, private
 and future `publishAt` together while retaining existing tags/category and other writable
 video settings. It starts no earlier than the next day, uses Asia/Kolkata, defaults to a
 10:00-22:00 window, and keeps the configured gap from already-scheduled private videos.
-Each run examines all eligible videos by default. One failed item is logged and does not stop
-the rest. `--max-videos N` or `youtube.shorts_max_videos` can optionally cap a run; `0` means
+Each run discovers all eligible videos and processes up to 10 due jobs by default, continuing
+in later runs until the queue is complete. One failed item is logged and does not stop the
+rest. `--max-videos N` or `youtube.shorts_max_videos` changes the per-run cap; `0` means
 unlimited. If YouTube's API quota or rate limit is reached, remaining API writes are deferred
 to a later run. The regular uploader/clip hotkey path remains separate.
 
@@ -274,7 +288,7 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | Key | Default | Meaning |
 |---|---|---|
 | `youtube.shorts_cutoff_date` | `2026-01-01` | ISO date (`YYYY-MM-DD`); only videos uploaded strictly after it are eligible. For example, `2026-01-01` excludes Jan 1 and earlier. |
-| `youtube.shorts_max_videos` | `0` (unlimited) | Optional per-run cap; the dashboard exposes this setting; `0` examines all eligible videos |
+| `youtube.shorts_max_videos` | `10` | Due jobs processed per run; the dashboard exposes this setting; `0` is unlimited |
 | `youtube.shorts_window_enabled` | `true` | Set `false` to remove the daily time window |
 | `youtube.shorts_window_start` / `shorts_window_end` | `10:00` / `22:00` | Asia/Kolkata scheduling window |
 | `youtube.shorts_gap_hours` | `2.0` | Minimum gap between scheduled Shorts |
@@ -291,17 +305,29 @@ per-user `.env`, never in the repository or a committed config file.
 
 In the desktop app, open **Schedule Shorts**, set the cutoff, provider/model, schedule window,
 gap, and maximum videos per run, enter your AI key, then choose **Save scheduler settings**.
-Choose **Sign in to YouTube**, run **Preview**, and inspect the proposed metadata and times
-before choosing **Apply schedule**.
+Optionally choose a Desktop OAuth JSON from a separate Google Cloud project under **Scheduler
+YouTube API project** and choose **Sign in to scheduler project**. Leave it blank to keep using
+the upload project's credentials and quota. The separate project uses a separate login token;
+the hotkey upload flow continues to use the original upload credentials. Run **Preview** and
+inspect the proposed metadata and times before choosing **Apply schedule**.
 
 For a CLI first run, open the per-user `.env` with
 `notepad "$env:APPDATA\StreamClipper\.env"` and add
 `STREAMCLIPPER_YOUTUBE_AI_API_KEY=your-key-here` (replace the placeholder with your key).
-Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`, run
-`stream-clipper youtube-login` to authorize the new scope, and run
+Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`. To use a second
+Google Cloud project, create a Desktop OAuth client there, enable the YouTube Data API, and set
+the same YouTube OAuth scopes listed in the setup above. Set
+`youtube.scheduler_client_secret_file` to its downloaded JSON path. Then run
+`stream-clipper youtube-login --scheduler` and choose the same channel as the upload login;
+when no separate client is configured, `stream-clipper youtube-login` authorizes the shared
+upload project. Run
 `stream-clipper schedule-shorts` to preview. Inspect the proposed metadata and times before
 running `stream-clipper schedule-shorts --apply`. The preview calls the configured AI provider
 and sends it the transcripts, but it does not change YouTube.
+
+Scheduler and upload API usage are tracked separately by OAuth client. The local quota meter is
+an estimate from this app only; Google Cloud Console remains authoritative for each project's
+total quota.
 
 Official references checked for this feature: [YouTube upload/audit guidance](https://developers.google.com/youtube/data/guides/uploading_a_video),
 [videos.update](https://developers.google.com/youtube/data/reference/rest/v3/videos/update),
@@ -425,8 +451,8 @@ queued upload with a fake YouTube client. Logging handlers are removed after eve
 **Releasing:** bump `version` in `pyproject.toml` and `src/stream_clipper/__init__.py`,
 update `CHANGELOG.md`, then push a tag:
 ```bash
-git tag v1.1.4
-git push origin v1.1.4
+git tag v1.1.5
+git push origin v1.1.5
 ```
 GitHub Actions builds the GUI, CLI, and tray executables with PyInstaller, bundles FFmpeg,
 and attaches a portable ZIP and Windows installer to a GitHub Release.
@@ -441,11 +467,11 @@ git init -b main                      # skip if the folder already has .git
 python scripts/secret_scan.py         # must say "nothing found"
 git add .
 git status                            # check: no client_secret*.json, token.json or .env
-git commit -m "Stream Clipper 1.1.4"
+git commit -m "Stream Clipper 1.1.5"
 git remote add origin https://github.com/shad0w7en/stream-clipper.git
 git push -u origin main
-git tag v1.1.4
-git push origin v1.1.4                # builds the .exe release
+git tag v1.1.5
+git push origin v1.1.5                # builds the .exe release
 ```
 
 Optional: block secret commits locally with a pre-commit hook:

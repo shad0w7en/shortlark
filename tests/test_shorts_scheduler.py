@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import json
 import sys
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -20,8 +20,24 @@ from stream_clipper.shorts_scheduler import (
     plan_publish_times,
     run_schedule_job,
 )
+from stream_clipper.shorts_scheduler_queue import (
+    YTDLP_FAILURES_KEY,
+    YTDLP_NEXT_ALLOWED_KEY,
+    ShortsSchedulerQueue,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+@pytest.fixture(autouse=True)
+def avoid_real_scheduler_waits(monkeypatch):
+    monkeypatch.setattr("stream_clipper.shorts_scheduler.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("stream_clipper.shorts_scheduler._yt_dlp_transcript", lambda _id: None)
+    monkeypatch.setattr(
+        ShortsSchedulerQueue,
+        "reserve_ytdlp_slot",
+        lambda _self, now, _interval, _maximum_wait: (now, 0),
+    )
 
 
 def video(
@@ -137,7 +153,7 @@ class FakeClient:
 
     def auto_transcript(self, video_id: str):
         if video_id in self.transcript_errors:
-            raise RuntimeError("captions not ready")
+            return None
         return (f"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n{video_id} transcript", "en")
 
     def update_video(self, resource: dict):
@@ -152,7 +168,7 @@ class FakeGenerator:
         return GeneratedMetadata("A clutch round", "A close finish. #gaming #shorts #clutch")
 
 
-def test_preview_never_updates_and_transcript_unavailable_is_skipped(monkeypatch, capsys):
+def test_preview_never_updates_and_transcript_unavailable_is_deferred(monkeypatch, capsys):
     unavailable = video("unavailable")
     monkeypatch.setattr(
         "stream_clipper.shorts_scheduler._yt_dlp_transcript",
@@ -166,10 +182,11 @@ def test_preview_never_updates_and_transcript_unavailable_is_skipped(monkeypatch
         generator=FakeGenerator(),
     )
 
-    assert result.skipped == 1
+    assert result.skipped == 0
+    assert result.deferred == 1
     assert result.previewed == 0
     assert not client.updated
-    assert "transcript-unavailable" in capsys.readouterr().out
+    assert "1 deferred" in capsys.readouterr().out
 
 
 def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
@@ -198,7 +215,7 @@ def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
 
     assert result == ("Hello", "en")
     assert seen["ignoreconfig"] is True
-    assert seen["sleep_interval_requests"] == 1
+    assert seen["sleep_interval_requests"] == 20
     assert seen["outtmpl"]["default"] == seen["outtmpl"]["subtitle"]
     assert "cookiefile" not in seen and "cookiesfrombrowser" not in seen
 
@@ -253,10 +270,14 @@ def test_yt_dlp_429_preserves_a_subtitle_already_downloaded(monkeypatch):
     assert error.value.transcript == ("Hello", "en")
 
 
-def test_yt_dlp_429_disables_fallback_for_rest_of_run(monkeypatch, caplog, capsys):
+def test_yt_dlp_429_persists_backoff_and_stops_further_fallbacks(
+    monkeypatch, tmp_path, caplog, capsys,
+):
     videos = [video("first"), video("second"), video("third")]
     client = FakeClient(videos, transcript_errors={"first", "second", "third"})
     fallback_calls = []
+    api_calls = []
+    store = ShortsSchedulerQueue(tmp_path / "shorts-scheduler.sqlite3")
 
     def rate_limited(video_id):
         fallback_calls.append(video_id)
@@ -266,17 +287,25 @@ def test_yt_dlp_429_disables_fallback_for_rest_of_run(monkeypatch, caplog, capsy
         "stream_clipper.shorts_scheduler._yt_dlp_transcript",
         rate_limited,
     )
+    client.auto_transcript = lambda video_id: (api_calls.append(video_id) or None)
     cfg = YouTubeConfig(shorts_cutoff_date="2026-01-01")
 
-    result = run_schedule_job(
-        cfg, client, now=datetime(2026, 12, 5, 15, 0, tzinfo=IST),
-        generator=FakeGenerator(),
-    )
+    try:
+        result = run_schedule_job(
+            cfg, client, now=datetime(2026, 12, 5, 15, 0, tzinfo=IST),
+            generator=FakeGenerator(), job_queue=store,
+        )
+        failure_count = store.get_state(YTDLP_FAILURES_KEY)
+        next_allowed = float(store.get_state(YTDLP_NEXT_ALLOWED_KEY))
+    finally:
+        store.close()
 
     assert fallback_calls == ["first"]
-    assert result.skipped == 0
+    assert api_calls == ["first", "second", "third"]
     assert result.deferred == 3
     assert result.previewed == 0
+    assert failure_count == "1"
+    assert next_allowed > datetime.now(UTC).timestamp()
     assert "HTTP 429" in caplog.text
     totals = capsys.readouterr().out
     assert "YouTube Data API 3 video(s)" in totals
@@ -315,12 +344,12 @@ def test_yt_dlp_429_uses_partial_transcript_and_defers_remaining_videos(
     assert "PREVIEW first:" in capsys.readouterr().out
 
 
-def test_youtube_api_quota_uses_yt_dlp_without_repeating_api_calls(monkeypatch, capsys):
+def test_youtube_api_quota_does_not_stop_yt_dlp_first_lookups(monkeypatch, capsys):
     class QuotaError(Exception):
         kind = "LIMIT"
         reason = "quotaExceeded"
 
-    videos = [video("first"), video("second"), video("third")]
+    videos = [video("first"), video("second")]
     client = FakeClient(videos)
     api_calls = []
     fallback_calls = []
@@ -331,6 +360,8 @@ def test_youtube_api_quota_uses_yt_dlp_without_repeating_api_calls(monkeypatch, 
 
     def fallback(video_id):
         fallback_calls.append(video_id)
+        if video_id == "first":
+            return None
         return f"{video_id} transcript", "en"
 
     client.auto_transcript = api_quota
@@ -343,26 +374,31 @@ def test_youtube_api_quota_uses_yt_dlp_without_repeating_api_calls(monkeypatch, 
     )
 
     assert api_calls == ["first"]
-    assert fallback_calls == ["first", "second", "third"]
-    assert result.previewed == 3
+    assert fallback_calls == ["first", "second"]
+    assert result.previewed == 1
+    assert result.deferred == 1
     totals = capsys.readouterr().out
     assert "YouTube Data API 1 video(s); limit reason=quotaExceeded" in totals
-    assert "yt-dlp 3 video(s)" in totals
+    assert "yt-dlp 2 video(s)" in totals
 
 
-def test_default_config_is_unlimited_but_explicit_run_cap_is_respected():
-    videos = [video(f"video-{index}") for index in range(7)]
+def test_default_config_processes_ten_but_explicit_limits_are_respected():
+    videos = [video(f"video-{index}") for index in range(17)]
     cfg = YouTubeConfig(shorts_cutoff_date="2026-01-01")
     now = datetime(2026, 12, 5, 15, 0, tzinfo=IST)
 
-    unlimited = run_schedule_job(
+    default_cap = run_schedule_job(
         cfg, FakeClient(videos), now=now, generator=FakeGenerator(),
+    )
+    unlimited = run_schedule_job(
+        cfg, FakeClient(videos), max_videos=0, now=now, generator=FakeGenerator(),
     )
     capped = run_schedule_job(
         cfg, FakeClient(videos), max_videos=3, now=now, generator=FakeGenerator(),
     )
 
-    assert unlimited.considered == 7
+    assert default_cap.considered == 10
+    assert unlimited.considered == 17
     assert capped.considered == 3
 
 
@@ -421,6 +457,35 @@ def test_ai_prompt_treats_transcript_as_data_and_limits_title(monkeypatch):
     assert len(generated.title) < 90
     assert generated.description.endswith("#clutch")
     assert seen["timeout"] == 45
+
+
+def test_ai_retry_after_is_honored_without_breaking_scheduler_backoff(monkeypatch):
+    import urllib.error
+
+    responses = [
+        urllib.error.HTTPError(
+            "https://example.test", 429, "rate limited", {"Retry-After": "3"},
+            io.BytesIO(b"rate limited"),
+        ),
+        io.BytesIO(b'{"ok": true}'),
+    ]
+    delays = []
+
+    def fake_urlopen(_request, timeout):
+        assert timeout == 45
+        response = responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    generator = MetadataGenerator(
+        "gemini", "gemini-3.5-flash-lite", "test-key",
+        min_interval_seconds=0, sleep=delays.append,
+    )
+
+    assert generator._request("transcript", "en") == {"ok": True}
+    assert delays == [3.0]
 
 
 def test_ai_generated_metadata_is_sent_in_scheduled_video_update(monkeypatch):

@@ -145,28 +145,34 @@ def token_meta(path: Path) -> dict[str, Any]:
         return {}
 
 
-def load_credentials(token_path: Path, refresh: bool = True) -> Any:
+def load_credentials(
+    token_path: Path,
+    refresh: bool = True,
+    login_command: str = "stream-clipper youtube-login",
+) -> Any:
     """Load saved credentials, refreshing if needed. Raises YouTubeError(AUTH)."""
     from google.auth.exceptions import RefreshError, TransportError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     if not token_path.is_file():
-        raise YouTubeError(AUTH, "noToken",
-                           "Not logged in to YouTube. Run:  stream-clipper youtube-login")
+        raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {login_command}")
     try:
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     except (ValueError, json.JSONDecodeError):
         raise YouTubeError(AUTH, "badToken", "The saved YouTube login is unreadable. Run:  "
-                           "stream-clipper youtube-login") from None
+                           f"{login_command}") from None
     if refresh and (not creds.valid) and creds.refresh_token:
         try:
             creds.refresh(Request())
         except RefreshError as exc:
             if "invalid_grant" in str(exc):
-                raise YouTubeError(AUTH, "invalid_grant", TESTING_MODE_HELP) from None
+                help_text = TESTING_MODE_HELP.replace(
+                    "stream-clipper youtube-login", login_command
+                )
+                raise YouTubeError(AUTH, "invalid_grant", help_text) from None
             raise YouTubeError(AUTH, "refresh", f"YouTube login could not be refreshed: {exc}. "
-                               "Run:  stream-clipper youtube-login") from None
+                               f"Run:  {login_command}") from None
         except TransportError as exc:
             raise YouTubeError(TRANSIENT, "network",
                                f"No connection to Google: {exc}") from None
@@ -174,12 +180,12 @@ def load_credentials(token_path: Path, refresh: bool = True) -> Any:
         save_token(creds, token_path, meta or None)
     if not creds.valid and not creds.refresh_token:
         raise YouTubeError(AUTH, "expired", "YouTube login expired. Run:  "
-                           "stream-clipper youtube-login")
+                           f"{login_command}")
     return creds
 
 
 def login(client_secret: Path, token_path: Path, expected_channel: str = "",
-          open_browser: bool = True) -> dict[str, str]:
+          open_browser: bool = True, role: str = "Uploads") -> dict[str, str]:
     """Run the browser login with the account/brand-account chooser, save the token
     (chmod 600) and return the chosen channel."""
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -203,7 +209,7 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
     channel = client.channel()
     extra["channel_id"], extra["channel_title"] = channel["id"], channel["title"]
     save_token(creds, token_path, extra)
-    print(f"Logged in. Uploads will go to channel: {channel['title']} ({channel['id']})")
+    print(f"Logged in. {role} will use channel: {channel['title']} ({channel['id']})")
     print(f"Login saved to {token_path} (readable only by you).")
     if expected_channel and channel["title"].strip().lower() != expected_channel.strip().lower():
         print(f"WARNING: expected channel '{expected_channel}' but you picked "

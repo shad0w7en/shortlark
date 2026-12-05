@@ -5,6 +5,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import httplib2
@@ -125,12 +126,35 @@ def test_save_token_is_private(tmp_path):
 
 def test_load_credentials_without_token(tmp_path):
     with pytest.raises(yt.YouTubeError) as ei:
-        yt.load_credentials(tmp_path / "token.json")
+        yt.load_credentials(
+            tmp_path / "token.json",
+            login_command="stream-clipper youtube-login --scheduler",
+        )
     assert ei.value.kind == AUTH and "youtube-login" in str(ei.value)
+    assert "--scheduler" in str(ei.value)
 
 
 def test_youtube_edit_scope_is_requested():
     assert "https://www.googleapis.com/auth/youtube.force-ssl" in yt.SCOPES
+
+
+def test_quota_tracking_separates_oauth_clients(monkeypatch, tmp_path):
+    import googleapiclient.discovery
+
+    project_keys = []
+
+    class FakeMeter:
+        def __init__(self, _db_path, project_key):
+            project_keys.append(project_key)
+
+    monkeypatch.setattr(yt, "YouTubeQuotaMeter", FakeMeter)
+    monkeypatch.setattr(yt, "queue_db", lambda: tmp_path / "quota.sqlite3")
+    monkeypatch.setattr(googleapiclient.discovery, "build", lambda *_args, **_kwargs: object())
+
+    yt.YouTubeClient(SimpleNamespace(client_id="upload-project-client"))
+    yt.YouTubeClient(SimpleNamespace(client_id="scheduler-project-client"))
+
+    assert len(project_keys) == 2 and project_keys[0] != project_keys[1]
 
 
 @pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded"])

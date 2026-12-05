@@ -27,6 +27,52 @@ from stream_clipper.log import get_logger, setup_logging
 log = get_logger("gui")
 
 
+def _format_shorts_history(store, video_id: str | None = None) -> str:
+    from datetime import UTC, datetime
+
+    counts = store.counts()
+    lines = [
+        "Queue order: new Shorts first, prepared jobs next, retries last.",
+        "Retries continue when there are no new due Shorts.",
+    ]
+    if counts:
+        lines.append(
+            "Counts: " + ", ".join(
+                f"{status}={count}" for status, count in sorted(counts.items())
+            )
+        )
+    if video_id:
+        job = store.get_job(video_id)
+        if job is None:
+            return "\n".join([*lines, f"No saved scheduler history for {video_id}."])
+        jobs = [job]
+    else:
+        jobs = store.jobs(limit=1000)
+        if not jobs:
+            return "\n".join([*lines, "No Shorts scheduler jobs have been recorded."])
+
+    for job in jobs:
+        lines.append(
+            f"\n{job['video_id']}  {job['status']}  "
+            f"empty_attempts={job['empty_attempts']}  "
+            f"retry_attempts={job['retry_attempts']}"
+        )
+        if job["publish_at"]:
+            lines.append(f"  publish_at: {job['publish_at']}")
+        if job["transcript_source"]:
+            lines.append(f"  transcript_source: {job['transcript_source']}")
+        if job["last_error"]:
+            lines.append(f"  last_error: {job['last_error']}")
+        events = store.events(job["video_id"], limit=1000 if video_id else 5)
+        for event in events:
+            occurred = datetime.fromtimestamp(
+                event["occurred_at"], UTC,
+            ).astimezone().isoformat(timespec="seconds")
+            detail = f" - {event['details']}" if event["details"] else ""
+            lines.append(f"  {occurred}  {event['event']}{detail}")
+    return "\n".join(lines)
+
+
 def open_path(p: Path) -> None:
     if sys.platform == "win32":
         os.startfile(str(p))  # type: ignore[attr-defined]
@@ -273,6 +319,7 @@ class DashboardApp:
         self.engine = None
         self._starting: threading.Event | None = None
         self._oauth_override = False
+        self._scheduler_oauth_override = False
         self._ui: queue.Queue[Callable[[], None]] = queue.Queue()
         self.status = tk.StringVar(value="Not watching")
         self.queue_status = tk.StringVar(value="Upload queue: checking…")
@@ -283,6 +330,7 @@ class DashboardApp:
         self.replay_dir = tk.StringVar()
         self.ffmpeg = tk.StringVar()
         self.oauth_path = tk.StringVar()
+        self.scheduler_oauth_path = tk.StringVar()
         self.aspect = tk.StringVar(value="9:16")
         self.split = tk.DoubleVar(value=60)
         self.shorts_cutoff = tk.StringVar()
@@ -421,9 +469,33 @@ class DashboardApp:
         ttk.Label(
             parent,
             text=("Preview is safe and makes no YouTube changes. Apply updates eligible unlisted "
-                  "Shorts with AI-generated titles/descriptions, then schedules them as private."),
+                  "Shorts with AI-generated titles/descriptions, then schedules them as private. "
+                  "New Shorts are processed before retries; retries continue when no new jobs "
+                  "are due."),
             wraplength=820,
         ).pack(anchor="w", pady=(4, 12))
+
+        credentials = ttk.LabelFrame(parent, text="Scheduler YouTube API project (optional)",
+                                     padding=12)
+        credentials.pack(fill="x", pady=(0, 10))
+        credentials.columnconfigure(1, weight=1)
+        ttk.Label(credentials, text="Separate Desktop OAuth client JSON").grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=5
+        )
+        ttk.Entry(credentials, textvariable=self.scheduler_oauth_path, state="readonly").grid(
+            row=0, column=1, sticky="ew", pady=5
+        )
+        ttk.Button(credentials, text="Choose file…",
+                   command=self._browse_scheduler_oauth).grid(
+            row=0, column=2, padx=(8, 0), pady=5
+        )
+        ttk.Label(
+            credentials,
+            text=("Leave blank to reuse the upload project's YouTube login and quota. "
+                  "When selected, scheduling uses this project's own login and quota; "
+                  "choose the same channel as the upload login."),
+            wraplength=760,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 4))
 
         settings = ttk.LabelFrame(parent, text="Schedule and AI settings", padding=12)
         settings.pack(fill="x")
@@ -490,6 +562,10 @@ class DashboardApp:
                    command=self.save_settings).pack(side="left", padx=(0, 8))
         ttk.Button(actions, text="Sign in to YouTube",
                    command=self.youtube_login).pack(side="left", padx=8)
+        ttk.Button(actions, text="Sign in to scheduler project",
+                   command=self.youtube_scheduler_login).pack(side="left", padx=8)
+        ttk.Button(actions, text="View job history",
+                   command=self.show_shorts_history).pack(side="left", padx=8)
         self.preview_schedule_button = ttk.Button(
             actions, text="Preview", command=lambda: self.run_shorts_scheduler(apply=False)
         )
@@ -530,6 +606,8 @@ class DashboardApp:
         )
         secret = cfg.client_secret_path()
         self.oauth_path.set(str(secret) if secret.is_file() else "")
+        scheduler_secret = cfg.youtube.scheduler_client_secret_file
+        self.scheduler_oauth_path.set(scheduler_secret)
 
     def _draw_preview(self) -> None:
         canvas = self.preview
@@ -579,6 +657,7 @@ class DashboardApp:
         cfg.youtube.shorts_window_end = self.shorts_window_end.get().strip()
         cfg.youtube.ai_provider = self.ai_provider.get().strip()
         cfg.youtube.ai_model = self.ai_model.get().strip()
+        cfg.youtube.scheduler_client_secret_file = self.scheduler_oauth_path.get().strip()
         if self.ai_api_key.get().strip():
             cfg.youtube.ai_api_key = self.ai_api_key.get().strip()
         problems = validate(cfg)
@@ -617,6 +696,9 @@ class DashboardApp:
             if self._oauth_override:
                 updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
                     str(paths.default_client_secret())
+            if self._scheduler_oauth_override:
+                updates["STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE"] = \
+                    str(paths.default_scheduler_client_secret())
             if self.password.get():
                 updates["STREAMCLIPPER_OBS_PASSWORD"] = self.password.get()
             if self.ai_api_key.get().strip():
@@ -663,13 +745,25 @@ class DashboardApp:
         def work() -> None:
             output = io.StringIO()
             client = None
+            job_queue = None
             try:
                 from stream_clipper.shorts_scheduler import run_schedule_job
+                from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
                 from stream_clipper.youtube import YouTubeClient, load_credentials
 
+                job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
                 with redirect_stdout(output):
-                    client = YouTubeClient(load_credentials(cfg.token_path()))
-                    run_schedule_job(cfg.youtube, client, apply=apply)
+                    scheduler_login = (
+                        "stream-clipper youtube-login --scheduler"
+                        if cfg.scheduler_uses_separate_project
+                        else "stream-clipper youtube-login"
+                    )
+                    client = YouTubeClient(load_credentials(
+                        cfg.scheduler_token_path(), login_command=scheduler_login,
+                    ))
+                    run_schedule_job(
+                        cfg.youtube, client, job_queue=job_queue, apply=apply,
+                    )
                     from stream_clipper.cli import _print_youtube_quota_usage
                     _print_youtube_quota_usage(client)
             except Exception as exc:
@@ -679,8 +773,44 @@ class DashboardApp:
                     with redirect_stdout(output):
                         from stream_clipper.cli import _print_youtube_quota_usage
                         _print_youtube_quota_usage(client)
+            finally:
+                if job_queue is not None:
+                    job_queue.close()
             result = output.getvalue().strip() or "Scheduler finished without output."
             self._ui.put(lambda text=result: self._finish_shorts_scheduler(text))
+
+        self._background(work)
+
+    def show_shorts_history(self) -> None:
+        from tkinter import simpledialog
+
+        video_id = simpledialog.askstring(
+            "Shorts scheduler history",
+            "Video ID to inspect (leave blank to list all jobs):",
+            parent=self.root,
+        )
+        if video_id is None:
+            return
+        video_id = video_id.strip() or None
+
+        def work() -> None:
+            import sqlite3
+
+            from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+
+            store = None
+            try:
+                store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
+                text = _format_shorts_history(store, video_id)
+            except (OSError, sqlite3.Error) as exc:
+                text = f"Could not read Shorts scheduler history: {exc}"
+            finally:
+                if store is not None:
+                    store.close()
+            title = "Shorts scheduler history"
+            if video_id:
+                title += f" - {video_id}"
+            self._ui.put(lambda: self._show_text(title, text))
 
         self._background(work)
 
@@ -734,6 +864,34 @@ class DashboardApp:
                             "app-data folder. It is not included in the release ZIP.")
         except (ClientSecretError, OSError) as exc:
             self._show_error("Could not use that OAuth file", str(exc))
+
+    def _browse_scheduler_oauth(self) -> None:
+        from tkinter import filedialog
+
+        from stream_clipper.youtube import ClientSecretError, check_client_secret
+
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Choose the separate scheduler Google Desktop OAuth JSON",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        source = Path(path)
+        target = paths.default_scheduler_client_secret()
+        try:
+            check_client_secret(source)
+            if source.resolve() != target.resolve():
+                shutil.copy2(source, target)
+                target.chmod(0o600)
+            self.scheduler_oauth_path.set(str(target))
+            self._scheduler_oauth_override = True
+            self._show_info(
+                "Scheduler OAuth client ready",
+                "A private copy was saved to your Windows app-data folder. It is not "
+                "included in the release ZIP.",
+            )
+        except (ClientSecretError, OSError) as exc:
+            self._show_error("Could not use that scheduler OAuth file", str(exc))
 
     def _show_info(self, title: str, text: str) -> None:
         from tkinter import messagebox
@@ -881,6 +1039,47 @@ class DashboardApp:
                 self._ui.put(lambda error=str(exc): self._show_error(
                     "YouTube login did not finish", error
                 ))
+        self._background(work)
+
+    def youtube_scheduler_login(self) -> None:
+        from stream_clipper.youtube import ClientSecretError, YouTubeError, login
+
+        cfg = self.save_settings(show_message=False)
+        if cfg is None:
+            return
+        if not cfg.scheduler_uses_separate_project:
+            self._show_error(
+                "Scheduler project not configured",
+                "Choose a Desktop OAuth JSON from a separate Google Cloud project first. "
+                "Without it, the scheduler uses the upload project's YouTube login.",
+            )
+            return
+
+        def work() -> None:
+            cfg = self._cfg()
+            if cfg is None:
+                return
+            buf = io.StringIO()
+            try:
+                with redirect_stdout(buf):
+                    channel = login(
+                        cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
+                        cfg.youtube.expected_channel, role="Shorts scheduling",
+                    )
+                self._show_text(
+                    "Scheduler YouTube login complete",
+                    buf.getvalue() + f"\nSelected channel: {channel['title']}",
+                )
+            except (ClientSecretError, YouTubeError, OSError, ValueError) as exc:
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "Scheduler YouTube login did not finish", error
+                ))
+            except Exception as exc:
+                log.exception("Unexpected scheduler YouTube login failure")
+                self._ui.put(lambda error=str(exc): self._show_error(
+                    "Scheduler YouTube login did not finish", error
+                ))
+
         self._background(work)
 
     def install_ffmpeg(self) -> None:

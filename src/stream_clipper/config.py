@@ -99,8 +99,10 @@ class YouTubeConfig:
     limit_pause_hours: float = 6.0
     client_secret_file: str = ""
     token_file: str = ""
+    scheduler_client_secret_file: str = ""
+    scheduler_token_file: str = ""
     shorts_cutoff_date: str = "2026-01-01"
-    shorts_max_videos: int = 0
+    shorts_max_videos: int = 10
     shorts_window_enabled: bool = True
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
@@ -149,6 +151,24 @@ class Config:
 
     def token_path(self) -> Path:
         return Path(self.youtube.token_file or paths.default_token_file())
+
+    @property
+    def scheduler_uses_separate_project(self) -> bool:
+        return bool(self.youtube.scheduler_client_secret_file.strip())
+
+    def scheduler_client_secret_path(self) -> Path:
+        return Path(
+            self.youtube.scheduler_client_secret_file
+            or self.youtube.client_secret_file
+            or paths.default_client_secret()
+        )
+
+    def scheduler_token_path(self) -> Path:
+        if self.scheduler_uses_separate_project:
+            return Path(
+                self.youtube.scheduler_token_file or paths.default_scheduler_token_file()
+            )
+        return self.token_path()
 
     def output_dir_for(self, replay_dir: Path) -> Path:
         return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
@@ -360,6 +380,10 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.max_attempts must be at least 1")
     if y.limit_pause_hours <= 0:
         p.append("youtube.limit_pause_hours must be more than 0")
+    if y.scheduler_token_file and not y.scheduler_client_secret_file:
+        p.append(
+            "youtube.scheduler_token_file requires youtube.scheduler_client_secret_file"
+        )
     if y.shorts_max_videos < 0:
         p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
     if y.shorts_gap_hours <= 0:

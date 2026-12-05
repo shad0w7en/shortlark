@@ -3,17 +3,25 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
-## [1.1.1] - 2026-12-05
+## [1.1.5] - 2026-12-06
+
+### Added
+- Persistent Shorts scheduler queue and per-video event history, with new jobs prioritized
+  ahead of retries and captionless videos moved to manual review after bounded retries.
+- Optional separate Google OAuth project for scheduler API calls, with its own token and
+  quota tracking; the upload credentials remain unchanged and are used as fallback.
+- Dashboard controls for scheduler OAuth setup and sign-in.
+
+### Changed
+- Pace yt-dlp transcript requests and persist exponential backoff after transient failures;
+  fall back to YouTube API captions when yt-dlp has no usable transcript.
+- Limit scheduler runs to 10 queued videos by default; `0` remains unlimited.
+
+## [1.1.4] - 2026-12-05
 
 ### Fixed
-- Clear the build-only FFmpeg path before validating the frozen CLI configuration during
-  the Windows release smoke test.
-
-## [1.1.2] - 2026-12-05
-
-### Fixed
-- Resolve Windows installer inputs relative to the repository root and place its output where
-  the release workflow can upload it.
+- Direct yt-dlp's default and subtitle output templates to the temporary transcript directory
+  so downloaded captions can be recovered after a later request is rate-limited.
 
 ## [1.1.3] - 2026-12-05
 
@@ -21,11 +29,17 @@ versions follow SemVer.
 - Preserve a transcript yt-dlp already downloaded if a subsequent subtitle request is
   rate-limited, while deferring further yt-dlp requests for that run.
 
-## [1.1.4] - 2026-12-05
+## [1.1.2] - 2026-12-05
 
 ### Fixed
-- Direct yt-dlp's default and subtitle output templates to the temporary transcript directory
-  so downloaded captions can be recovered after a later request is rate-limited.
+- Resolve Windows installer inputs relative to the repository root and place its output where
+  the release workflow can upload it.
+
+## [1.1.1] - 2026-12-05
+
+### Fixed
+- Clear the build-only FFmpeg path before validating the frozen CLI configuration during
+  the Windows release smoke test.
 
 ## [1.1.0] - 2026-12-05
 

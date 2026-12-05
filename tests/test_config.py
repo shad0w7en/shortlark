@@ -21,7 +21,7 @@ def test_defaults_without_files():
     assert cfg.clip.aspect_ratio == "9:16"
     assert cfg.clip.audio_tracks == [1]
     assert cfg.youtube.privacy == "unlisted"
-    assert cfg.youtube.shorts_max_videos == 0
+    assert cfg.youtube.shorts_max_videos == 10
     assert cfg.youtube.ai_model == "gemini-3.5-flash-lite"
     assert cfg.general.timezone == "Asia/Calcutta"
     assert cfg.tz.key == "Asia/Calcutta"
@@ -31,6 +31,41 @@ def test_example_config_is_valid(tmp_path):
     cfg = load_config(write(tmp_path / "c.toml", example_toml()), environ={})
     assert cfg.youtube.expected_channel == ""
     assert cfg.sources["obs.facecam_source"] == "config.toml"
+
+
+def test_scheduler_credentials_fall_back_to_upload_project_or_use_separate_paths(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STREAMCLIPPER_HOME", str(tmp_path / "app"))
+    fallback = load_config(environ={})
+    assert not fallback.scheduler_uses_separate_project
+    assert fallback.scheduler_client_secret_path() == fallback.client_secret_path()
+    assert fallback.scheduler_token_path() == fallback.token_path()
+
+    secret = tmp_path / "scheduler-client.json"
+    token = tmp_path / "scheduler-token.json"
+    separate = load_config(environ={
+        "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE": str(secret),
+        "STREAMCLIPPER_YOUTUBE_SCHEDULER_TOKEN_FILE": str(token),
+    })
+    assert separate.scheduler_uses_separate_project
+    assert separate.scheduler_client_secret_path() == secret
+    assert separate.scheduler_token_path() == token
+
+
+def test_scheduler_token_defaults_to_private_scheduler_token_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("STREAMCLIPPER_HOME", str(tmp_path / "app"))
+    cfg = load_config(environ={
+        "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE": "scheduler-client.json",
+    })
+    assert cfg.scheduler_token_path() == paths.default_scheduler_token_file()
+
+
+def test_scheduler_token_path_requires_scheduler_client_secret():
+    with pytest.raises(ConfigError, match="scheduler_token_file requires"):
+        load_config(environ={
+            "STREAMCLIPPER_YOUTUBE_SCHEDULER_TOKEN_FILE": "scheduler-token.json",
+        })
 
 
 def test_precedence_env_over_dotenv_over_toml(tmp_path):

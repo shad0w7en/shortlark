@@ -106,6 +106,25 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
     from stream_clipper.youtube import ClientSecretError, YouTubeError, login
 
     cfg = _load(args)
+    if args.scheduler:
+        if not cfg.scheduler_uses_separate_project:
+            print(
+                "A separate scheduler OAuth client is not configured. Set "
+                "youtube.scheduler_client_secret_file or "
+                "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE first."
+            )
+            return 1
+        try:
+            login(
+                cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
+                cfg.youtube.expected_channel, open_browser=not args.no_browser,
+                role="Shorts scheduling",
+            )
+        except (ClientSecretError, YouTubeError) as exc:
+            print(exc)
+            return 1
+        return 0
+
     try:
         login(cfg.client_secret_path(), cfg.token_path(), cfg.youtube.expected_channel,
               open_browser=not args.no_browser)
@@ -124,6 +143,59 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
 
 
 def cmd_schedule_shorts(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+
+    if args.history is not None:
+        store = None
+        try:
+            _load(args)
+            store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
+            if args.history:
+                job = store.get_job(args.history)
+                if job is None:
+                    print(f"No scheduler history for {args.history}.")
+                    return 1
+                print(
+                    f"{job['video_id']}  {job['status']}  "
+                    f"published={job['published_at']}  "
+                    f"retry_attempts={job['retry_attempts']}  "
+                    f"empty_attempts={job['empty_attempts']}"
+                )
+                if job["publish_at"]:
+                    print(f"  publish_at: {job['publish_at']}")
+                if job["last_error"]:
+                    print(f"  last_error: {job['last_error']}")
+                events = store.events(args.history, limit=1000)
+            else:
+                jobs = store.jobs(limit=1000)
+                if not jobs:
+                    print("Shorts scheduler history is empty.")
+                for job in jobs:
+                    detail = f"  {job['last_error']}" if job["last_error"] else ""
+                    print(
+                        f"{job['video_id']:<14} {job['status']:<14} "
+                        f"empty={job['empty_attempts']} retry={job['retry_attempts']}"
+                        f"{detail}"
+                    )
+                events = []
+            from datetime import UTC, datetime
+
+            for event in events:
+                occurred = datetime.fromtimestamp(
+                    event["occurred_at"], UTC,
+                ).astimezone().isoformat(timespec="seconds")
+                suffix = f" - {event['details']}" if event["details"] else ""
+                print(f"{occurred}  {event['event']}{suffix}")
+        except (OSError, sqlite3.Error) as exc:
+            print(f"Shorts scheduler history could not be read: {exc}")
+            return 1
+        finally:
+            if store is not None:
+                store.close()
+        return 0
+
     from stream_clipper.shorts_scheduler import SchedulerError, run_schedule_job
     from stream_clipper.youtube import YouTubeClient, YouTubeError, load_credentials
 
@@ -132,16 +204,28 @@ def cmd_schedule_shorts(args: argparse.Namespace) -> int:
         print("--max-videos must be 0 (unlimited) or more.")
         return 2
     client = None
+    job_queue = None
     try:
-        client = YouTubeClient(load_credentials(cfg.token_path()))
+        scheduler_login = (
+            "stream-clipper youtube-login --scheduler"
+            if cfg.scheduler_uses_separate_project else "stream-clipper youtube-login"
+        )
+        client = YouTubeClient(load_credentials(
+            cfg.scheduler_token_path(), login_command=scheduler_login,
+        ))
+        job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
         result = run_schedule_job(
             cfg.youtube, client, apply=args.apply, max_videos=args.max_videos,
+            job_queue=job_queue,
         )
-    except (SchedulerError, YouTubeError, OSError) as exc:
+    except (SchedulerError, YouTubeError, OSError, sqlite3.Error) as exc:
         print(f"Shorts scheduler could not run: {exc}")
         if client is not None:
             _print_youtube_quota_usage(client)
         return 1
+    finally:
+        if job_queue is not None:
+            job_queue.close()
     _print_youtube_quota_usage(client)
     return 1 if result.failed else 0
 
@@ -334,6 +418,10 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_sources)
     yl = sub.add_parser("youtube-login", help="log in and choose the channel")
     yl.add_argument("--no-browser", action="store_true", help="print the URL instead")
+    yl.add_argument(
+        "--scheduler", action="store_true",
+        help="log in with the separate Shorts scheduler OAuth project",
+    )
     yl.set_defaults(func=cmd_youtube_login)
 
     ss = sub.add_parser(
@@ -345,6 +433,10 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument(
         "--max-videos", type=int,
         help="optional per-run cap; 0 means process all eligible Shorts",
+    )
+    ss.add_argument(
+        "--history", nargs="?", const="", metavar="VIDEO_ID",
+        help="show scheduler job status; include a video ID to show its event history",
     )
     ss.set_defaults(func=cmd_schedule_shorts)
 

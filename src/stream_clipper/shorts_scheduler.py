@@ -18,11 +18,18 @@ from zoneinfo import ZoneInfo
 
 from stream_clipper.config import YouTubeConfig
 from stream_clipper.log import get_logger
+from stream_clipper.shorts_scheduler_queue import (
+    YTDLP_NEXT_ALLOWED_KEY,
+    ShortsSchedulerQueue,
+)
 
 log = get_logger("shorts_scheduler")
 SCHEDULE_TZ = ZoneInfo("Asia/Kolkata")
 MAX_TITLE_LENGTH = 89
 AI_RETRIES = 4
+YT_DLP_REQUEST_INTERVAL_SECONDS = 20
+YT_DLP_MAX_BACKOFF_SECONDS = 60 * 60
+MAX_EMPTY_CAPTION_RETRIES = 3
 
 
 class SchedulerError(Exception):
@@ -49,6 +56,15 @@ class TranscriptSources:
     yt_dlp_rate_limited: bool = False
 
 
+@dataclass(frozen=True)
+class TranscriptLookup:
+    transcript: tuple[str, str] | None = None
+    source: str | None = None
+    yt_dlp_result: str = "not_attempted"
+    api_result: str = "not_attempted"
+    error: str = ""
+
+
 def _is_youtube_api_limited(error: Exception) -> bool:
     return (
         getattr(error, "kind", None) in {"LIMIT", "TRANSIENT"}
@@ -59,6 +75,10 @@ def _is_youtube_api_limited(error: Exception) -> bool:
             "userRateLimitExceeded",
         }
     )
+
+
+def _is_retryable_transcript_error(error: Exception) -> bool:
+    return getattr(error, "kind", None) in {"LIMIT", "TRANSIENT"}
 
 
 class YouTubeSchedulerClient(Protocol):
@@ -83,6 +103,7 @@ class ScheduleRun:
     previewed: int = 0
     scheduled: int = 0
     failed: int = 0
+    manual_review: int = 0
 
 
 def _as_datetime(value: str | datetime) -> datetime:
@@ -251,7 +272,7 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
                 "default": str(output / "%(id)s.%(ext)s"),
                 "subtitle": str(output / "%(id)s.%(ext)s"),
             },
-            "sleep_interval_requests": 1,
+            "sleep_interval_requests": YT_DLP_REQUEST_INTERVAL_SECONDS,
             "quiet": True,
             "no_warnings": True,
         }
@@ -272,49 +293,69 @@ def video_transcript(
     client: YouTubeSchedulerClient,
     video_id: str,
     sources: TranscriptSources | None = None,
-) -> tuple[str, str] | None:
+    attempt_yt_dlp: bool = True,
+) -> TranscriptLookup:
     sources = sources or TranscriptSources()
-    if sources.youtube_api_available:
+    result = TranscriptLookup()
+    if not sources.yt_dlp_available or not attempt_yt_dlp:
+        result = TranscriptLookup(yt_dlp_result="backoff")
+    else:
         try:
-            sources.youtube_api_video_lookups += 1
-            result = client.auto_transcript(video_id)
-            if result:
-                text = clean_transcript(result[0])
+            sources.yt_dlp_video_lookups += 1
+            transcript = _yt_dlp_transcript(video_id)
+        except TranscriptRateLimitError as exc:
+            sources.yt_dlp_available = False
+            sources.yt_dlp_rate_limited = True
+            result = TranscriptLookup(yt_dlp_result="retry", error=str(exc))
+            if exc.transcript:
+                text = clean_transcript(exc.transcript[0])
                 if text:
-                    return text, result[1]
+                    result = TranscriptLookup(
+                        (text, exc.transcript[1]), "yt-dlp", "retry", error=str(exc),
+                    )
         except Exception as exc:
-            if _is_youtube_api_limited(exc):
-                sources.youtube_api_available = False
-                sources.youtube_api_limit_reason = (
-                    getattr(exc, "reason", None) or "unspecified rate limit"
-                )
-                log.warning(
-                    "YouTube Data API limit reached (%s); using yt-dlp for remaining "
-                    "transcript attempts this run.",
-                    sources.youtube_api_limit_reason,
-                )
+            sources.yt_dlp_available = False
+            log.warning("yt-dlp transcript lookup failed for %s: %s", video_id, exc)
+            result = TranscriptLookup(yt_dlp_result="retry", error=str(exc))
+        else:
+            if transcript:
+                text = clean_transcript(transcript[0])
+                if text:
+                    result = TranscriptLookup((text, transcript[1]), "yt-dlp", "found")
             else:
-                log.warning("YouTube captions API unavailable for %s; trying yt-dlp: %s",
-                            video_id, exc)
-    if not sources.yt_dlp_available:
-        return None
+                result = TranscriptLookup(yt_dlp_result="empty")
+
+    if result.transcript:
+        return result
+    if not sources.youtube_api_available:
+        return TranscriptLookup(
+            yt_dlp_result=result.yt_dlp_result, api_result="unavailable",
+            error=result.error or sources.youtube_api_limit_reason or "YouTube API unavailable",
+        )
     try:
-        sources.yt_dlp_video_lookups += 1
-        return _yt_dlp_transcript(video_id)
-    except TranscriptRateLimitError as exc:
-        sources.yt_dlp_available = False
-        sources.yt_dlp_rate_limited = True
-        if exc.transcript:
-            log.warning(
-                "yt-dlp was rate-limited after retrieving a transcript for %s; "
-                "using that transcript and skipping fallback for the remaining videos.",
-                video_id,
-            )
-            return exc.transcript
-        raise
+        sources.youtube_api_video_lookups += 1
+        transcript = client.auto_transcript(video_id)
+        if transcript:
+            text = clean_transcript(transcript[0])
+            if text:
+                return TranscriptLookup(
+                    (text, transcript[1]), "youtube_data_api", result.yt_dlp_result,
+                )
+        return TranscriptLookup(
+            yt_dlp_result=result.yt_dlp_result, api_result="empty", error=result.error,
+        )
     except Exception as exc:
-        log.warning("yt-dlp transcript fallback failed for %s: %s", video_id, exc)
-        return None
+        if _is_retryable_transcript_error(exc):
+            sources.youtube_api_available = False
+            sources.youtube_api_limit_reason = (
+                getattr(exc, "reason", None) or "transient API error"
+            )
+        log.warning("YouTube captions API fallback failed for %s: %s", video_id, exc)
+        return TranscriptLookup(
+            yt_dlp_result=result.yt_dlp_result,
+            api_result="retry" if _is_retryable_transcript_error(exc) else "error",
+            error=str(exc),
+        )
 
 
 def _extract_provider_text(provider: str, response: dict[str, Any]) -> str:
@@ -520,9 +561,25 @@ def build_video_update(
     return {"id": video["id"], "snippet": new_snippet, "status": new_status}
 
 
-def run_schedule_job(
+def _job_retry_delay(attempt: int) -> int:
+    exponent = min(max(attempt - 1, 0), 8)
+    return min(20 * 2**exponent, YT_DLP_MAX_BACKOFF_SECONDS)
+
+
+def _next_yt_dlp_allowed(queue: ShortsSchedulerQueue) -> float:
+    value = queue.get_state(YTDLP_NEXT_ALLOWED_KEY)
+    if value is None:
+        return 0.0
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise SchedulerError("Saved yt-dlp backoff time is unreadable.") from exc
+
+
+def _run_schedule_job(
     config: YouTubeConfig,
     client: YouTubeSchedulerClient,
+    job_queue: ShortsSchedulerQueue,
     apply: bool = False,
     max_videos: int | None = None,
     now: datetime | None = None,
@@ -535,48 +592,182 @@ def run_schedule_job(
     cutoff = date.fromisoformat(config.shorts_cutoff_date)
     videos = client.uploaded_videos()
     candidates = eligible_shorts(videos, cutoff)
-    if limit:
-        candidates = candidates[:limit]
-    run = ScheduleRun(considered=len(candidates))
+    job_queue.discover(candidates, current.timestamp())
+    eligible_ids = {video["id"] for video in candidates}
+    due_jobs = job_queue.due_jobs(eligible_ids, limit, current.timestamp())
+    videos_by_id = {video["id"]: video for video in candidates}
+    run = ScheduleRun(considered=len(due_jobs))
     if not candidates:
         print(f"No unlisted Shorts uploaded after {cutoff.isoformat()} are eligible.")
         return run
 
+    counts = job_queue.counts()
+    print(
+        "Shorts queue: "
+        + ", ".join(f"{status}={count}" for status, count in sorted(counts.items()))
+    )
+    if not due_jobs:
+        print("No Shorts jobs are due; queued retries will be picked up on a later run.")
+        return run
+
+    transcript_sources = TranscriptSources()
     metadata_generator = generator or MetadataGenerator(
         config.ai_provider, config.ai_model, config.ai_api_key,
         config.ai_min_interval_seconds,
     )
     prepared: list[tuple[dict[str, Any], GeneratedMetadata]] = []
-    transcript_sources = TranscriptSources()
-    for video in candidates:
-        video_id = video["id"]
-        try:
-            transcript = video_transcript(client, video_id, transcript_sources)
-            if not transcript:
-                if (not transcript_sources.youtube_api_available
-                        or not transcript_sources.yt_dlp_available):
-                    log.info(
-                        "Deferring %s: a transcript source was rate-limited this run.",
-                        video_id,
-                    )
-                    run.deferred += 1
-                else:
-                    log.info(
-                        "Skipping %s: neither transcript source returned a transcript.",
-                        video_id,
-                    )
-                    run.skipped += 1
-                continue
-            generated = metadata_generator.generate(transcript[0], transcript[1])
-            prepared.append((video, generated))
-        except TranscriptRateLimitError:
-            log.warning(
-                "yt-dlp received HTTP 429; skipping its fallback for the remaining videos "
-                "this run. Wait before retrying; eligible videos can be tried again later."
+    for job in due_jobs:
+        video_id = job["video_id"]
+        video = videos_by_id[video_id]
+        job_queue.event(
+            video_id, "processing_started",
+            f"status={job['status']}; retry_attempts={job['retry_attempts']}; "
+            f"empty_attempts={job['empty_attempts']}",
+        )
+        if job["status"] == "ready":
+            prepared.append((
+                video, GeneratedMetadata(job["title"] or "", job["description"] or ""),
+            ))
+            continue
+
+        attempt_yt_dlp = transcript_sources.yt_dlp_available
+        if attempt_yt_dlp:
+            slot, wait_seconds = job_queue.reserve_ytdlp_slot(
+                datetime.now(UTC).timestamp(),
+                YT_DLP_REQUEST_INTERVAL_SECONDS,
+                YT_DLP_REQUEST_INTERVAL_SECONDS,
             )
+            if slot is None:
+                attempt_yt_dlp = False
+                log.info(
+                    "Deferring yt-dlp for %s until the persisted backoff expires "
+                    "(%.1f seconds).",
+                    video_id,
+                    wait_seconds,
+                )
+            elif wait_seconds:
+                log.info(
+                    "Waiting %.1f seconds before the next yt-dlp request.", wait_seconds,
+                )
+                time.sleep(wait_seconds)
+
+        lookup = video_transcript(
+            client, video_id, transcript_sources, attempt_yt_dlp=attempt_yt_dlp,
+        )
+        outcome_time = datetime.now(UTC).timestamp()
+        lookup_details = (
+            f"yt-dlp={lookup.yt_dlp_result}; YouTube Data API={lookup.api_result}"
+        )
+        if lookup.error:
+            lookup_details += f"; error={lookup.error}"
+        job_queue.event(video_id, "transcript_lookup", lookup_details, outcome_time)
+        if lookup.yt_dlp_result == "retry":
+            failures, next_allowed = job_queue.note_ytdlp_failure(
+                outcome_time, YT_DLP_MAX_BACKOFF_SECONDS,
+            )
+            log.warning(
+                "yt-dlp transcript request failed for %s (failure %s): %s; "
+                "next request allowed at %s.",
+                video_id,
+                failures,
+                lookup.error or "unknown error",
+                datetime.fromtimestamp(next_allowed, UTC).isoformat(),
+            )
+        elif lookup.yt_dlp_result in {"empty", "found"}:
+            job_queue.note_ytdlp_success()
+
+        if lookup.transcript:
+            job_queue.event(
+                video_id,
+                "transcript_found",
+                f"source={lookup.source}; language={lookup.transcript[1]}",
+                outcome_time,
+            )
+            try:
+                generated = metadata_generator.generate(
+                    lookup.transcript[0], lookup.transcript[1],
+                )
+            except Exception as exc:
+                retry_attempts = int(job["retry_attempts"]) + 1
+                next_attempt = outcome_time + _job_retry_delay(retry_attempts)
+                job_queue.mark_retry(
+                    video_id,
+                    next_attempt,
+                    f"Metadata generation failed: {exc}",
+                    retry_attempts,
+                    int(job["empty_attempts"]),
+                    "metadata_retry_scheduled",
+                    outcome_time,
+                )
+                log.warning("Deferring %s after metadata generation failure: %s", video_id, exc)
+                run.deferred += 1
+                continue
+            job_queue.mark_ready(
+                video_id,
+                generated.title,
+                generated.description,
+                lookup.source or "unknown",
+                lookup.transcript[1],
+                outcome_time,
+            )
+            prepared.append((video, generated))
+            continue
+
+        retryable = (
+            lookup.yt_dlp_result in {"retry", "backoff"}
+            or lookup.api_result in {"retry", "unavailable"}
+        )
+        error = lookup.error or (
+            "Transcript source temporarily unavailable."
+            if retryable else "No transcript returned by either source."
+        )
+        if retryable:
+            retry_attempts = int(job["retry_attempts"]) + 1
+            delay = _job_retry_delay(retry_attempts)
+            next_attempt = outcome_time + delay
+            if lookup.yt_dlp_result in {"retry", "backoff"}:
+                next_attempt = max(next_attempt, _next_yt_dlp_allowed(job_queue))
+            job_queue.mark_retry(
+                video_id,
+                next_attempt,
+                error,
+                retry_attempts,
+                int(job["empty_attempts"]),
+                "transcript_retry_scheduled",
+                outcome_time,
+            )
+            log.info("Deferring %s; retry scheduled in %s seconds.", video_id, delay)
             run.deferred += 1
-        except Exception as exc:
-            log.error("Skipping %s after metadata/transcript failure: %s", video_id, exc)
+        elif lookup.yt_dlp_result == "empty" and lookup.api_result == "empty":
+            empty_attempts = int(job["empty_attempts"]) + 1
+            if empty_attempts > MAX_EMPTY_CAPTION_RETRIES:
+                job_queue.mark_manual_review(video_id, empty_attempts, error, outcome_time)
+                log.info(
+                    "Moving %s to manual review after %s captionless attempts.",
+                    video_id, empty_attempts,
+                )
+                run.manual_review += 1
+                run.skipped += 1
+            else:
+                retry_attempts = int(job["retry_attempts"]) + 1
+                next_attempt = outcome_time + _job_retry_delay(empty_attempts)
+                job_queue.mark_retry(
+                    video_id,
+                    next_attempt,
+                    error,
+                    retry_attempts,
+                    empty_attempts,
+                    "no_caption_retry_scheduled",
+                    outcome_time,
+                )
+                log.info(
+                    "No caption for %s; retry %s of %s is scheduled.",
+                    video_id, empty_attempts, MAX_EMPTY_CAPTION_RETRIES,
+                )
+                run.deferred += 1
+        else:
+            job_queue.mark_failed(video_id, error, outcome_time)
+            log.error("Marking %s failed: %s", video_id, error)
             run.failed += 1
 
     existing = [
@@ -594,14 +785,15 @@ def run_schedule_job(
     for (video, metadata), publish_at in zip(prepared, publish_times, strict=True):
         video_id = video["id"]
         local_time = publish_at.isoformat()
+        job_queue.event(video_id, "previewed" if not apply else "schedule_requested", local_time)
         if not apply:
             print(f"PREVIEW {video_id}: {local_time} Asia/Kolkata")
             print(f"  Title: {metadata.title}")
             print(f"  Description: {metadata.description}")
             run.previewed += 1
             continue
+        resource = build_video_update(video, metadata, publish_at)
         try:
-            resource = build_video_update(video, metadata, publish_at)
             updated = client.update_video(resource)
             status = updated.get("status") or {}
             if status.get("privacyStatus") != "private":
@@ -614,10 +806,12 @@ def run_schedule_job(
                 raise SchedulerError(
                     f"YouTube did not confirm the requested publish time for {video_id}."
                 )
+            job_queue.mark_scheduled(video_id, expected_at)
             log.info("Scheduled %s for %s Asia/Kolkata.", video_id, local_time)
             print(f"SCHEDULED {video_id}: {local_time} Asia/Kolkata")
             run.scheduled += 1
         except Exception as exc:
+            job_queue.mark_schedule_failure(video_id, str(exc))
             log.error("Could not schedule %s; continuing with the rest: %s", video_id, exc)
             run.failed += 1
             if _is_youtube_api_limited(exc):
@@ -626,10 +820,11 @@ def run_schedule_job(
                     "this run. Remaining videos were not changed."
                 )
                 break
+
     print(
         f"Scheduler summary: {run.considered} considered, {run.skipped} transcript-unavailable, "
-        f"{run.deferred} deferred by rate limits, {run.previewed} previewed, "
-        f"{run.scheduled} scheduled, {run.failed} failed."
+        f"{run.deferred} deferred, {run.previewed} previewed, {run.scheduled} scheduled, "
+        f"{run.failed} failed, {run.manual_review} manual review."
     )
     api_limit = (
         f"; limit reason={transcript_sources.youtube_api_limit_reason}"
@@ -641,4 +836,28 @@ def run_schedule_job(
         f"YouTube Data API {transcript_sources.youtube_api_video_lookups} video(s){api_limit}; "
         f"yt-dlp {transcript_sources.yt_dlp_video_lookups} video(s){yt_dlp_limit}."
     )
+    if transcript_sources.yt_dlp_rate_limited:
+        print(
+            "yt-dlp fallback stopped for the rest of this run after HTTP 429; "
+            "persistent exponential backoff will govern future requests."
+        )
     return run
+
+
+def run_schedule_job(
+    config: YouTubeConfig,
+    client: YouTubeSchedulerClient,
+    apply: bool = False,
+    max_videos: int | None = None,
+    now: datetime | None = None,
+    generator: MetadataGenerator | None = None,
+    job_queue: ShortsSchedulerQueue | None = None,
+) -> ScheduleRun:
+    if job_queue is not None:
+        return _run_schedule_job(
+            config, client, job_queue, apply, max_videos, now, generator,
+        )
+    with ShortsSchedulerQueue(":memory:") as temporary_queue:
+        return _run_schedule_job(
+            config, client, temporary_queue, apply, max_videos, now, generator,
+        )

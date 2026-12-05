@@ -63,8 +63,12 @@ max_attempts = 10
 limit_pause_hours = 6.0
 client_secret_file = ""    # empty = %APPDATA%\StreamClipper\client_secret.json
 token_file = ""            # empty = %APPDATA%\StreamClipper\token.json
+# Optional separate Google Cloud OAuth client for Shorts API calls.
+# Leave blank to reuse the upload project; its token is stored separately.
+scheduler_client_secret_file = ""
+scheduler_token_file = ""  # empty = %APPDATA%\StreamClipper\shorts-scheduler-token.json
 shorts_cutoff_date = "2026-01-01" # Strictly after this date; cutoff day is excluded
-shorts_max_videos = 0      # 0 = examine all eligible Shorts; API quotas still apply
+shorts_max_videos = 10     # Process this many due Shorts jobs per scheduler run; 0 = unlimited
 shorts_window_enabled = true
 shorts_window_start = "10:00"
 shorts_window_end = "22:00"

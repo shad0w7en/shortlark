@@ -131,17 +131,82 @@ def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
     from stream_clipper.shorts_scheduler import ScheduleRun
 
     calls = []
-    monkeypatch.setattr(youtube, "load_credentials", lambda _path: object())
+    credentials = []
+    monkeypatch.setattr(
+        youtube, "load_credentials",
+        lambda path, **kwargs: credentials.append((path, kwargs)) or object(),
+    )
     monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
     monkeypatch.setattr(
         shorts_scheduler, "run_schedule_job",
-        lambda _cfg, _client, apply=False, max_videos=None: (
-            calls.append((apply, max_videos)) or ScheduleRun()
+        lambda _cfg, _client, job_queue=None, apply=False, max_videos=None: (
+            calls.append((apply, max_videos, job_queue is not None)) or ScheduleRun()
         ),
     )
 
     assert cli.main(["schedule-shorts"]) == 0
-    assert calls == [(False, None)]
+    assert calls == [(False, None, True)]
+    assert credentials[0][0] == paths.default_token_file()
+
+
+def test_schedule_shorts_uses_configured_scheduler_project(monkeypatch):
+    from stream_clipper import shorts_scheduler, youtube
+    from stream_clipper.shorts_scheduler import ScheduleRun
+
+    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE", "scheduler.json")
+    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_TOKEN_FILE", "scheduler-token.json")
+    credentials = []
+    monkeypatch.setattr(
+        youtube, "load_credentials",
+        lambda path, **kwargs: credentials.append((path, kwargs)) or object(),
+    )
+    monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
+    monkeypatch.setattr(
+        shorts_scheduler, "run_schedule_job",
+        lambda *_args, **_kwargs: ScheduleRun(),
+    )
+
+    assert cli.main(["schedule-shorts"]) == 0
+    assert credentials == [(
+        Path("scheduler-token.json"),
+        {"login_command": "stream-clipper youtube-login --scheduler"},
+    )]
+
+
+def test_scheduler_login_uses_scheduler_client_and_token(monkeypatch):
+    from stream_clipper import youtube
+
+    cfg = Config()
+    cfg.youtube.scheduler_client_secret_file = "scheduler-client.json"
+    cfg.youtube.scheduler_token_file = "scheduler-token.json"
+    calls = []
+    monkeypatch.setattr(cli, "_load", lambda _args: cfg)
+    monkeypatch.setattr(
+        youtube, "login",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    assert cli.main(["youtube-login", "--scheduler", "--no-browser"]) == 0
+    assert calls == [(
+        (Path("scheduler-client.json"), Path("scheduler-token.json"), ""),
+        {"open_browser": False, "role": "Shorts scheduling"},
+    )]
+
+
+def test_schedule_shorts_history_reads_persistent_job_events(capsys):
+    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+
+    store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
+    store.discover(
+        [{"id": "history-video", "snippet": {"publishedAt": "2026-12-01T10:00:00Z"}}],
+        now=100,
+    )
+    store.close()
+
+    assert cli.main(["schedule-shorts", "--history", "history-video"]) == 0
+    output = capsys.readouterr().out
+    assert "history-video  queued" in output
+    assert "discovered" in output
 
 
 def test_cli_queue_add_list_retry_clear(capsys, tmp_path):

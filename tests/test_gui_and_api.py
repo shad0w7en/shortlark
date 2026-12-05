@@ -10,6 +10,7 @@ import pytest
 from googleapiclient.discovery import build
 from googleapiclient.http import HttpMockSequence
 
+from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
 from stream_clipper.youtube import LIMIT, YouTubeClient, YouTubeError
 
 
@@ -53,6 +54,32 @@ def test_channel_missing_explained():
     with pytest.raises(YouTubeError) as ei:
         client.channel()
     assert "brand account" in str(ei.value)
+
+
+def test_gui_shorts_history_formats_retry_status_and_events(tmp_path):
+    queue = ShortsSchedulerQueue(tmp_path / "shorts-scheduler.sqlite3")
+    try:
+        queue.discover(
+            [{"id": "video123", "snippet": {"publishedAt": "2026-12-01T10:00:00Z"}}],
+            now=100,
+        )
+        queue.mark_retry(
+            "video123", 120, "No transcript returned.", 1, 1,
+            "no_caption_retry_scheduled", now=101,
+        )
+
+        from stream_clipper.gui import _format_shorts_history
+
+        text = _format_shorts_history(queue, "video123")
+        all_jobs = _format_shorts_history(queue)
+
+        assert "new Shorts first" in text
+        assert "video123  retry" in text
+        assert "empty_attempts=1" in text
+        assert "no_caption_retry_scheduled" in text
+        assert "retry=1" in all_jobs
+    finally:
+        queue.close()
 
 
 def test_tray_menu_and_wait_for_obs(monkeypatch):

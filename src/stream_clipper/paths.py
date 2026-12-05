@@ -52,5 +52,17 @@ def default_token_file() -> Path:
     return app_dir() / "token.json"
 
 
+def default_scheduler_client_secret() -> Path:
+    return app_dir() / "shorts-scheduler-client-secret.json"
+
+
+def default_scheduler_token_file() -> Path:
+    return app_dir() / "shorts-scheduler-token.json"
+
+
 def queue_db() -> Path:
     return app_dir() / "queue.sqlite3"
+
+
+def shorts_scheduler_db() -> Path:
+    return app_dir() / "shorts-scheduler.sqlite3"
