@@ -107,6 +107,10 @@ class YouTubeConfig:
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
     shorts_gap_hours: float = 2.0
+    shorts_transcript_sources: list[str] = field(
+        default_factory=lambda: ["yt-dlp", "youtube_api"])
+    shorts_max_attempts: int = 3
+    shorts_caption_wait_hours: float = 48.0
     ai_provider: str = "gemini"
     ai_model: str = "gemini-3.5-flash-lite"
     ai_api_key: str = ""
@@ -388,6 +392,15 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
     if y.shorts_gap_hours <= 0:
         p.append("youtube.shorts_gap_hours must be more than 0")
+    sources = y.shorts_transcript_sources
+    if (not sources or len(set(sources)) != len(sources)
+            or not set(sources) <= {"yt-dlp", "youtube_api"}):
+        p.append("youtube.shorts_transcript_sources must list yt-dlp and/or youtube_api "
+                 "once each, in the order to try them")
+    if y.shorts_max_attempts < 1:
+        p.append("youtube.shorts_max_attempts must be at least 1")
+    if y.shorts_caption_wait_hours <= 0:
+        p.append("youtube.shorts_caption_wait_hours must be more than 0")
     if y.ai_min_interval_seconds < 0:
         p.append("youtube.ai_min_interval_seconds must be 0 or more")
     if y.ai_provider not in {"gemini", "claude", "gpt"}:

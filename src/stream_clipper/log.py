@@ -12,6 +12,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOGGER_NAME = "stream_clipper"
+FAILURES_LOGGER = f"{LOGGER_NAME}.failures"  # Shorts needing manual review
 _TAG = "_stream_clipper_handler"
 MAX_BYTES = 1_000_000
 BACKUPS = 4  # 1 active + 4 backups = 5 files

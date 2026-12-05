@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import json
 import sys
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -42,7 +42,7 @@ def avoid_real_scheduler_waits(monkeypatch):
 
 def video(
     video_id: str,
-    published: str = "2026-12-01T10:00:00Z",
+    published: str = "2026-12-05T06:00:00Z",
     privacy: str = "unlisted",
     duration: str = "PT30S",
     width: int = 1080,
@@ -335,7 +335,7 @@ def test_yt_dlp_429_persists_backoff_and_stops_further_fallbacks(
     assert result.deferred == 3
     assert result.previewed == 0
     assert failure_count == "1"
-    assert next_allowed > datetime.now(UTC).timestamp()
+    assert next_allowed == datetime(2026, 12, 5, 16, 0, tzinfo=IST).timestamp()  # 1 h cooldown
     assert "HTTP 429" in caplog.text
     totals = capsys.readouterr().out
     assert "YouTube Data API 3 video(s)" in totals
@@ -534,6 +534,8 @@ def test_ai_generated_metadata_is_sent_in_scheduled_video_update(monkeypatch):
     }
 
     def fake_urlopen(request, timeout):
+        if request.data is None:  # the model check
+            return io.BytesIO(b"{}")
         seen["body"] = json.loads(request.data)
         return io.BytesIO(json.dumps(response).encode())
 

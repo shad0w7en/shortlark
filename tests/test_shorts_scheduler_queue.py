@@ -94,11 +94,10 @@ def test_due_job_order_serves_new_shorts_then_ready_jobs_then_retries(tmp_path):
         queue.close()
 
 
-def test_captionless_job_retries_three_times_then_stays_manual_review(
+def test_missing_captions_wait_uncounted_then_go_to_review_after_48_hours(
     tmp_path, monkeypatch,
 ):
     monkeypatch.setattr("stream_clipper.shorts_scheduler._yt_dlp_transcript", lambda _id: None)
-    monkeypatch.setattr("stream_clipper.shorts_scheduler.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(
         ShortsSchedulerQueue,
         "reserve_ytdlp_slot",
@@ -106,39 +105,32 @@ def test_captionless_job_retries_three_times_then_stays_manual_review(
     )
     queue = ShortsSchedulerQueue(tmp_path / "shorts.sqlite3")
     client = Client([video("captionless")], transcript=False)
-    now = datetime.now(IST)
+    uploaded = datetime(2026, 12, 1, 10, 0, tzinfo=ZoneInfo("UTC"))
+    now = uploaded + timedelta(minutes=5)
+    config = YouTubeConfig(shorts_cutoff_date="2026-01-01")
+
+    def run_at(when):
+        return run_schedule_job(config, client, job_queue=queue, now=when,
+                                generator=Generator(), rng=lambda: 0.0)
 
     try:
-        for attempt in range(4):
-            result = run_schedule_job(
-                YouTubeConfig(shorts_cutoff_date="2026-01-01"),
-                client,
-                job_queue=queue,
-                now=now,
-                generator=Generator(),
-            )
-            now += timedelta(minutes=5)
-            if attempt < 3:
-                assert result.deferred == 1
-                assert result.manual_review == 0
-            else:
-                assert result.manual_review == 1
+        runs = 0
+        while queue.get_job("captionless") is None \
+                or queue.get_job("captionless")["status"] != "manual_review":
+            result = run_at(now)
+            job = queue.get_job("captionless")
+            if job["status"] == "waiting":
+                assert result.deferred == 1 and job["retry_attempts"] == 0
+                assert job["next_attempt_at"] <= (uploaded + timedelta(hours=48)).timestamp()
+                now = datetime.fromtimestamp(job["next_attempt_at"], ZoneInfo("UTC"))
+            runs += 1
+            assert runs < 30
 
+        assert now >= uploaded + timedelta(hours=48)
         job = queue.get_job("captionless")
-        events = queue.events("captionless")
-        assert job["status"] == "manual_review"
-        assert job["empty_attempts"] == 4
-        assert [event["event"] for event in events].count("no_caption_retry_scheduled") == 3
-        assert [event["event"] for event in events].count("manual_review") == 1
-
-        final = run_schedule_job(
-            YouTubeConfig(shorts_cutoff_date="2026-01-01"),
-            client,
-            job_queue=queue,
-            now=now + timedelta(minutes=5),
-            generator=Generator(),
-        )
-        assert final.considered == 0
+        assert job["retry_attempts"] == 0 and job["empty_attempts"] == runs
+        assert "48 hours after upload" in job["last_error"]
+        assert run_at(now + timedelta(hours=1)).considered == 0  # never retried by itself
     finally:
         queue.close()
 
