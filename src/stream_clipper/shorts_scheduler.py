@@ -247,7 +247,10 @@ def _yt_dlp_transcript(video_id: str) -> tuple[str, str] | None:
             "writesubtitles": False,
             "subtitleslangs": ["hi", "en", "en.*"],
             "subtitlesformat": "vtt",
-            "outtmpl": {"subtitle": str(output / "%(id)s.%(ext)s")},
+            "outtmpl": {
+                "default": str(output / "%(id)s.%(ext)s"),
+                "subtitle": str(output / "%(id)s.%(ext)s"),
+            },
             "sleep_interval_requests": 1,
             "quiet": True,
             "no_warnings": True,

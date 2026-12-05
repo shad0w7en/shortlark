@@ -21,6 +21,12 @@ versions follow SemVer.
 - Preserve a transcript yt-dlp already downloaded if a subsequent subtitle request is
   rate-limited, while deferring further yt-dlp requests for that run.
 
+## [1.1.4] - 2026-12-05
+
+### Fixed
+- Direct yt-dlp's default and subtitle output templates to the temporary transcript directory
+  so downloaded captions can be recovered after a later request is rate-limited.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

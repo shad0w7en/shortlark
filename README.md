@@ -425,8 +425,8 @@ queued upload with a fake YouTube client. Logging handlers are removed after eve
 **Releasing:** bump `version` in `pyproject.toml` and `src/stream_clipper/__init__.py`,
 update `CHANGELOG.md`, then push a tag:
 ```bash
-git tag v1.1.3
-git push origin v1.1.3
+git tag v1.1.4
+git push origin v1.1.4
 ```
 GitHub Actions builds the GUI, CLI, and tray executables with PyInstaller, bundles FFmpeg,
 and attaches a portable ZIP and Windows installer to a GitHub Release.
@@ -441,11 +441,11 @@ git init -b main                      # skip if the folder already has .git
 python scripts/secret_scan.py         # must say "nothing found"
 git add .
 git status                            # check: no client_secret*.json, token.json or .env
-git commit -m "Stream Clipper 1.1.3"
+git commit -m "Stream Clipper 1.1.4"
 git remote add origin https://github.com/shad0w7en/stream-clipper.git
 git push -u origin main
-git tag v1.1.3
-git push origin v1.1.3                # builds the .exe release
+git tag v1.1.4
+git push origin v1.1.4                # builds the .exe release
 ```
 
 Optional: block secret commits locally with a pre-commit hook:

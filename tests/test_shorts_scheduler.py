@@ -187,7 +187,7 @@ def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
             return None
 
         def download(self, _urls):
-            pattern = self.options["outtmpl"]["subtitle"]
+            pattern = self.options["outtmpl"]["default"]
             path = pattern.split("%(id)s")[0] + "video.en.vtt"
             with open(path, "w", encoding="utf-8") as file:
                 file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello")
@@ -199,6 +199,7 @@ def test_yt_dlp_fallback_does_not_load_or_send_cookies(monkeypatch):
     assert result == ("Hello", "en")
     assert seen["ignoreconfig"] is True
     assert seen["sleep_interval_requests"] == 1
+    assert seen["outtmpl"]["default"] == seen["outtmpl"]["subtitle"]
     assert "cookiefile" not in seen and "cookiesfrombrowser" not in seen
 
 
@@ -236,7 +237,7 @@ def test_yt_dlp_429_preserves_a_subtitle_already_downloaded(monkeypatch):
             return None
 
         def download(self, _urls):
-            pattern = self.options["outtmpl"]["subtitle"]
+            pattern = self.options["outtmpl"]["default"]
             path = pattern.split("%(id)s")[0] + "video.en.vtt"
             with open(path, "w", encoding="utf-8") as file:
                 file.write("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello")
