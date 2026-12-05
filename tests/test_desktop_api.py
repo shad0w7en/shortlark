@@ -211,7 +211,7 @@ def test_credit_links_open_the_makers_pages():
 
     assert api.open("instagram")["ok"] is True and api.open("youtube")["ok"] is True
     assert opened == ["https://www.instagram.com/shadow7en/",
-                      "https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w"]
+                      "https://www.youtube.com/@Shadow7eN"]
 
 
 def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):

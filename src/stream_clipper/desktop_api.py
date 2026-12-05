@@ -34,7 +34,7 @@ TECH_PREFIX = re.compile(r"^(?:(?:video|step|source|attempt|event)=\S+(?: \([^)]
 STUDIO = "https://studio.youtube.com/video/{}/edit"
 CREDITS = {  # the maker's pages, shown under the app name
     "instagram": "https://www.instagram.com/shadow7en/",
-    "youtube": "https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w",
+    "youtube": "https://www.youtube.com/@Shadow7eN",
 }
 
 
