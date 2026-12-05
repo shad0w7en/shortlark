@@ -9,77 +9,20 @@ from __future__ import annotations
 
 import argparse
 import io
-import os
 import queue
-import shutil
 import sqlite3
-import subprocess
 import sys
 import threading
 from collections.abc import Callable
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from stream_clipper import APP_NAME, __version__, paths
-from stream_clipper.config import Config, ConfigError, example_toml, load_config, validate
+from stream_clipper import APP_NAME, __version__, app_actions, paths
+from stream_clipper.app_actions import open_path
+from stream_clipper.config import Config, ConfigError, example_toml, load_config
 from stream_clipper.log import get_logger, setup_logging
 
 log = get_logger("gui")
-
-
-def _format_shorts_history(store, video_id: str | None = None) -> str:
-    from datetime import UTC, datetime
-
-    counts = store.counts()
-    lines = [
-        "Queue order: new Shorts first, prepared jobs next, retries last.",
-        "Retries continue when there are no new due Shorts.",
-    ]
-    if counts:
-        lines.append(
-            "Counts: " + ", ".join(
-                f"{status}={count}" for status, count in sorted(counts.items())
-            )
-        )
-    if video_id:
-        job = store.get_job(video_id)
-        if job is None:
-            return "\n".join([*lines, f"No saved scheduler history for {video_id}."])
-        jobs = [job]
-    else:
-        jobs = store.jobs(limit=1000)
-        if not jobs:
-            return "\n".join([*lines, "No Shorts scheduler jobs have been recorded."])
-
-    for job in jobs:
-        lines.append(
-            f"\n{job['video_id']}  {job['status']}  "
-            f"empty_attempts={job['empty_attempts']}  "
-            f"retry_attempts={job['retry_attempts']}"
-        )
-        if job["publish_at"]:
-            lines.append(f"  publish_at: {job['publish_at']}")
-        if job["transcript_source"]:
-            lines.append(f"  transcript_source: {job['transcript_source']}")
-        if job["last_error"]:
-            lines.append(f"  last_error: {job['last_error']}")
-        events = store.events(job["video_id"], limit=1000 if video_id else 5)
-        for event in events:
-            occurred = datetime.fromtimestamp(
-                event["occurred_at"], UTC,
-            ).astimezone().isoformat(timespec="seconds")
-            detail = f" - {event['details']}" if event["details"] else ""
-            lines.append(f"  {occurred}  {event['event']}{detail}")
-    return "\n".join(lines)
-
-
-def open_path(p: Path) -> None:
-    if sys.platform == "win32":
-        os.startfile(str(p))  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(p)])
-    else:
-        subprocess.Popen(["xdg-open", str(p)])
 
 
 def make_icon(active: bool):
@@ -217,15 +160,10 @@ class TrayApp:
 
     def doctor(self, *_a: object) -> None:
         def work() -> None:
-            from stream_clipper.doctor import print_report, run_checks
-
             cfg = self._cfg()
             if cfg is None:
                 return
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                print_report(run_checks(cfg))
-            self.show_text("Setup check", buf.getvalue())
+            self.show_text("Setup check", app_actions.doctor_report(cfg))
         self._background(work)
 
     def show_queue(self, *_a: object) -> None:
@@ -237,11 +175,7 @@ class TrayApp:
         self.show_text("Upload queue", buf.getvalue())
 
     def retry_failed(self, *_a: object) -> None:
-        from stream_clipper.queue_db import UploadQueue
-
-        q = UploadQueue(paths.queue_db())
-        n = q.retry()
-        q.close()
+        n = app_actions.retry_failed_uploads()
         if self.engine:
             self.engine.uploader.wake()
         self.icon.notify(f"{n} upload(s) will be retried.", APP_NAME)
@@ -586,28 +520,18 @@ class DashboardApp:
         except ConfigError as exc:
             self._show_text("Settings need attention", str(exc))
             cfg = Config()
-        self.host.set(cfg.obs.host)
-        self.port.set(str(cfg.obs.port))
-        self.facecam.set(cfg.obs.facecam_source)
-        self.replay_dir.set(cfg.paths.replay_dir)
-        self.ffmpeg.set(cfg.paths.ffmpeg)
-        self.aspect.set(cfg.clip.aspect_ratio)
-        self.split.set(cfg.clip.gameplay_ratio * 100)
-        self.shorts_cutoff.set(cfg.youtube.shorts_cutoff_date)
-        self.shorts_max_videos.set(str(cfg.youtube.shorts_max_videos))
-        self.shorts_window_enabled.set(cfg.youtube.shorts_window_enabled)
-        self.shorts_window_start.set(cfg.youtube.shorts_window_start)
-        self.shorts_window_end.set(cfg.youtube.shorts_window_end)
-        self.shorts_gap_hours.set(str(cfg.youtube.shorts_gap_hours))
-        self.ai_provider.set(cfg.youtube.ai_provider)
-        self.ai_model.set(cfg.youtube.ai_model)
+        form = app_actions.form_from_config(cfg)
+        for name in ("host", "port", "facecam", "replay_dir", "ffmpeg", "aspect", "split",
+                     "shorts_cutoff", "shorts_max_videos", "shorts_window_enabled",
+                     "shorts_window_start", "shorts_window_end", "shorts_gap_hours",
+                     "ai_provider", "ai_model"):
+            getattr(self, name).set(getattr(form, name))
         self.ai_key_status.set(
             "An AI key is saved on this PC." if cfg.youtube.ai_api_key else "No AI key saved yet."
         )
         secret = cfg.client_secret_path()
         self.oauth_path.set(str(secret) if secret.is_file() else "")
-        scheduler_secret = cfg.youtube.scheduler_client_secret_file
-        self.scheduler_oauth_path.set(scheduler_secret)
+        self.scheduler_oauth_path.set(form.scheduler_oauth_path)
 
     def _draw_preview(self) -> None:
         canvas = self.preview
@@ -631,78 +555,31 @@ class DashboardApp:
             return load_config(self.config_path)
         return load_config()
 
-    def _candidate(self) -> Config:
-        cfg = self._cfg()
-        try:
-            cfg.obs.host = self.host.get().strip()
-            cfg.obs.port = int(self.port.get().strip())
-            cfg.obs.facecam_source = self.facecam.get().strip()
-            cfg.paths.replay_dir = self.replay_dir.get().strip()
-            cfg.paths.ffmpeg = self.ffmpeg.get().strip()
-            cfg.clip.aspect_ratio = self.aspect.get()
-            cfg.clip.gameplay_ratio = self.split.get() / 100
-        except ValueError as exc:
-            raise ConfigError([f"OBS port must be a whole number: {exc}"]) from None
-        try:
-            cfg.youtube.shorts_gap_hours = float(self.shorts_gap_hours.get().strip())
-        except ValueError:
-            raise ConfigError(["Hours between Shorts must be a number."]) from None
-        try:
-            cfg.youtube.shorts_max_videos = int(self.shorts_max_videos.get().strip())
-        except ValueError:
-            raise ConfigError(["Maximum videos per run must be a whole number."]) from None
-        cfg.youtube.shorts_cutoff_date = self.shorts_cutoff.get().strip()
-        cfg.youtube.shorts_window_enabled = self.shorts_window_enabled.get()
-        cfg.youtube.shorts_window_start = self.shorts_window_start.get().strip()
-        cfg.youtube.shorts_window_end = self.shorts_window_end.get().strip()
-        cfg.youtube.ai_provider = self.ai_provider.get().strip()
-        cfg.youtube.ai_model = self.ai_model.get().strip()
-        cfg.youtube.scheduler_client_secret_file = self.scheduler_oauth_path.get().strip()
-        if self.ai_api_key.get().strip():
-            cfg.youtube.ai_api_key = self.ai_api_key.get().strip()
-        problems = validate(cfg)
-        if problems:
-            raise ConfigError(problems)
-        return cfg
+    def _form(self) -> app_actions.SettingsForm:
+        return app_actions.SettingsForm(
+            host=self.host.get(), port=self.port.get(), password=self.password.get(),
+            facecam=self.facecam.get(), replay_dir=self.replay_dir.get(),
+            ffmpeg=self.ffmpeg.get(), aspect=self.aspect.get(), split=self.split.get(),
+            shorts_cutoff=self.shorts_cutoff.get(),
+            shorts_max_videos=self.shorts_max_videos.get(),
+            shorts_window_enabled=self.shorts_window_enabled.get(),
+            shorts_window_start=self.shorts_window_start.get(),
+            shorts_window_end=self.shorts_window_end.get(),
+            shorts_gap_hours=self.shorts_gap_hours.get(),
+            ai_provider=self.ai_provider.get(), ai_model=self.ai_model.get(),
+            ai_api_key=self.ai_api_key.get(),
+            scheduler_oauth_path=self.scheduler_oauth_path.get(),
+        )
 
     def save_settings(self, show_message: bool = True) -> Config | None:
         from stream_clipper.setup_wizard import write_env
 
         try:
-            cfg = self._candidate()
-            updates = {
-                "STREAMCLIPPER_OBS_HOST": cfg.obs.host,
-                "STREAMCLIPPER_OBS_PORT": str(cfg.obs.port),
-                "STREAMCLIPPER_OBS_FACECAM_SOURCE": cfg.obs.facecam_source,
-                "STREAMCLIPPER_PATHS_REPLAY_DIR": cfg.paths.replay_dir,
-                "STREAMCLIPPER_PATHS_FFMPEG": cfg.paths.ffmpeg,
-                "STREAMCLIPPER_CLIP_ASPECT_RATIO": cfg.clip.aspect_ratio,
-                "STREAMCLIPPER_CLIP_GAMEPLAY_RATIO": f"{cfg.clip.gameplay_ratio:.2f}",
-                "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE":
-                    cfg.youtube.shorts_cutoff_date,
-                "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS":
-                    str(cfg.youtube.shorts_max_videos),
-                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_ENABLED":
-                    str(cfg.youtube.shorts_window_enabled).lower(),
-                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_START":
-                    cfg.youtube.shorts_window_start,
-                "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_END":
-                    cfg.youtube.shorts_window_end,
-                "STREAMCLIPPER_YOUTUBE_SHORTS_GAP_HOURS":
-                    str(cfg.youtube.shorts_gap_hours),
-                "STREAMCLIPPER_YOUTUBE_AI_PROVIDER": cfg.youtube.ai_provider,
-                "STREAMCLIPPER_YOUTUBE_AI_MODEL": cfg.youtube.ai_model,
-            }
-            if self._oauth_override:
-                updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
-                    str(paths.default_client_secret())
-            if self._scheduler_oauth_override:
-                updates["STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE"] = \
-                    str(paths.default_scheduler_client_secret())
-            if self.password.get():
-                updates["STREAMCLIPPER_OBS_PASSWORD"] = self.password.get()
-            if self.ai_api_key.get().strip():
-                updates["STREAMCLIPPER_YOUTUBE_AI_API_KEY"] = self.ai_api_key.get().strip()
+            form = self._form()
+            cfg = app_actions.config_from_form(self._cfg(), form)
+            updates = app_actions.settings_env_updates(
+                cfg, form, self._oauth_override, self._scheduler_oauth_override,
+            )
             write_env(updates)
             self.password.set("")
             self.ai_api_key.set("")
@@ -743,16 +620,7 @@ class DashboardApp:
         self.scheduler_output.configure(state="disabled")
 
         def work() -> None:
-            output = io.StringIO()
-            try:
-                from stream_clipper.shorts_runner import run_scheduler
-
-                with redirect_stdout(output):
-                    run_scheduler(cfg, apply=apply)
-            except Exception as exc:
-                log.exception("Shorts scheduler failed in the desktop UI")
-                output.write(f"\nShorts scheduler could not run: {exc}\n")
-            result = output.getvalue().strip() or "Scheduler finished without output."
+            result = app_actions.run_shorts_scheduler(cfg, apply)
             self._ui.put(lambda text=result: self._finish_shorts_scheduler(text))
 
         self._background(work)
@@ -770,19 +638,7 @@ class DashboardApp:
         video_id = video_id.strip() or None
 
         def work() -> None:
-            import sqlite3
-
-            from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
-
-            store = None
-            try:
-                store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
-                text = _format_shorts_history(store, video_id)
-            except (OSError, sqlite3.Error) as exc:
-                text = f"Could not read Shorts scheduler history: {exc}"
-            finally:
-                if store is not None:
-                    store.close()
+            text = app_actions.shorts_history_text(video_id)
             title = "Shorts scheduler history"
             if video_id:
                 title += f" - {video_id}"
@@ -819,7 +675,7 @@ class DashboardApp:
     def _browse_oauth(self) -> None:
         from tkinter import filedialog
 
-        from stream_clipper.youtube import ClientSecretError, check_client_secret
+        from stream_clipper.youtube import ClientSecretError
 
         path = filedialog.askopenfilename(
             parent=self.root, title="Choose your Google Desktop OAuth JSON",
@@ -830,10 +686,7 @@ class DashboardApp:
         source = Path(path)
         target = paths.default_client_secret()
         try:
-            check_client_secret(source)
-            if source.resolve() != target.resolve():
-                shutil.copy2(source, target)
-                target.chmod(0o600)
+            app_actions.import_client_secret(source, target)
             self.oauth_path.set(str(target))
             self._oauth_override = True
             self._show_info("OAuth client ready", "A private copy was saved to your Windows "
@@ -844,7 +697,7 @@ class DashboardApp:
     def _browse_scheduler_oauth(self) -> None:
         from tkinter import filedialog
 
-        from stream_clipper.youtube import ClientSecretError, check_client_secret
+        from stream_clipper.youtube import ClientSecretError
 
         path = filedialog.askopenfilename(
             parent=self.root, title="Choose the separate scheduler Google Desktop OAuth JSON",
@@ -855,10 +708,7 @@ class DashboardApp:
         source = Path(path)
         target = paths.default_scheduler_client_secret()
         try:
-            check_client_secret(source)
-            if source.resolve() != target.resolve():
-                shutil.copy2(source, target)
-                target.chmod(0o600)
+            app_actions.import_client_secret(source, target)
             self.scheduler_oauth_path.set(str(target))
             self._scheduler_oauth_override = True
             self._show_info(
@@ -976,14 +826,9 @@ class DashboardApp:
             return
 
         def work() -> None:
-            from stream_clipper.doctor import print_report, run_checks
-
             try:
                 cfg = self._cfg()
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    print_report(run_checks(cfg))
-                self._show_text("Setup check", buf.getvalue())
+                self._show_text("Setup check", app_actions.doctor_report(cfg))
             except (ConfigError, OSError) as exc:
                 self._ui.put(lambda error=str(exc): self._show_error(
                     "Could not check setup", error
@@ -991,20 +836,17 @@ class DashboardApp:
         self._background(work)
 
     def youtube_login(self) -> None:
-        from stream_clipper.youtube import ClientSecretError, YouTubeError, login
+        from stream_clipper.youtube import ClientSecretError, YouTubeError
 
         if self.save_settings(show_message=False) is None:
             return
 
         def work() -> None:
             cfg = self._cfg()
-            buf = io.StringIO()
             try:
-                with redirect_stdout(buf):
-                    channel = login(cfg.client_secret_path(), cfg.token_path(),
-                                    cfg.youtube.expected_channel)
+                text, channel = app_actions.youtube_login(cfg)
                 self._show_text("YouTube login complete",
-                                buf.getvalue() + f"\nSelected channel: {channel['title']}")
+                                text + f"\nSelected channel: {channel['title']}")
                 self._ui.put(self._refresh_queue)
             except (ClientSecretError, YouTubeError, OSError, ValueError) as exc:
                 self._ui.put(lambda error=str(exc): self._show_error(
@@ -1018,7 +860,7 @@ class DashboardApp:
         self._background(work)
 
     def youtube_scheduler_login(self) -> None:
-        from stream_clipper.youtube import ClientSecretError, YouTubeError, login
+        from stream_clipper.youtube import ClientSecretError, YouTubeError
 
         cfg = self.save_settings(show_message=False)
         if cfg is None:
@@ -1035,16 +877,11 @@ class DashboardApp:
             cfg = self._cfg()
             if cfg is None:
                 return
-            buf = io.StringIO()
             try:
-                with redirect_stdout(buf):
-                    channel = login(
-                        cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
-                        cfg.youtube.expected_channel, role="Shorts scheduling",
-                    )
+                text, channel = app_actions.youtube_login(cfg, scheduler=True)
                 self._show_text(
                     "Scheduler YouTube login complete",
-                    buf.getvalue() + f"\nSelected channel: {channel['title']}",
+                    text + f"\nSelected channel: {channel['title']}",
                 )
             except (ClientSecretError, YouTubeError, OSError, ValueError) as exc:
                 self._ui.put(lambda error=str(exc): self._show_error(
@@ -1061,14 +898,11 @@ class DashboardApp:
     def install_ffmpeg(self) -> None:
         from tkinter import messagebox
 
-        from stream_clipper.ffmpeg import find_ffmpeg
-        from stream_clipper.setup_wizard import WINGET_CMD
-
-        if find_ffmpeg(self.ffmpeg.get().strip()):
+        if app_actions.ffmpeg_found(self.ffmpeg.get().strip()):
             self._show_info("FFmpeg is ready", "FFmpeg was found. Use Check setup for a full "
                             "report.")
             return
-        if not shutil.which("winget"):
+        if not app_actions.can_install_ffmpeg():
             self._show_error("FFmpeg not found", "Install FFmpeg separately from ffmpeg.org, "
                              "then restart Shortlark or choose ffmpeg.exe above.")
             return
@@ -1079,9 +913,7 @@ class DashboardApp:
 
         def work() -> None:
             try:
-                result = subprocess.run(WINGET_CMD, check=False,
-                                        creationflags=0x08000000 if sys.platform == "win32" else 0)
-                if result.returncode != 0:
+                if not app_actions.install_ffmpeg():
                     self._ui.put(lambda: self._show_error("FFmpeg install failed",
                                                           "winget did not complete successfully. "
                                                           "Install FFmpeg manually, then check "
@@ -1101,50 +933,21 @@ class DashboardApp:
             if self.engine is not None:
                 folder = self.engine.output_dir
             else:
-                cfg = self._cfg()
-                if cfg.paths.replay_dir:
-                    replay_dir = Path(cfg.paths.replay_dir)
-                else:
-                    from stream_clipper.obs import ObsError, ObsSession
-                    try:
-                        replay_dir = Path(ObsSession.from_config(cfg).record_directory())
-                    except ObsError as exc:
-                        raise OSError("Start OBS or choose a replay folder in Setup and "
-                                      "settings before opening the clips folder.") from exc
-                folder = cfg.output_dir_for(replay_dir)
+                folder = app_actions.clips_folder(self._cfg())
             folder.mkdir(parents=True, exist_ok=True)
             open_path(folder)
         except (ConfigError, OSError) as exc:
             self._show_error("Could not open clips folder", str(exc))
 
     def show_queue(self) -> None:
-        from stream_clipper.queue_db import UploadQueue
-
         try:
-            q = UploadQueue(paths.queue_db())
-            try:
-                jobs = q.list()
-                lines = [f"#{j.id}  {j.status}  {j.title}\n    {j.clip_path}"
-                         for j in jobs]
-                counts = q.counts()
-                summary = (f"{counts['pending']} pending, {counts['uploading']} uploading, "
-                           f"{counts['done']} done, {counts['failed']} failed")
-                self._show_text("Upload queue", summary + "\n\n" +
-                                ("\n\n".join(lines) if lines else "The upload queue is empty."))
-            finally:
-                q.close()
+            self._show_text("Upload queue", app_actions.upload_queue_text())
         except (OSError, sqlite3.Error) as exc:
             self._show_error("Could not read upload queue", str(exc))
 
     def retry_failed(self) -> None:
-        from stream_clipper.queue_db import UploadQueue
-
         try:
-            q = UploadQueue(paths.queue_db())
-            try:
-                count = q.retry()
-            finally:
-                q.close()
+            count = app_actions.retry_failed_uploads()
             if self.engine is not None:
                 self.engine.uploader.wake()
             self._show_info("Upload queue", f"{count} failed upload(s) will be retried.")
@@ -1153,20 +956,7 @@ class DashboardApp:
             self._show_error("Could not retry uploads", str(exc))
 
     def _refresh_queue(self) -> None:
-        from stream_clipper.queue_db import UploadQueue
-
-        try:
-            q = UploadQueue(paths.queue_db())
-            try:
-                counts = q.counts()
-            finally:
-                q.close()
-            self.queue_status.set(
-                f"Upload queue: {counts['pending']} pending, {counts['uploading']} uploading, "
-                f"{counts['failed']} failed"
-            )
-        except (OSError, sqlite3.Error) as exc:
-            self.queue_status.set(f"Upload queue unavailable: {exc}")
+        self.queue_status.set(app_actions.upload_queue_status())
         self.root.after(5000, self._refresh_queue)
 
     def close(self) -> None:

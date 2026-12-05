@@ -68,7 +68,7 @@ def test_gui_shorts_history_formats_retry_status_and_events(tmp_path):
             "no_caption_retry_scheduled", now=101,
         )
 
-        from stream_clipper.gui import _format_shorts_history
+        from stream_clipper.app_actions import format_shorts_history as _format_shorts_history
 
         text = _format_shorts_history(queue, "video123")
         all_jobs = _format_shorts_history(queue)
