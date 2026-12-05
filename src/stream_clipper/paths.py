@@ -66,3 +66,7 @@ def queue_db() -> Path:
 
 def shorts_scheduler_db() -> Path:
     return app_dir() / "shorts-scheduler.sqlite3"
+
+
+def shorts_scheduler_lock() -> Path:
+    return app_dir() / "shorts-scheduler.lock"

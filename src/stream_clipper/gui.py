@@ -744,38 +744,14 @@ class DashboardApp:
 
         def work() -> None:
             output = io.StringIO()
-            client = None
-            job_queue = None
             try:
-                from stream_clipper.shorts_scheduler import run_schedule_job
-                from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
-                from stream_clipper.youtube import YouTubeClient, load_credentials
+                from stream_clipper.shorts_runner import run_scheduler
 
-                job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
                 with redirect_stdout(output):
-                    scheduler_login = (
-                        "stream-clipper youtube-login --scheduler"
-                        if cfg.scheduler_uses_separate_project
-                        else "stream-clipper youtube-login"
-                    )
-                    client = YouTubeClient(load_credentials(
-                        cfg.scheduler_token_path(), login_command=scheduler_login,
-                    ))
-                    run_schedule_job(
-                        cfg.youtube, client, job_queue=job_queue, apply=apply,
-                    )
-                    from stream_clipper.cli import _print_youtube_quota_usage
-                    _print_youtube_quota_usage(client)
+                    run_scheduler(cfg, apply=apply)
             except Exception as exc:
                 log.exception("Shorts scheduler failed in the desktop UI")
                 output.write(f"\nShorts scheduler could not run: {exc}\n")
-                if client is not None:
-                    with redirect_stdout(output):
-                        from stream_clipper.cli import _print_youtube_quota_usage
-                        _print_youtube_quota_usage(client)
-            finally:
-                if job_queue is not None:
-                    job_queue.close()
             result = output.getvalue().strip() or "Scheduler finished without output."
             self._ui.put(lambda text=result: self._finish_shorts_scheduler(text))
 

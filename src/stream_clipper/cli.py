@@ -196,38 +196,128 @@ def cmd_schedule_shorts(args: argparse.Namespace) -> int:
                 store.close()
         return 0
 
-    from stream_clipper.shorts_scheduler import SchedulerError, run_schedule_job
-    from stream_clipper.youtube import YouTubeClient, YouTubeError, load_credentials
+    from stream_clipper.shorts_runner import run_scheduler
 
     cfg = _load(args)
     if args.max_videos is not None and args.max_videos < 0:
         print("--max-videos must be 0 (unlimited) or more.")
         return 2
-    client = None
-    job_queue = None
+    return run_scheduler(cfg, apply=args.apply, max_videos=args.max_videos)
+
+
+STATUS_WORDS = {
+    "queued": "new", "ready": "ready", "retry": "will retry", "waiting": "waiting",
+    "scheduled": "scheduled", "manual_review": "needs review", "skipped": "skipped",
+}
+
+
+def _when(timestamp: float | None) -> str:
+    from datetime import datetime
+
+    if not timestamp:
+        return "-"
+    return datetime.fromtimestamp(timestamp).strftime("%d %b %H:%M")
+
+
+def cmd_shorts(args: argparse.Namespace) -> int:
+    import time
+    from datetime import datetime
+
+    from stream_clipper.shorts_scheduler_queue import (
+        YTDLP_COOLDOWN_REASON_KEY,
+        ShortsSchedulerQueue,
+    )
+
+    if args.action == "automation":
+        return _cmd_automation(args)
+    _load(args)
+    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
+        if args.action == "list":
+            jobs = store.jobs(limit=10_000, status=args.status)
+            if not jobs:
+                print("No Shorts in the scheduler queue" + (
+                    f" with status {args.status}." if args.status else "."))
+                return 0
+            print(f"{'VIDEO':<13} {'STATUS':<13} {'TRIES':<6} {'NEXT TRY':<13} "
+                  f"{'PUBLISH':<13} TITLE / LAST ERROR")
+            for job in jobs:
+                publish = "-"
+                if job["publish_at"]:
+                    publish = datetime.fromisoformat(
+                        job["publish_at"].replace("Z", "+00:00"),
+                    ).astimezone().strftime("%d %b %H:%M")
+                due = job["next_attempt_at"] if job["status"] in {"retry", "waiting"} else 0
+                title = job["title"] or job["video_title"] or ""
+                print(f"{job['video_id']:<13} {STATUS_WORDS.get(job['status'], job['status']):<13} "
+                      f"{job['retry_attempts']:<6} {_when(due):<13} {publish:<13} {title[:50]}")
+                if job["last_error"] and job["status"] not in {"scheduled", "ready"}:
+                    print(f"{'':<13} {job['last_error'][:110]}")
+            counts = store.counts()
+            print("\n" + ", ".join(f"{STATUS_WORDS.get(k, k)}: {v}"
+                                   for k, v in sorted(counts.items())))
+            return 0
+        if args.action == "retry":
+            if not args.all and not args.video_ids:
+                print("Give one or more video IDs, or --all.")
+                return 2
+            queued = store.request_manual_retry(None if args.all else args.video_ids)
+            for video_id in args.video_ids or []:
+                if video_id not in queued:
+                    job = store.get_job(video_id)
+                    state = STATUS_WORDS.get(job["status"], job["status"]) if job else None
+                    print(f"{video_id}: " + (f"not retried; it is {state}." if job
+                                             else "not in the scheduler queue."))
+            if not queued:
+                print("Nothing to retry.")
+                return 1 if args.video_ids else 0
+            print(f"Queued for retry: {', '.join(queued)}.")
+            print("They run after any new Shorts, without waiting for their backoff.")
+            next_allowed = store.ytdlp_next_allowed()
+            if next_allowed > time.time() + 20:
+                reason = store.get_state(YTDLP_COOLDOWN_REASON_KEY) or "an earlier block"
+                print(f"Note: yt-dlp is cooling down until {_when(next_allowed)} after "
+                      f"{reason}. Until then transcripts come from the YouTube API, or the "
+                      "retry waits.")
+            print("Run `stream-clipper schedule-shorts --apply` to process them now, or let "
+                  "the daily task do it. The run explains any wait (20 s gap, cooldown, "
+                  "quota).")
+            return 0
+        if args.action == "skip":
+            if store.skip(args.video_id):
+                print(f"{args.video_id} will be left alone. `shorts retry {args.video_id}` "
+                      "undoes this.")
+                return 0
+            print(f"{args.video_id} is not in the queue or is already scheduled.")
+            return 1
+        if args.action == "remove":
+            if store.remove(args.video_id):
+                print(f"Removed {args.video_id} and its history. If it is still an eligible "
+                      "unlisted Short, the next run treats it as new.")
+                return 0
+            print(f"{args.video_id} is not in the scheduler queue.")
+            return 1
+    return 2
+
+
+def _cmd_automation(args: argparse.Namespace) -> int:
+    from stream_clipper import automation
+
     try:
-        scheduler_login = (
-            "stream-clipper youtube-login --scheduler"
-            if cfg.scheduler_uses_separate_project else "stream-clipper youtube-login"
-        )
-        client = YouTubeClient(load_credentials(
-            cfg.scheduler_token_path(), login_command=scheduler_login,
-        ))
-        job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
-        result = run_schedule_job(
-            cfg.youtube, client, apply=args.apply, max_videos=args.max_videos,
-            job_queue=job_queue,
-        )
-    except (SchedulerError, YouTubeError, OSError, sqlite3.Error) as exc:
-        print(f"Shorts scheduler could not run: {exc}")
-        if client is not None:
-            _print_youtube_quota_usage(client)
+        if args.state == "on":
+            automation.enable(args.time)
+            print(f"Automatic scheduling is ON: every day at {args.time} (or as soon as the "
+                  "PC is on, if that time was missed) Stream Clipper schedules your new "
+                  "unlisted Shorts on YouTube.")
+        elif args.state == "off":
+            automation.disable()
+            print("Automatic scheduling is OFF. Nothing changes on YouTube unless you run "
+                  "the scheduler yourself.")
+        else:
+            print("Automatic scheduling is " + ("ON." if automation.is_enabled() else "OFF."))
+    except automation.AutomationError as exc:
+        print(exc)
         return 1
-    finally:
-        if job_queue is not None:
-            job_queue.close()
-    _print_youtube_quota_usage(client)
-    return 1 if result.failed else 0
+    return 0
 
 
 def _print_youtube_quota_usage(client: Any) -> None:
@@ -439,6 +529,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="show scheduler job status; include a video ID to show its event history",
     )
     ss.set_defaults(func=cmd_schedule_shorts)
+
+    sh = sub.add_parser("shorts", help="list, retry, skip or remove scheduler jobs; "
+                                       "turn daily automation on or off")
+    shs = sh.add_subparsers(dest="action", required=True)
+    shl = shs.add_parser("list", help="show every Short in the scheduler queue")
+    shl.add_argument("--status", choices=["queued", "ready", "retry", "waiting", "scheduled",
+                                          "manual_review", "skipped"])
+    shr = shs.add_parser("retry", help="retry waiting or failed Shorts now")
+    shr.add_argument("video_ids", nargs="*", metavar="VIDEO_ID")
+    shr.add_argument("--all", action="store_true", help="every waiting or failed Short")
+    shs.add_parser("skip", help="leave one Short alone").add_argument("video_id")
+    shs.add_parser("remove", help="forget one Short and its history").add_argument("video_id")
+    sha = shs.add_parser("automation", help="daily automatic scheduling")
+    sha.add_argument("state", choices=["on", "off", "status"])
+    sha.add_argument("--time", default="09:00", help="daily start time, HH:MM (default 09:00)")
+    sh.set_defaults(func=cmd_shorts)
 
     c = sub.add_parser("clip", help="make a Short from one file")
     c.add_argument("file")

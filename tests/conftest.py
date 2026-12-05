@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,6 +27,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             monkeypatch.delenv(key, raising=False)
     home = tmp_path / "apphome"
     monkeypatch.setenv("STREAMCLIPPER_HOME", str(home))
+    monkeypatch.setitem(sys.modules, "winotify", None)  # never show real toasts in tests
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
