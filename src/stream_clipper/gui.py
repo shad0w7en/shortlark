@@ -999,7 +999,9 @@ def gui_main(argv: list[str] | None = None) -> int:
                 version(ffmpeg)
             except FfmpegError:
                 return 1
-        return 0
+        from stream_clipper.desktop_app import bundle_problems
+
+        return 2 if bundle_problems() else 0  # 2: the new window could not open
     if not args.classic:
         try:
             from stream_clipper import desktop_app

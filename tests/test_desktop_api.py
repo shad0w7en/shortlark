@@ -163,3 +163,14 @@ def test_theme_choice_is_remembered():
     assert api.set_theme("dark") == {"ok": True}
     assert api.app_info()["theme"] == "dark"
     assert api.set_theme("purple")["ok"] is False
+
+
+def test_everything_the_window_needs_is_installed():
+    import pytest
+
+    pytest.importorskip("webview")
+    from stream_clipper.desktop_app import bundle_problems
+    from stream_clipper.gui import gui_main
+
+    assert bundle_problems() == []
+    assert gui_main(["--smoke-test"]) == 0

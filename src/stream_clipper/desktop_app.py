@@ -6,6 +6,7 @@ gui.gui_main falls back to the older Tkinter dashboard so the app always opens.
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -15,6 +16,25 @@ from stream_clipper.log import get_logger, setup_logging
 
 log = get_logger("desktop")
 UI_INDEX = Path(__file__).parent / "data" / "ui" / "index.html"
+
+
+def bundle_problems() -> list[str]:
+    """What the window needs that is missing from this install (the release smoke test)."""
+    problems = [f"missing ui/{name}" for name in ("index.html", "app.js", "app.css")
+                if not (UI_INDEX.parent / name).is_file()]
+    try:
+        import webview
+    except ImportError as exc:
+        return [*problems, f"pywebview: {exc}"]
+    if sys.platform == "win32":
+        core = Path(webview.__file__).parent / "lib" / "Microsoft.Web.WebView2.Core.dll"
+        if not core.is_file():
+            problems.append("missing Microsoft.Web.WebView2.Core.dll")
+        try:
+            import clr  # noqa: F401 - pythonnet, which pywebview uses for WebView2
+        except Exception as exc:
+            problems.append(f"pythonnet: {exc}")
+    return problems
 
 
 def _update_daily_task() -> None:

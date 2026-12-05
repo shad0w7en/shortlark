@@ -111,8 +111,10 @@ jobs:
           $pythonPath = $env:PATH
           try {
             $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
-            .\dist\Shortlark.exe --smoke-test
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # A windowed exe does not set $LASTEXITCODE, so wait for it explicitly.
+            # Exit 2 means the new window's files (pywebview, WebView2, pythonnet) are missing.
+            $smoke = Start-Process .\dist\Shortlark.exe -ArgumentList "--smoke-test" -Wait -PassThru
+            if ($smoke.ExitCode -ne 0) { throw "Shortlark.exe smoke test failed: $($smoke.ExitCode)" }
           } finally {
             $env:PATH = $pythonPath
           }
