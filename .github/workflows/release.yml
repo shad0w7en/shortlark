@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.1.0 to build the Windows apps and attach release packages.
+# Push a tag like v1.1.1 to build the Windows apps and attach release packages.
 on:
   push:
     tags: ["v*"]
@@ -105,6 +105,7 @@ jobs:
       - name: Smoke test frozen applications
         shell: pwsh
         run: |
+          Remove-Item Env:STREAMCLIPPER_FFMPEG_DIR -ErrorAction Stop
           .\dist\StreamClipper.exe --version
           .\dist\StreamClipper.exe config
           $pythonPath = $env:PATH

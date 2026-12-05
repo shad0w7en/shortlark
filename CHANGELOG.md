@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Format: Keep a Changelog,
 versions follow SemVer.
 
+## [1.1.1] - 2026-12-05
+
+### Fixed
+- Clear the build-only FFmpeg path before validating the frozen CLI configuration during
+  the Windows release smoke test.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added
