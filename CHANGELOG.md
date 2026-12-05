@@ -9,6 +9,12 @@ versions follow SemVer.
 - Clear the build-only FFmpeg path before validating the frozen CLI configuration during
   the Windows release smoke test.
 
+## [1.1.2] - 2026-12-05
+
+### Fixed
+- Resolve Windows installer inputs relative to the repository root and place its output where
+  the release workflow can upload it.
+
 ## [1.1.0] - 2026-12-05
 
 ### Added

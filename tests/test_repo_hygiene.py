@@ -49,3 +49,17 @@ def test_gitignore_covers_secrets():
 def test_root_example_config_matches_packaged_one():
     packaged = ROOT / "src" / "stream_clipper" / "data" / "config.example.toml"
     assert (ROOT / "config.example.toml").read_text() == packaged.read_text()
+
+
+def test_windows_installer_paths_resolve_from_repository_root():
+    script = ROOT / "packaging" / "StreamClipper.iss"
+    setup = {}
+    for line in script.read_text().splitlines():
+        if line == "[Tasks]":
+            break
+        if line.startswith(("LicenseFile=", "OutputDir=")):
+            key, value = line.split("=", 1)
+            setup[key] = value
+
+    assert (script.parent / setup["LicenseFile"]).resolve() == (ROOT / "LICENSE").resolve()
+    assert (script.parent / setup["OutputDir"]).resolve() == ROOT.resolve()
