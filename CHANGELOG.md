@@ -5,6 +5,10 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Changed
+- The GitHub repository is now `shad0w7en/shortlark`. Old `stream-clipper` links
+  redirect; the app's Help link and the docs point to the new address.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added

@@ -14,7 +14,7 @@ Python, pip, Git, or a separate FFmpeg install.
 
 ## 1. Download and open the Windows app
 
-1. Open the [Shortlark Releases page](https://github.com/shad0w7en/stream-clipper/releases).
+1. Open the [Shortlark Releases page](https://github.com/shad0w7en/shortlark/releases).
    If neither Windows download is listed yet, an official release has not been published; the
    source download requires Python and is not the no-install option.
 2. Download the Windows portable ZIP and extract it to a permanent folder such as

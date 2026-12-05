@@ -228,7 +228,7 @@ class DesktopApi:
             elif what == "studio" and re.fullmatch(r"[\w-]{6,20}", video_id):
                 self._opener(STUDIO.format(video_id))
             elif what == "help":
-                self._opener("https://github.com/shad0w7en/stream-clipper#readme")
+                self._opener("https://github.com/shad0w7en/shortlark#readme")
             elif what in CREDITS:
                 self._opener(CREDITS[what])
             else:

@@ -29,7 +29,7 @@ for download, setup, and your first clip.
 ## Quick start (Windows)
 
 **Windows release (no Python or FFmpeg install needed).** From the
-[Releases page](https://github.com/shad0w7en/stream-clipper/releases), either download the
+[Releases page](https://github.com/shad0w7en/shortlark/releases), either download the
 portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
 wizard connects OBS, your Google project, your YouTube channel and your AI key. The window has
 a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. OBS Studio
@@ -45,8 +45,8 @@ Windows 10 PC. If it is missing, the installer offers Microsoft's download page,
 <https://www.python.org/downloads/windows/> and check that `py --version` reports 3.11 or
 newer. Get the source either by cloning with Git:
 ```powershell
-git clone https://github.com/shad0w7en/stream-clipper.git
-cd stream-clipper
+git clone https://github.com/shad0w7en/shortlark.git
+cd shortlark
 ```
 or, without Git, use **Code > Download ZIP** on the GitHub page, extract it, and open a
 PowerShell window in the extracted project folder. From that folder, create the environment
@@ -509,7 +509,7 @@ and attaches a portable ZIP and Windows installer to a GitHub Release.
 
 ### Pushing this project to GitHub (first time)
 
-Create an **empty** repository called `stream-clipper` on GitHub (no README or license),
+Create an **empty** repository called `shortlark` on GitHub (no README or license),
 then in the project folder:
 
 ```bash
@@ -518,7 +518,7 @@ python scripts/secret_scan.py         # must say "nothing found"
 git add .
 git status                            # check: no client_secret*.json, token.json or .env
 git commit -m "Shortlark 1.2.0"
-git remote add origin https://github.com/shad0w7en/stream-clipper.git
+git remote add origin https://github.com/shad0w7en/shortlark.git
 git push -u origin main
 git tag v1.2.0
 git push origin v1.2.0                # builds the .exe release
