@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 
 from stream_clipper import paths
 
@@ -31,11 +32,13 @@ class AutomationError(Exception):
 
 
 def task_command() -> tuple[str, str]:
-    """The program and arguments the daily task runs."""
-    if getattr(sys, "frozen", False):  # installed app: use the command-line exe beside it
-        return str(Path(sys.executable).with_name("ShortlarkCLI.exe")), \
-            "schedule-shorts --apply"
-    return sys.executable, "-m stream_clipper schedule-shorts --apply"
+    """The program and arguments the daily task runs. Both are windowless, so no console
+    window pops up each day; output goes to the log."""
+    if getattr(sys, "frozen", False):  # installed app: the windowed exe beside this one
+        return str(Path(sys.executable).with_name("Shortlark.exe")), "--run-shorts"
+    windowless = Path(sys.executable).with_name("pythonw.exe")
+    python = str(windowless) if windowless.is_file() else sys.executable
+    return python, "-m stream_clipper.background"
 
 
 def task_xml(command: str, arguments: str, start_time: str, working_dir: str,
@@ -122,10 +125,29 @@ def is_enabled(runner: Runner = subprocess.run) -> bool:
 
 def start_time(runner: Runner = subprocess.run) -> str | None:
     """The daily run time (HH:MM) of the task, or None if there is no task."""
-    import re
-
-    result = _schtasks(["/Query", "/TN", TASK_NAME, "/XML"], runner)
-    if result.returncode != 0:
-        return None
-    match = re.search(r"<StartBoundary>[^<]*T(\d\d:\d\d)", result.stdout or "")
+    match = re.search(r"<StartBoundary>[^<]*T(\d\d:\d\d)", _task_xml(runner) or "")
     return match.group(1) if match else None
+
+
+def _task_xml(runner: Runner) -> str | None:
+    result = _schtasks(["/Query", "/TN", TASK_NAME, "/XML"], runner)
+    return (result.stdout or "") if result.returncode == 0 else None
+
+
+def refresh(runner: Runner = subprocess.run) -> bool:
+    """Point an existing daily task at this app's current command, keeping its time.
+
+    Tasks made by older versions ran a console program (a window popped up each day), and
+    an app that moved folders leaves a task pointing at the old place. True if updated.
+    """
+    xml = _task_xml(runner)
+    if xml is None:
+        return False
+    found = []
+    for tag in ("Command", "Arguments"):
+        match = re.search(f"<{tag}>([^<]*)</{tag}>", xml)
+        found.append(unescape(match.group(1)) if match else "")
+    if tuple(found) == task_command():
+        return False
+    enable(start_time(runner) or "09:00", runner)
+    return True

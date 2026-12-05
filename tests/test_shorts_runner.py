@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
@@ -155,7 +156,7 @@ def test_enable_creates_task_from_xml_and_disable_removes_it():
     fake = FakeSchtasks()
     automation.enable("08:30", runner=fake)
     assert fake.calls[0][:3] == ["/Create", "/TN", "Shortlark Shorts"]
-    assert "T08:30:00" in fake.xml and "schedule-shorts --apply" in fake.xml
+    assert "T08:30:00" in fake.xml and "stream_clipper.background" in fake.xml
 
     automation.disable(runner=fake)  # not created in the fake: nothing to delete
     assert not any(call[0] == "/Delete" for call in fake.calls)
@@ -210,3 +211,65 @@ def test_daily_run_time_is_read_back_from_the_task():
 
     assert automation.start_time(query) == "08:30"
     assert automation.start_time(missing) is None
+
+
+def test_daily_task_runs_without_a_console_window(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ShortlarkCLI.exe"))
+    assert automation.task_command() == (str(tmp_path / "Shortlark.exe"), "--run-shorts")
+
+    monkeypatch.setattr(sys, "frozen", False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+    (tmp_path / "pythonw.exe").write_bytes(b"")
+    assert automation.task_command() == (str(tmp_path / "pythonw.exe"),
+                                         "-m stream_clipper.background")
+
+
+class TaskOnDisk:
+    """A fake schtasks holding one task that /Query /XML returns and /Create replaces."""
+
+    def __init__(self, xml: str | None):
+        self.xml, self.created = xml, 0
+
+    def __call__(self, args, **kwargs):
+        if args[1] == "/Create":
+            from pathlib import Path
+
+            self.xml = Path(args[args.index("/XML") + 1]).read_bytes().decode("utf-16")
+            self.created += 1
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if self.xml is None:
+            return subprocess.CompletedProcess(args, 1, "", "not found")
+        return subprocess.CompletedProcess(args, 0, self.xml, "")
+
+
+def test_older_daily_tasks_are_moved_to_the_windowless_command():
+    command, arguments = automation.task_command()
+    old = automation.task_xml(r"C:\old\python.exe", "-m stream_clipper schedule-shorts --apply",
+                              "07:15", "C:/x", "me")
+    task = TaskOnDisk(old)
+
+    assert automation.refresh(task) is True
+    assert f"<Command>{command}</Command>" in task.xml
+    assert f"<Arguments>{arguments}</Arguments>" in task.xml and "T07:15:00" in task.xml
+    assert automation.refresh(task) is False and task.created == 1   # already up to date
+    assert automation.refresh(TaskOnDisk(None)) is False             # automation is off
+
+
+def test_background_run_needs_no_console(monkeypatch):
+    from stream_clipper import background, gui
+
+    seen = []
+
+    def fake_main(argv):
+        print("goes nowhere")
+        sys.stderr.write("also nowhere\n")
+        seen.append(argv)
+        return 3
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    monkeypatch.setattr(sys, "stdout", None)   # what pythonw and windowed exes have
+    monkeypatch.setattr(sys, "stderr", None)
+    assert background.run_daily_shorts() == 3
+    assert gui.gui_main(["--run-shorts"]) == 3
+    assert seen == [["schedule-shorts", "--apply"]] * 2

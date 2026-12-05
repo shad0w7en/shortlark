@@ -6,14 +6,24 @@ gui.gui_main falls back to the older Tkinter dashboard so the app always opens.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
-from stream_clipper import APP_NAME, paths
+from stream_clipper import APP_NAME, automation, paths
 from stream_clipper.desktop_api import DesktopApi
 from stream_clipper.log import get_logger, setup_logging
 
 log = get_logger("desktop")
 UI_INDEX = Path(__file__).parent / "data" / "ui" / "index.html"
+
+
+def _update_daily_task() -> None:
+    """Older versions made a daily task that opened a console window; fix it quietly."""
+    try:
+        if automation.refresh():
+            log.info("step=automation Updated the daily task to run without a window.")
+    except Exception as exc:  # never stop the window opening
+        log.warning("step=automation Could not check the daily task: %s", exc)
 
 
 def run(config_path: str | None = None) -> None:
@@ -28,5 +38,6 @@ def run(config_path: str | None = None) -> None:
     )
     api.attach(window)
     window.events.closed += api.shutdown
+    threading.Thread(target=_update_daily_task, name="update-daily-task", daemon=True).start()
     log.info("step=desktop Opening the %s window.", APP_NAME)
     webview.start(gui="edgechromium", storage_path=str(paths.app_dir() / "webview"))

@@ -974,7 +974,13 @@ def gui_main(argv: list[str] | None = None) -> int:
                         help=argparse.SUPPRESS)
     parser.add_argument("--classic", action="store_true",
                         help="open the older, simpler dashboard instead")
+    parser.add_argument("--run-shorts", action="store_true",
+                        help=argparse.SUPPRESS)  # the daily Windows task, no window
     args = parser.parse_args(argv)
+    if args.run_shorts:
+        from stream_clipper.background import run_daily_shorts
+
+        return run_daily_shorts()
     if args.smoke_test:
         import tkinter as tk
 
