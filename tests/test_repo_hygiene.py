@@ -126,3 +126,12 @@ def test_the_logo_is_used_by_the_app_the_exes_and_the_installer():
     assert workflow.count(r"--icon src\stream_clipper\data\shortlark.ico") == 3
     script = (ROOT / "packaging" / "Shortlark.iss").read_text()
     assert r"SetupIconFile=..\src\stream_clipper\data\shortlark.ico" in script
+
+
+def test_installer_lines_starting_with_hash_are_only_preprocessor_directives():
+    # Inno's preprocessor reads every line starting with '#' as a directive; a Pascal
+    # string continuation like `#13#10 + '...'` there aborts the whole build.
+    script = (ROOT / "packaging" / "Shortlark.iss").read_text(encoding="utf-8")
+    for number, line in enumerate(script.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            assert line.lstrip().split()[0] in {"#define", "#ifndef", "#ifdef", "#endif"}, number

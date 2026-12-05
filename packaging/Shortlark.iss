@@ -62,6 +62,8 @@ Filename: "{app}\Shortlark.exe"; Description: "Launch Shortlark"; Flags: postins
 const
   WebView2Client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   WebView2Download = 'https://developer.microsoft.com/microsoft-edge/webview2/consumer/';
+  // A line may not start with '#' here: the preprocessor would read it as a directive.
+  NewParagraph = #13#10#13#10;
 
 function HasVersion(Root: Integer; Key: String): Boolean;
 var
@@ -83,8 +85,8 @@ var
 begin
   if (CurStep = ssPostInstall) and not WizardSilent() and not WebView2Installed() then
     if MsgBox('Shortlark works best with Microsoft Edge WebView2, which is missing on this PC.' +
-        #13#10#13#10 + 'Until you install it, Shortlark opens its simpler classic window.' +
-        #13#10#13#10 + 'Open Microsoft''s free download page now? Choose "Evergreen ' +
+        NewParagraph + 'Until you install it, Shortlark opens its simpler classic window.' +
+        NewParagraph + 'Open Microsoft''s free download page now? Choose "Evergreen ' +
         'Bootstrapper", run it, then start Shortlark again.',
         mbInformation, MB_YESNO) = IDYES then
       ShellExec('open', WebView2Download, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
