@@ -1,5 +1,7 @@
 # Shortlark
 
+<p align="center"><img src="docs/images/logo.png" alt="Shortlark logo" width="240"></p>
+
 Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w)
 
 *Formerly Stream Clipper. Your settings and data stay in `%APPDATA%\StreamClipper`.*

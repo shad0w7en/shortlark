@@ -1,5 +1,7 @@
 # Shortlark: getting started for streamers
 
+![Shortlark logo](images/logo.png)
+
 Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/channel/UCN4RJJGfYp_zZazOVJttc7w)
 
 Shortlark watches for OBS replay saves, makes a clip, and adds it to the YouTube
