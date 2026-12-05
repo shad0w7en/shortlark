@@ -184,8 +184,10 @@ jobs:
           $code = $LASTEXITCODE
           $output | Write-Output
           if ($code -ne 0) {
-            # Annotations are visible without signing in, unlike the full log.
-            $output | Select-Object -Last 12 | ForEach-Object { "::error::$_" }
+            # One annotation (GitHub caps how many a step shows); readable without signing in.
+            $errors = @($output | Where-Object { "$_" -match "error" })
+            if (-not $errors) { $errors = @($output | Select-Object -Last 5) }
+            "::error title=Installer compile failed::" + (($errors | ForEach-Object { "$_" }) -join "%0A")
             exit $code
           }
 
