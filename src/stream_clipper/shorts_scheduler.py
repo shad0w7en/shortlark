@@ -219,7 +219,9 @@ class _Run:
     def _refresh(self) -> None:
         log.info("step=list_uploads source=youtube_api Checking the channel for Shorts.")
         videos = self.client.uploaded_videos()
-        candidates = eligible_shorts(videos, self.cutoff)
+        managed = self._ai_slots()[1]
+        candidates = [video for video in eligible_shorts(videos, self.cutoff)
+                      if video["id"] not in managed]  # AI Shorts handles its own uploads
         added = self.queue.discover(candidates, self.clock())
         if added:
             log.info("step=list_uploads Found %s new eligible Short(s).", added)
@@ -230,6 +232,15 @@ class _Run:
             if (video.get("status") or {}).get("privacyStatus") == "private"
             and (video.get("status") or {}).get("publishAt")
         ] + [_as_datetime(value) for value in self.queue.scheduled_publish_times()]
+
+    def _ai_slots(self) -> tuple[list[datetime], set[str]]:
+        """Publish times booked by AI Shorts, and the videos it manages."""
+        if str(self.queue.path) == ":memory:":
+            return [], set()
+        from stream_clipper.publish_slots import PublishSlots
+
+        with PublishSlots(self.queue.path) as slots:
+            return slots.times(), slots.video_ids()
 
     def _next_job(self, handled: set[str]) -> dict[str, Any] | None:
         ids = set(self.videos_by_id)
@@ -479,7 +490,7 @@ class _Run:
         cfg = self.config
         publish_at = plan_publish_times(
             1, datetime.fromtimestamp(self.clock(), SCHEDULE_TZ),
-            self.existing + self.planned,
+            self.existing + self.planned + self._ai_slots()[0],
             daytime.fromisoformat(cfg.shorts_window_start),
             daytime.fromisoformat(cfg.shorts_window_end),
             cfg.shorts_gap_hours, cfg.shorts_window_enabled,
