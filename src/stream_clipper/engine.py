@@ -8,6 +8,7 @@ Used by `shortlark run` and the tray app.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import queue as _queue
@@ -146,8 +147,12 @@ class Engine:
         self.clipper = Clipper(cfg, self.queue)
         self.replay_dir = resolve_replay_dir(cfg, self.obs)
         self.output_dir = cfg.output_dir_for(self.replay_dir)
+        # AI Shorts also records the cam in every scene: a scene change mid-replay moves it
+        snapshot = self.obs.snapshot
+        if cfg.ai_shorts.enabled:
+            snapshot = functools.partial(self.obs.snapshot, all_scenes=True)
         self.watcher = ReplayWatcher(
-            self.replay_dir, cfg.paths.replay_patterns, self._on_replay, self.obs.snapshot,
+            self.replay_dir, cfg.paths.replay_patterns, self._on_replay, snapshot,
             stable_seconds=cfg.watch.stable_seconds, debounce_seconds=cfg.watch.debounce_seconds,
             min_bytes=cfg.watch.min_bytes, max_wait_seconds=cfg.watch.max_wait_seconds,
             poll_seconds=cfg.watch.poll_seconds,

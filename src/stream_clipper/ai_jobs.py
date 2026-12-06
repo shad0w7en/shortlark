@@ -26,7 +26,7 @@ from typing import Any
 
 from stream_clipper.geometry import Box
 from stream_clipper.log import get_logger
-from stream_clipper.obs import ObsSnapshot
+from stream_clipper.obs import CamPlace, ObsSnapshot
 
 log = get_logger("ai_jobs")
 
@@ -89,6 +89,8 @@ def snapshot_from_json(text: str | None) -> ObsSnapshot | None:
     for key in ("facecam", "facecam_raw"):
         if data.get(key) is not None:
             data[key] = Box(**data[key])
+    data["places"] = [CamPlace(p["scene"], Box(**p["box"]), float(p["coverage"]))
+                      for p in data.get("places") or []]
     return ObsSnapshot(**data)
 
 

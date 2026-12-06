@@ -148,3 +148,48 @@ def test_snapshot_disconnects(fake_obs):
     client = fake_obs("Gameplay")
     take_snapshot(lambda: client, "Dslr")
     assert client.disconnected
+
+
+# ---- every scene's facecam place (AI Shorts: the cam moves when the scene changes) --------
+def test_snapshot_can_record_the_cam_in_every_scene(fake_obs):
+    s = take_snapshot(lambda: fake_obs("Gameplay"), "Dslr", all_scenes=True)
+    assert s.ok and s.scene == "Gameplay"
+    places = {p.scene: p for p in s.places}
+    approx_box(places["Gameplay"].box, 1350, 750, W, H)
+    assert places["Talking"].coverage == pytest.approx(1.0)            # full-screen cam
+    assert places["Offcanvas"].box.right == 1920                        # clamped like facecam
+    assert "NoCam" not in places and "Hidden" not in places             # no visible cam
+    approx_box(places["Nested"].box, 960 + 50, 50, W / 2, H / 2)        # inside a nested scene
+
+
+def test_snapshot_skips_other_scenes_unless_asked(fake_obs):
+    client = fake_obs("Gameplay")
+    s = take_snapshot(lambda: client, "Dslr")
+    assert s.places == [] and "scene_list" not in client.calls
+
+
+def test_a_scene_that_fails_does_not_spoil_the_snapshot(fake_obs, monkeypatch):
+    client = fake_obs("Gameplay")
+    real = client.get_scene_item_list
+
+    def flaky(name):
+        if name == "Talking":
+            raise RuntimeError("busy")
+        return real(name)
+    client.get_scene_item_list = flaky
+    s = take_snapshot(lambda: client, "Dslr", all_scenes=True)
+    assert s.ok and s.facecam_visible and "Talking" not in {p.scene for p in s.places}
+    assert "Gameplay" in {p.scene for p in s.places}
+
+
+def test_places_survive_the_job_database(fake_obs):
+    from stream_clipper.ai_jobs import snapshot_from_json, snapshot_to_json
+
+    s = take_snapshot(lambda: fake_obs("Gameplay"), "Dslr", all_scenes=True)
+    back = snapshot_from_json(snapshot_to_json(s))
+    assert back.places == s.places and isinstance(back.places[0].box, Box)
+    import json
+
+    saved_before = json.loads(snapshot_to_json(s))
+    del saved_before["places"]                       # a job saved by an older Shortlark
+    assert snapshot_from_json(json.dumps(saved_before)).places == []

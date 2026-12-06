@@ -118,3 +118,21 @@ def test_ai_shorts_go_to_their_own_folder_not_the_clipper_one(tmp_path, isolated
     assert eng.output_dir == tmp_path / "out"                     # clipper folder unchanged
     eng.ai_worker.jobs.close()
     eng.queue.close()
+
+
+@needs_ffmpeg
+def test_saving_a_replay_records_the_cam_in_every_scene_only_with_ai_shorts(tmp_path, isolated,
+                                                                         monkeypatch):
+    from stream_clipper.engine import Engine
+    from stream_clipper.obs import ObsSession
+
+    asked = []
+    monkeypatch.setattr(ObsSession, "snapshot",
+                        lambda self, all_scenes=False: asked.append(all_scenes))
+    for ai in (False, True):
+        eng = Engine(_cfg(tmp_path, ai=ai))
+        eng.watcher.snapshot()
+        if eng.ai_worker:
+            eng.ai_worker.jobs.close()
+        eng.queue.close()
+    assert asked == [False, True]

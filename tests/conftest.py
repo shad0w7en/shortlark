@@ -126,6 +126,11 @@ class FakeObs:
         self._check("scene")
         return SimpleNamespace(current_program_scene_name=self.scene, scene_name=self.scene)
 
+    def get_scene_list(self):
+        self._check("scene_list")
+        return SimpleNamespace(scenes=[{"sceneName": n, "sceneIndex": i}
+                                       for i, n in enumerate(SCENES)])
+
     def _list(self, name: str):
         if name not in SCENES:
             from obsws_python.error import OBSSDKRequestError

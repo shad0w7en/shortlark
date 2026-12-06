@@ -27,6 +27,7 @@ class ObsLike(Protocol):  # the subset of obsws_python.ReqClient we use
     def get_version(self) -> Any: ...
     def get_video_settings(self) -> Any: ...
     def get_current_program_scene(self) -> Any: ...
+    def get_scene_list(self) -> Any: ...
     def get_scene_item_list(self, name: str) -> Any: ...
     def get_group_scene_item_list(self, name: str) -> Any: ...
     def get_scene_item_transform(self, scene_name: str, item_id: int) -> Any: ...
@@ -92,6 +93,14 @@ class FoundItem:
 
 
 @dataclass
+class CamPlace:
+    """Where the facecam shows in one scene (canvas pixels, clamped to the canvas)."""
+    scene: str
+    box: Box
+    coverage: float
+
+
+@dataclass
 class ObsSnapshot:
     ok: bool
     error: str | None = None
@@ -105,6 +114,8 @@ class ObsSnapshot:
     facecam_visible: bool = False
     coverage: float = 0.0
     taken_at: float = field(default_factory=time.time)
+    # AI Shorts: the cam in every scene, because switching scenes mid-replay moves it
+    places: list[CamPlace] = field(default_factory=list)
 
     def describe(self) -> str:
         if not self.ok:
@@ -161,8 +172,47 @@ def find_source(
     return found
 
 
-def take_snapshot(client_factory: Callable[[], ObsLike], facecam_source: str) -> ObsSnapshot:
-    """Ask OBS where the facecam is right now. Never raises; check `.ok`."""
+def _best_cam(client: ObsLike, scene: str, facecam_source: str, cw: int,
+              ch: int) -> tuple[Box, Box, float] | None:
+    """(box before clamping, box clamped to the canvas, share of the canvas) of the most
+    visible enabled facecam in `scene`, or None."""
+    items = find_source(client, scene, facecam_source)
+    best: Box | None = None
+    best_area = 0.0
+    for f in items:
+        if f.enabled and f.box is not None:
+            frac = visible_fraction(f.box, cw, ch)
+            if frac > best_area:
+                best, best_area = f.box, frac
+    if best is None:
+        return None
+    clamped = best.intersect(Box(0, 0, cw, ch))
+    if clamped is None or clamped.w < MIN_VISIBLE_PX or clamped.h < MIN_VISIBLE_PX:
+        return None
+    return best, clamped, best_area
+
+
+def _all_places(client: ObsLike, facecam_source: str, cw: int, ch: int) -> list[CamPlace]:
+    places = []
+    scenes = _get(client.get_scene_list(), "scenes", default=[]) or []
+    for entry in scenes:
+        name = entry.get("sceneName") if isinstance(entry, dict) else None
+        if not name:
+            continue
+        try:
+            found = _best_cam(client, name, facecam_source, cw, ch)
+        except Exception as exc:  # one odd scene must not spoil the snapshot
+            log.info("step=snapshot source=obs Skipped scene %r: %s", name, explain(exc))
+            continue
+        if found is not None:
+            places.append(CamPlace(name, found[1], found[2]))
+    return places
+
+
+def take_snapshot(client_factory: Callable[[], ObsLike], facecam_source: str,
+                  all_scenes: bool = False) -> ObsSnapshot:
+    """Ask OBS where the facecam is right now (and, with `all_scenes`, in every scene).
+    Never raises; check `.ok`."""
     started = time.time()
     try:
         client = client_factory()
@@ -180,21 +230,15 @@ def take_snapshot(client_factory: Callable[[], ObsLike], facecam_source: str) ->
         scene = _get(sc, "current_program_scene_name", "scene_name", "currentProgramSceneName")
         snap = ObsSnapshot(ok=True, canvas_w=cw, canvas_h=ch, output_w=ow, output_h=oh,
                            scene=scene, taken_at=started)
-        items = find_source(client, scene, facecam_source)
-        visible = [f for f in items if f.enabled and f.box is not None]
-        best: Box | None = None
-        best_area = 0.0
-        for f in visible:
-            frac = visible_fraction(f.box, cw, ch)
-            if frac > best_area:
-                best, best_area = f.box, frac
-        if best is not None:
-            clamped = best.intersect(Box(0, 0, cw, ch))
-            if clamped is not None and clamped.w >= MIN_VISIBLE_PX and clamped.h >= MIN_VISIBLE_PX:
-                snap.facecam_raw = best
-                snap.facecam = clamped
-                snap.facecam_visible = True
-                snap.coverage = best_area
+        found = _best_cam(client, scene, facecam_source, cw, ch)
+        if found is not None:
+            snap.facecam_raw, snap.facecam, snap.coverage = found
+            snap.facecam_visible = True
+        if all_scenes:
+            try:
+                snap.places = _all_places(client, facecam_source, cw, ch)
+            except Exception as exc:
+                log.info("step=snapshot source=obs Could not list scenes: %s", explain(exc))
         return snap
     except Exception as exc:
         return ObsSnapshot(ok=False, error=explain(exc), taken_at=started)
@@ -222,8 +266,8 @@ class ObsSession:
     def client(self) -> ObsLike:
         return connect(self.host, self.port, self.password, self.timeout)
 
-    def snapshot(self) -> ObsSnapshot:
-        return take_snapshot(self.client, self.facecam_source)
+    def snapshot(self, all_scenes: bool = False) -> ObsSnapshot:
+        return take_snapshot(self.client, self.facecam_source, all_scenes)
 
     # ---- helpers for setup / doctor / sources -----------------------------
     def record_directory(self) -> str:
