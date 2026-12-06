@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -198,6 +199,9 @@ def clean_hook(raw: Any) -> str:
     if not isinstance(raw, str):
         return ""
     hook = re.sub(r"[{}\\<>#\r\n\t]", " ", raw)
+    # emoji and other symbols: the caption font draws them as empty outlines
+    hook = "".join(" " if unicodedata.category(c) in ("So", "Cf", "Cs", "Co")
+                   or 0xFE00 <= ord(c) <= 0xFE0F else c for c in hook)
     hook = re.sub(r"\s+", " ", hook).strip().strip('"')
     if not hook or DEVANAGARI.search(hook):
         return ""

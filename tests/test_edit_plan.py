@@ -161,3 +161,11 @@ def test_plan_round_trips_through_json():
 def test_limit_length_and_subtract():
     assert ep.limit_length([(0, 10), (20, 30)], 15) == [(5, 10), (20, 30)]
     assert ep.subtract([(0, 10)], [(2, 4), (9.8, 12)]) == [(0, 2), (4, 9.8)]
+
+
+def test_hook_drops_emoji_the_caption_font_cannot_draw():
+    from stream_clipper.edit_plan import clean_hook
+
+    assert clean_hook("1v1 CLUTCH 🔥🔥") == "1v1 CLUTCH"
+    assert clean_hook("🔥") == ""
+    assert clean_hook("Kya shot hai! ✨ 100%") == "Kya shot hai! 100%"
