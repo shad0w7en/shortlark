@@ -497,6 +497,18 @@ class DesktopApi:
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": "Google client file saved on this PC."}
 
+    def choose_replay_folder(self, current: str = "") -> dict[str, Any]:
+        """Windows folder picker for the replay folder. Saved only when the user presses Save."""
+        if self._window is None:
+            return {"ok": False, "path": "", "message": "Folder picker is not available."}
+        import webview
+
+        start = current if current and Path(current).is_dir() else ""
+        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=start)
+        if not picked:
+            return {"ok": False, "path": ""}
+        return {"ok": True, "path": str(picked[0])}
+
     def sign_in(self, scheduler: bool = False) -> dict[str, Any]:
         def work() -> str:
             _text, channel = app_actions.youtube_login(self._cfg(), scheduler=bool(scheduler))

@@ -274,3 +274,29 @@ def test_watching_status_is_short_and_the_folder_is_separate(monkeypatch, tmp_pa
     assert watching["status"] == "Watching for replays"
     assert watching["folder"] == str(folder)
     assert watching["folder_short"] == f"…{os.sep}Replays"
+
+
+class FakeWindow:
+    def __init__(self, picked):
+        self.picked, self.calls = picked, []
+
+    def create_file_dialog(self, dialog_type, directory="", **kwargs):
+        self.calls.append((dialog_type, directory))
+        return self.picked
+
+
+def test_browse_for_the_replay_folder_returns_the_picked_folder(tmp_path):
+    import webview
+
+    api = make_api()
+    assert api.choose_replay_folder()["ok"] is False          # no window yet
+    window = FakeWindow([str(tmp_path)])
+    api.attach(window)
+
+    result = api.choose_replay_folder(str(tmp_path))
+
+    assert result == {"ok": True, "path": str(tmp_path)}
+    assert window.calls == [(webview.FileDialog.FOLDER, str(tmp_path))]
+    window.picked = None                                      # cancelled
+    assert api.choose_replay_folder("Z:/missing") == {"ok": False, "path": ""}
+    assert window.calls[-1][1] == ""                          # missing folder is not offered

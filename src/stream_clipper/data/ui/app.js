@@ -364,7 +364,13 @@ async function settings() {
         h("div", { class: "row" }, field("OBS host", text("host")), field("Port", text("port", { type: "number" }))),
         field("OBS WebSocket password", obsPassword),
         field("Facecam source name", text("facecam")),
-        field("Replay folder", text("replay_dir"), "Leave empty to use the folder OBS records to."),
+        field("Replay folder", text("replay_dir", { placeholder: "The folder OBS records to" }),
+          "Leave empty to use the folder OBS records to. Press Save after changing it."),
+        h("div", { class: "row" },
+          h("button", { onclick: async () => {
+            const r = await api.choose_replay_folder(inputs.replay_dir.value);
+            if (r.ok) inputs.replay_dir.value = r.path; else if (r.message) toast(r.message); } }, "Browse…"),
+          h("button", { onclick: () => { inputs.replay_dir.value = ""; } }, "Use OBS's folder")),
         h("div", { class: "row" },
           field("Shape", select("aspect", [["9:16", "Tall (9:16)"], ["1:1", "Square (1:1)"]])),
           field("Gameplay share (%)", (inputs.split = h("input", { type: "number", min: "20", max: "90", value: Math.round(f.split) })))),
