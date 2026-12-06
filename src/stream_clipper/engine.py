@@ -1,5 +1,8 @@
 """Runs everything together: watcher -> clip worker -> upload worker.
 
+With AI Shorts on, each replay is saved as an AI Shorts job instead and the AI Shorts
+worker makes, uploads and schedules it (the hotkey clip path is not used).
+
 Used by `shortlark run` and the tray app.
 """
 
@@ -19,6 +22,7 @@ from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.obs import ObsError, ObsSession, ObsSnapshot
 from stream_clipper.queue_db import KEY_MAKING, UploadQueue
+from stream_clipper.titles import game_for_scene
 from stream_clipper.uploader import UploadWorker
 from stream_clipper.watcher import ReplayWatcher
 from stream_clipper.youtube import YouTubeClient, load_credentials
@@ -77,6 +81,37 @@ def youtube_client_factory(cfg: Config):
     return factory
 
 
+def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Path,
+                     output_dir: Path, obs: ObsSession, notifier: Notifier,
+                     uploader: UploadWorker):
+    """Build the AI Shorts worker from the app's own config, AI client and YouTube client."""
+    from stream_clipper.ai_jobs import AiJobs
+    from stream_clipper.ai_pipeline import AiShortsWorker
+    from stream_clipper.shorts_metadata import MetadataGenerator
+    from stream_clipper.transcribe import Transcriber
+
+    a, y = cfg.ai_shorts, cfg.youtube
+
+    def transcriber(live: bool) -> Transcriber:
+        # live: keep the GPU for the game and use only a few CPU threads
+        return Transcriber(a.whisper_model, "cpu" if live else a.whisper_device, a.language,
+                           cpu_threads=2 if live else 0)
+
+    def paused() -> str | None:
+        if not y.enabled:
+            return "YouTube uploads are turned off. Turn them on in Settings."
+        return uploader.paused_reason()
+
+    return AiShortsWorker(
+        cfg, AiJobs(paths.queue_db()), queue, paths.shorts_scheduler_db(), ffmpeg, ffprobe,
+        output_dir,
+        transcriber_factory=transcriber,
+        ai_factory=lambda: MetadataGenerator(y.ai_provider, y.ai_model, y.ai_api_key,
+                                             y.ai_min_interval_seconds),
+        youtube_factory=youtube_client_factory(cfg), paused=paused, obs_busy=obs.busy,
+        notifier=notifier, dry_run=dry_run_active(y), token_path=cfg.token_path())
+
+
 def wait_for_engine(cfg: Config, stop: threading.Event, on_wait=None,
                     retry_seconds: float = 5.0) -> Engine | None:
     """Build the Engine, waiting while OBS isn't running yet (needed to find the replay
@@ -116,13 +151,27 @@ class Engine:
         self.uploader = UploadWorker(self.queue, youtube_client_factory(cfg), cfg.youtube,
                                      self.notifier, cfg.token_path(),
                                      dry_run=dry_run_active(cfg.youtube))
+        self.ai_worker = (ai_shorts_worker(cfg, self.queue, self.clipper.ffmpeg,
+                                           self.clipper.ffprobe, self.output_dir, self.obs,
+                                           self.notifier, self.uploader)
+                          if cfg.ai_shorts.enabled else None)
         self._jobs: _queue.Queue[tuple[Path, ObsSnapshot | None] | None] = _queue.Queue()
         self._clip_thread: threading.Thread | None = None
         self.running = False
         self.last_clip: Path | None = None
 
     def _on_replay(self, path: Path, snap: ObsSnapshot | None) -> None:
-        self._jobs.put((path, snap))
+        if self.ai_worker is None:
+            self._jobs.put((path, snap))
+            return
+        game = game_for_scene(self.cfg.youtube, snap.scene if snap else None)
+        job_id = self.ai_worker.jobs.add(path, snap, game)
+        if job_id is None:
+            log.info("step=save source=watcher %s already has an AI Shorts job.", path.name)
+            return
+        log.info("job=%s step=save source=watcher Saved %s for AI Shorts (game: %s).",
+                 job_id, path.name, game)
+        self.ai_worker.wake()
 
     def _clip_loop(self) -> None:
         while True:
@@ -155,6 +204,11 @@ class Engine:
         self.watcher.start()
         if self.cfg.youtube.enabled:
             self.uploader.start()
+        if self.ai_worker is not None:
+            resumed = self.ai_worker.jobs.recover()
+            if resumed:
+                log.info("step=resume AI Shorts: resuming %d Short(s) left mid-step.", resumed)
+            self.ai_worker.start()
         self.running = True
         log.info("Clips go to %s", self.output_dir)
         log.info("Press the OBS 'Save Replay' hotkey to make a Short. Ctrl+C to stop.")
@@ -165,5 +219,8 @@ class Engine:
         if self._clip_thread is not None:
             self._clip_thread.join(timeout=600)
         self.uploader.stop()
+        if self.ai_worker is not None:
+            self.ai_worker.stop()
+            self.ai_worker.jobs.close()
         self.running = False
         log.info("Stopped.")

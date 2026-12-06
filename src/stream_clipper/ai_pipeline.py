@@ -103,6 +103,10 @@ def classify(exc: BaseException, step: str) -> _Outcome:
         if exc.kind == PERMANENT:
             return _Outcome("hold", f"YouTube refused it: {exc}", None, "youtube_refused")
         return _Outcome("temporary", str(exc), None, "youtube")
+    if isinstance(exc, ImportError):
+        return _Outcome("hold", "Speech recognition is not installed in this copy of "
+                        "Shortlark. Install the latest Shortlark, then press Retry.", None,
+                        "not_installed")
     if isinstance(exc, FileNotFoundError):
         return _Outcome("failed", f"The replay file is gone: {exc}", None, "missing")
     if isinstance(exc, FfmpegError | transcribe.TranscribeError):
@@ -166,6 +170,9 @@ class AiShortsWorker:
     # ---------------------------------------------------------------- one step
     def process_one(self) -> str:
         """Run one step of one due job: 'idle', 'gated', 'paused', 'progress' or 'problem'."""
+        due = self.jobs.next_due_at()
+        if due is None or due > self.clock():
+            return "idle"                  # nothing due: do not ask OBS
         if not self.live and self.obs_busy():
             return "gated"
         job = self.jobs.claim_next(self.clock())
@@ -179,7 +186,8 @@ class AiShortsWorker:
         if step in ("upload", "schedule") and not self.dry_run:
             why = self.paused()
             if why:
-                self.jobs.update(job["id"], self.clock(), status=WAITING,
+                self.jobs.update(job["id"], self.clock(), status=WAITING, last_error=why,
+                                 error_kind="paused",
                                  next_attempt_at=self.clock() + PAUSED_RECHECK)
                 return "paused"
         self.queue.set_state(KEY_AI_WORKING, json.dumps(

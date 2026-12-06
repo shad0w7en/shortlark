@@ -97,8 +97,10 @@ class FakeObs:
     """Mimics obsws_python.ReqClient responses (snake_case attributes)."""
 
     def __init__(self, scene: str = "Gameplay", record_dir: str = "C:/Videos",
-                 replay_active: bool = True, rb_seconds: str = "30", fail: Exception | None = None):
+                 replay_active: bool = True, rb_seconds: str = "30", fail: Exception | None = None,
+                 streaming: bool = False, recording: bool = False):
         self.scene = scene
+        self.streaming, self.recording = streaming, recording
         self.record_dir = record_dir
         self.replay_active = replay_active
         self.rb_seconds = rb_seconds
@@ -152,6 +154,14 @@ class FakeObs:
     def get_replay_buffer_status(self):
         self._check("rb_status")
         return SimpleNamespace(output_active=self.replay_active)
+
+    def get_stream_status(self):
+        self._check("stream_status")
+        return SimpleNamespace(output_active=self.streaming)
+
+    def get_record_status(self):
+        self._check("record_status")
+        return SimpleNamespace(output_active=self.recording)
 
     def get_profile_parameter(self, category: str, name: str):
         self._check("profile")

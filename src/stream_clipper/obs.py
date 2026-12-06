@@ -32,6 +32,8 @@ class ObsLike(Protocol):  # the subset of obsws_python.ReqClient we use
     def get_scene_item_transform(self, scene_name: str, item_id: int) -> Any: ...
     def get_record_directory(self) -> Any: ...
     def get_replay_buffer_status(self) -> Any: ...
+    def get_stream_status(self) -> Any: ...
+    def get_record_status(self) -> Any: ...
     def get_profile_parameter(self, category: str, name: str) -> Any: ...
     def get_input_list(self, kind: str | None = None) -> Any: ...
     def disconnect(self) -> None: ...
@@ -239,6 +241,24 @@ class ObsSession:
             return bool(_get(c.get_replay_buffer_status(), "output_active", "outputActive"))
         except Exception as exc:
             raise ObsError(explain(exc, self.host, self.port)) from None
+        finally:
+            c.disconnect()
+
+    def busy(self) -> bool:
+        """True while OBS is streaming or recording. OBS closed (or unreachable) counts as
+        not busy, so queued AI Shorts are made once the stream is over."""
+        try:
+            c = self.client()
+        except ObsError:
+            return False
+        try:
+            streaming = _get(c.get_stream_status(), "output_active", "outputActive")
+            recording = _get(c.get_record_status(), "output_active", "outputActive")
+            return bool(streaming) or bool(recording)
+        except Exception as exc:
+            log.warning("step=obs_status source=obs Could not read OBS stream/record status "
+                        "(%s); waiting as if live.", exc)
+            return True                    # OBS is open but did not answer: stay safe
         finally:
             c.disconnect()
 

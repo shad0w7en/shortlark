@@ -474,3 +474,32 @@ def test_ai_jobs_tables_do_not_disturb_the_upload_queue(rig, tmp_path):
     upload_id = rig.queue.add(clip, "t")
     assert rig.queue.get(upload_id).title == "t"
     assert json.loads(json.dumps(rig.jobs.counts())) == {}
+
+
+def test_nothing_due_does_not_ask_obs(rig):
+    worker = rig.build()
+    worker.obs_busy = lambda: pytest.fail("OBS asked with nothing to do")
+    assert worker.process_one() == "idle"
+
+
+@needs_ffmpeg
+def test_missing_speech_recognition_holds_with_a_plain_message(rig):
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+
+    def broken(_live):
+        raise ImportError("No module named 'faster_whisper'")
+    worker.transcriber_factory = broken
+    worker.process_one()
+    job = rig.jobs.get(job_id)
+    assert job["status"] == ai_jobs.HELD and "not installed" in job["last_error"]
+
+
+@needs_ffmpeg
+def test_paused_reason_is_shown_on_the_job(rig):
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+    worker.paused = lambda: "YouTube uploads are turned off."
+    for _ in range(4):
+        worker.process_one()
+    assert rig.jobs.get(job_id)["last_error"] == "YouTube uploads are turned off."
