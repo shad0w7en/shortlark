@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-06
+
 ### Added
 - **Today** card on the Dashboard: uploads left today (Shortlark's own count, as YouTube
   doesn't tell apps), clips waiting to upload, unlisted Shorts not scheduled yet (and any
