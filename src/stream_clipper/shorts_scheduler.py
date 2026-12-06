@@ -165,10 +165,6 @@ def next_pacific_midnight(now: float) -> float:
     ).timestamp()
 
 
-class _StopRun(Exception):
-    """Stop working through jobs; the reason is already logged."""
-
-
 class _Run:
     """State for one scheduler run."""
 
