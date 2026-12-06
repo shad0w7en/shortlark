@@ -10,6 +10,7 @@ gameplay panel, just above the cam. The hook sits at the top of the frame.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from stream_clipper.ffmpeg import (
     ProbeInfo,
     audio_args,
     encoder_args,
+    finish_filter,
+    layout_graph,
     run,
     video_filter,
 )
@@ -123,7 +126,10 @@ def hook_lines(hook: str, per_line: int) -> list[str]:
 
 
 def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float,
-                 hook_seconds: float = HOOK_SECONDS) -> str:
+                 hook_seconds: float = HOOK_SECONDS,
+                 layout_at: Callable[[float], LayoutPlan] | None = None) -> str:
+    """Captions and hook. With `layout_at` (the layout changes during the Short), each
+    caption sits where the layout on screen at that moment leaves room."""
     w, h = plan.output_w, plan.output_h
     where = placement(plan)
     size = caption_size(plan)
@@ -152,14 +158,18 @@ def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float
             end = line[i + 1].start if i + 1 < len(line) else word.end
             parts = [(f"{{\\c{HIGHLIGHT}}}{ass_text(x.text)}{{\\c&H00FFFFFF&}}" if x is word
                       else ass_text(x.text)) for x in line]
+            margin = placement(layout_at(word.start)).caption_margin if layout_at else 0
             events.append(f"Dialogue: 0,{_ass_time(word.start)},{_ass_time(max(end, word.end))},"
-                          f"Caption,,0,0,0,,{' '.join(parts)}")
+                          f"Caption,,0,0,{margin},,{' '.join(parts)}")
     return "\n".join([*head, *events, ""])
 
 
 # ------------------------------------------------------------------ FFmpeg
 def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg: ClipConfig,
-                  info: ProbeInfo, segments: list[Span], ass_name: str | None) -> list[str]:
+                  info: ProbeInfo, segments: list[Span], ass_name: str | None,
+                  layouts: list[LayoutPlan] | None = None) -> list[str]:
+    """One FFmpeg run. With `layouts` (one per segment) each piece is laid out on its own
+    before the pieces are joined, so the layout can change when the cam moves."""
     offset = segments[0][0]  # seek near the first kept part; times are then relative to it
     parts: list[str] = []
     afilters, amap = audio_args(cfg, info.audio_streams)
@@ -174,13 +184,20 @@ def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg
     for i, (a, b) in enumerate(segments):
         a, b = a - offset, b - offset
         parts.append(f"[vs{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
-        joined += f"[v{i}]"
+        if layouts is not None:
+            parts.append(layout_graph(layouts[i], f"v{i}", tag=f"p{i}") + f"[l{i}]")
+            joined += f"[l{i}]"
+        else:
+            joined += f"[v{i}]"
         if has_audio:
             parts.append(f"[as{i}]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
             joined += f"[a{i}]"
     parts.append(f"{joined}concat=n={n}:v=1:a={1 if has_audio else 0}[vc]"
                  + ("[ac]" if has_audio else ""))
-    parts.append(video_filter(plan, cfg, source="vc", ass=ass_name))
+    if layouts is not None:
+        parts.append("[vc]null" + finish_filter(cfg, ass_name))
+    else:
+        parts.append(video_filter(plan, cfg, source="vc", ass=ass_name))
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
     if offset > 0:
         cmd += ["-ss", f"{offset:.3f}"]
@@ -193,9 +210,24 @@ def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg
     return [*cmd, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(dst_part)]
 
 
+def _layout_at(segments: list[Span], layouts: list[LayoutPlan]
+               ) -> Callable[[float], LayoutPlan]:
+    """The layout on screen at a time in the Short."""
+    starts, done = [], 0.0
+    for (a, b), layout in zip(segments, layouts, strict=True):
+        starts.append((done, layout))
+        done += b - a
+
+    def at(t: float) -> LayoutPlan:
+        return next((lay for start, lay in reversed(starts) if start <= t + 1e-6),
+                    starts[0][1])
+    return at
+
+
 def render(ffmpeg: Path, src: Path, dst: Path, plan: LayoutPlan, cfg: ClipConfig,
            info: ProbeInfo, segments: list[Span], words: list[Word], hook: str,
-           workdir: Path, low_priority: bool = False) -> Path:
+           workdir: Path, low_priority: bool = False,
+           layouts: list[LayoutPlan] | None = None) -> Path:
     """Write the Short to `dst` (through a .part file and a rename, so a half-written file
     is never mistaken for a finished one)."""
     if not segments:
@@ -205,12 +237,14 @@ def render(ffmpeg: Path, src: Path, dst: Path, plan: LayoutPlan, cfg: ClipConfig
     shown = retime(words, segments)
     if shown or hook:
         ass_name = "short.ass"
-        (workdir / ass_name).write_text(ass_document(shown, hook, plan, total),
-                                        encoding="utf-8")
+        (workdir / ass_name).write_text(
+            ass_document(shown, hook, plan, total,
+                         layout_at=_layout_at(segments, layouts) if layouts else None),
+            encoding="utf-8")
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     cmd = build_command(ffmpeg, src.resolve(), part.resolve(), plan, cfg, info, segments,
-                        ass_name)
+                        ass_name, layouts)
     flags = CREATE_NO_WINDOW | (BELOW_NORMAL_PRIORITY if low_priority else 0)
     try:
         run(cmd, cwd=workdir, timeout=max(600.0, info.duration * 10), creationflags=flags)

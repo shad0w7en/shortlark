@@ -126,6 +126,45 @@ def test_render_without_audio_or_captions(tmp_path):
     assert not (tmp_path / "short.ass").exists()
 
 
+def test_each_piece_can_have_its_own_layout(tmp_path):
+    """The cam moved (scene switch): lay out each piece, then join them."""
+    from stream_clipper.ffmpeg import ProbeInfo
+
+    info = ProbeInfo(60.0, 1920, 1080, 2, 60)
+    cmd = render.build_command(tmp_path / "ffmpeg", tmp_path / "r.mkv", tmp_path / "o.part",
+                               STACKED, ClipConfig(), info, [(10.0, 20.0), (20.0, 30.0)],
+                               "short.ass", layouts=[STACKED, SINGLE])
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "[v0]split=2[p0gsrc][p0csrc]" in graph and "vstack=inputs=2[l0]" in graph
+    assert "[v1]crop=608:1080:656:0" in graph and "setsar=1[l1]" in graph
+    assert "[l0][a0][l1][a1]concat=n=2:v=1:a=1[vc][ac]" in graph
+    assert graph.endswith("[vc]null,ass=filename=short.ass,format=yuv420p[v]")
+    assert graph.count("[v]") == 1
+
+
+def test_captions_move_with_the_layout():
+    words = [Word(0.5, 0.9, "upar"), Word(6.0, 6.4, "neeche")]
+    doc = render.ass_document(words, "", STACKED, 10,
+                              layout_at=lambda t: STACKED if t < 5 else SINGLE)
+    first, second = [line for line in doc.splitlines() if line.startswith("Dialogue: 0")]
+    assert first.split(",")[7] == str(render.placement(STACKED).caption_margin)
+    assert second.split(",")[7] == str(render.placement(SINGLE).caption_margin)
+
+
+@needs_ffmpeg
+def test_real_render_with_a_layout_change(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    src = make_replay(tmp_path / "Replay.mkv", seconds=6)
+    info = probe(find_ffprobe(Path(ffmpeg)), src)
+    dst = tmp_path / "Short.mp4"
+    render.render(ffmpeg, src, dst, STACKED, ClipConfig(preset="ultrafast"), info,
+                  [(0.0, 3.0), (3.0, 6.0)], [Word(4.0, 4.5, "GG")], "Hook", tmp_path,
+                  layouts=[STACKED, SINGLE])
+    out = probe(find_ffprobe(Path(ffmpeg)), dst)
+    assert (out.width, out.height) == (1080, 1920)
+    assert out.duration == pytest.approx(6.0, abs=0.15)
+
+
 def test_nothing_to_render_is_an_error(tmp_path):
     from stream_clipper.ffmpeg import FfmpegError, ProbeInfo
 
@@ -141,3 +180,33 @@ def test_ffmpeg_missing_is_reported(tmp_path):
         render.render(str(tmp_path / "nope.exe"), tmp_path / "r.mkv", tmp_path / "o.mp4",
                       SINGLE, ClipConfig(), ProbeInfo(4, 1920, 1080, 1, 30), [(0, 4)], [],
                       "", tmp_path)
+
+
+def test_a_moving_crop_follows_the_points():
+    from stream_clipper.ffmpeg import layout_graph, pan_expression
+
+    expr = pan_expression(((0.0, 100), (2.0, 300), (5.0, 300)))
+    assert expr.count(r"\,") == expr.count(",")                 # every comma escaped
+    plain = expr.replace(r"\,", ",")
+
+    def at(t):  # the same maths FFmpeg does, for this simple expression
+        return eval(plain.replace("if(", "_if(").replace("lt(", "_lt("),
+                    {"_if": lambda c, a, b: a if c else b, "_lt": lambda a, b: a < b, "t": t})
+    assert [at(t) for t in (-1, 0, 1, 2, 4, 9)] == [100, 100, 200, 300, 300, 300]
+    moving = LayoutPlan("single", "face", single=IntBox(656, 0, 606, 1080),
+                        pan=((0.0, 100), (2.0, 300)))
+    assert layout_graph(moving, "v0").startswith(r"[v0]crop=606:1080:if(lt(t\,0.000)")
+
+
+@needs_ffmpeg
+def test_real_render_with_a_moving_crop(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    src = make_replay(tmp_path / "Replay.mkv", seconds=4)
+    info = probe(find_ffprobe(Path(ffmpeg)), src)
+    moving = LayoutPlan("single", "face", single=IntBox(100, 0, 606, 1080),
+                        pan=((0.0, 100), (3.0, 1200)))
+    dst = tmp_path / "Short.mp4"
+    render.render(ffmpeg, src, dst, STACKED, ClipConfig(preset="ultrafast"), info,
+                  [(0.0, 2.0), (2.0, 4.0)], [], "", tmp_path, layouts=[STACKED, moving])
+    out = probe(find_ffprobe(Path(ffmpeg)), dst)
+    assert (out.width, out.height) == (1080, 1920)

@@ -47,9 +47,12 @@ from stream_clipper.ai_jobs import (
     AiJobs,
     snapshot_from_json,
 )
+from stream_clipper.cam_track import CamRun, cam_runs
 from stream_clipper.clipper import output_name, unique_path
 from stream_clipper.config import Config
+from stream_clipper.faces import FaceTrack
 from stream_clipper.ffmpeg import FfmpegError, has_encoder, probe
+from stream_clipper.geometry import IntBox
 from stream_clipper.layout import plan_layout
 from stream_clipper.log import FAILURES_LOGGER, get_logger
 from stream_clipper.notify import Notifier
@@ -113,6 +116,31 @@ def classify(exc: BaseException, step: str) -> _Outcome:
         return _Outcome("temporary", str(exc), None, step)
     return _Outcome("temporary", f"Unexpected problem ({type(exc).__name__}): {exc}", None,
                     step)
+
+
+def with_pan(lay: Any, pan: tuple[tuple[float, float], ...], start: float, end: float,
+             width: int) -> Any:
+    """The layout with the camera path for one piece (replay start..end): the crop's left
+    edge in pixels, timed from the piece's start. A still camera is just a fixed crop."""
+    s = lay.single
+    points = [(round(t - start, 3), int(min(max(cx * width - s.w / 2, 0), width - s.w)) // 2 * 2)
+              for t, cx in pan]
+    length = end - start
+    before = [pt for pt in points if pt[0] < 0][-1:]
+    after = [pt for pt in points if pt[0] > length][:1]
+    points = before + [pt for pt in points if 0 <= pt[0] <= length] + after
+    if len({x for _t, x in points}) == 1:
+        return dataclasses.replace(lay, single=IntBox(points[0][1], s.y, s.w, s.h))
+    return dataclasses.replace(lay, pan=tuple(points))
+
+
+def run_name(runs: list[CamRun], t: float) -> str:
+    """The scene name of the cam place on screen at replay time t (for the log)."""
+    for r in runs:
+        if r.start <= t + 1e-6 < r.end and r.place is not None:
+            where = f" face at {r.face_x:.0%}" if r.face_x is not None else ""
+            return f"{r.place.scene}{where}"
+    return "no cam"
 
 
 class AiShortsWorker:
@@ -354,20 +382,66 @@ class AiShortsWorker:
                 clip = dataclasses.replace(clip, encoder="h264_nvenc")
         return clip
 
+    def _layouts(self, job: dict, snapshot: Any, info: Any, segments: list[tuple[float, float]],
+                 clip: Any) -> tuple[list[tuple[float, float]], list[Any]]:
+        """The kept parts, split where the cam moves, each with its layout."""
+        track = None
+        if job.get("faces"):
+            track = FaceTrack.from_json(json.loads(job["faces"]))
+        runs = cam_runs(snapshot, track, info.duration, clip.fullscreen_threshold)
+
+        def layout_for(run: CamRun, start: float, end: float) -> Any:
+            if run.place is None or snapshot is None:
+                return plan_layout(snapshot, info.width, info.height, clip)
+            here = dataclasses.replace(snapshot, scene=run.place.scene, facecam=run.place.box,
+                                       facecam_raw=run.place.box, facecam_visible=True,
+                                       coverage=run.place.coverage)
+            lay = plan_layout(here, info.width, info.height, clip, face_x=run.face_x)
+            if run.pan and lay.kind == "single" and lay.single is not None:
+                lay = with_pan(lay, run.pan, start, end, info.width)
+            return lay
+
+        pieces: list[tuple[float, float]] = []
+        layouts: list[Any] = []
+        for a, b in segments:
+            for run in runs:
+                start, end = max(a, run.start), min(b, run.end)
+                if end - start <= 0:
+                    continue
+                lay = layout_for(run, start, end)
+                joins = abs(pieces[-1][1] - start) < 1e-6 if pieces else False
+                if joins and (end - start < 0.1 or lay == layouts[-1]):
+                    pieces[-1] = (pieces[-1][0], end)   # same layout or a sliver: join
+                    continue
+                pieces.append((start, end))
+                layouts.append(lay)
+        if not pieces:   # pragma: no cover - segments always lie inside the replay
+            return segments, [plan_layout(snapshot, info.width, info.height, clip)]
+        if len(set(layouts)) > 1:
+            summary = "; ".join(
+                f"{a:.1f}-{b:.1f} s {lay.kind} ({run_name(runs, a)})"
+                for (a, b), lay in zip(pieces, layouts, strict=True))
+            self._event(job, "render", "layout", summary)
+            self._log("info", job, "render", "layout", f"The cam moves: {summary}")
+            return pieces, layouts
+        return segments, layouts[:1]
+
     def _render(self, job: dict) -> None:
         replay = self._replay(job)
         info = probe(self.ffprobe, replay)
         plan = edit_plan.EditPlan.from_json(json.loads(job["plan"]))
         snapshot = snapshot_from_json(job["snapshot"])
-        layout = plan_layout(snapshot, info.width, info.height, self.cfg.clip)
+        clip = self._clip_config()
+        segments, layouts = self._layouts(job, snapshot, info, plan.segments, clip)
+        layout = layouts[0]
         when = datetime.fromtimestamp(job["saved_at"], self.cfg.tz)
         dst = Path(job["output_path"]) if job["output_path"] else \
             unique_path(self.output_dir / output_name(replay, when))
         workdir = Path(tempfile.mkdtemp(prefix="shortlark-ai-"))
         try:
-            render.render(self.ffmpeg, replay, dst, layout, self._clip_config(), info,
-                          plan.segments, plan.captions, plan.hook, workdir,
-                          low_priority=self.live)
+            render.render(self.ffmpeg, replay, dst, layout, clip, info, segments,
+                          plan.captions, plan.hook, workdir, low_priority=self.live,
+                          layouts=layouts if len(set(layouts)) > 1 else None)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
         review = self.cfg.ai_shorts.review_before_upload

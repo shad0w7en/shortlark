@@ -98,3 +98,30 @@ def test_tiny_box_outside_video_falls_back():
     snap = ObsSnapshot(ok=True, scene="X", facecam=Box(1915, 1075, 4, 4), facecam_visible=True,
                        coverage=0.00001)
     assert plan_layout(snap, 1920, 1080, ClipConfig()).kind == "single"
+
+
+# ---- AI Shorts: frame around the face ---------------------------------------------------
+def test_full_screen_cam_is_cropped_around_the_face(fake_obs):
+    snap = take_snapshot(lambda: fake_obs("Talking"), "Dslr")
+    plan = plan_layout(snap, 1920, 1080, ClipConfig(), face_x=0.25)
+    s = plan.single
+    assert s.x <= 0.25 * 1920 - 80 and s.x + s.w >= 0.25 * 1920 + 80   # face well inside
+    assert abs((s.x + s.w / 2) - 480) <= 2
+    edge = plan_layout(snap, 1920, 1080, ClipConfig(), face_x=0.02)
+    assert edge.single.x == 0                                          # never off the picture
+
+
+def test_stacked_cam_panel_leans_towards_the_face(fake_obs):
+    snap = take_snapshot(lambda: fake_obs("Gameplay"), "Dslr")
+    plain = plan_layout(snap, 1920, 1080, ClipConfig())
+    left = plan_layout(snap, 1920, 1080, ClipConfig(), face_x=(1350 + 60) / 1920)
+    assert left.facecam.x < plain.facecam.x and left.facecam.w == plain.facecam.w
+    assert left.facecam.x >= 1350                                      # stays inside the cam
+    assert left.gameplay == plain.gameplay
+
+
+def test_no_face_means_the_layout_is_unchanged(fake_obs):
+    for scene in ("Gameplay", "Talking"):
+        snap = take_snapshot(lambda s=scene: fake_obs(s), "Dslr")
+        assert plan_layout(snap, 1920, 1080, ClipConfig(), face_x=None) == \
+            plan_layout(snap, 1920, 1080, ClipConfig())

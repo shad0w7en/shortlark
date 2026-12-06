@@ -22,6 +22,9 @@ class LayoutPlan:
     single: IntBox | None = None  # single: the selected aspect-ratio crop
     output_w: int = OUT_W
     output_h: int = OUT_H
+    # single only (AI Shorts, full-screen cam): the crop's left edge moves over time,
+    # (seconds from the start of this piece, x in video pixels); empty = still
+    pan: tuple[tuple[float, int], ...] = ()
 
 
 def _even(n: float) -> int:
@@ -52,6 +55,15 @@ def aspect_crop(region: Box, aspect: float) -> Box:
     return Box(region.x, region.cy - h / 2, region.w, h)
 
 
+def aspect_crop_at(region: Box, aspect: float, cx: float) -> Box:
+    """Like aspect_crop, but a crop that trims the sides is centred on `cx` (kept inside)."""
+    box = aspect_crop(region, aspect)
+    if box.w >= region.w:
+        return box
+    x = min(max(cx - box.w / 2, region.x), region.x + region.w - box.w)
+    return Box(x, box.y, box.w, box.h)
+
+
 def centre_crop_9x16(vw: int, vh: int, centre_x: float | None = None,
                       aspect: float = 9 / 16) -> IntBox:
     h = vh
@@ -64,9 +76,11 @@ def centre_crop_9x16(vw: int, vh: int, centre_x: float | None = None,
     return even_box(Box(x, (vh - h) / 2, w, h), vw, vh)
 
 
-def plan_layout(snap: ObsSnapshot | None, vw: int, vh: int, cfg: ClipConfig) -> LayoutPlan:
+def plan_layout(snap: ObsSnapshot | None, vw: int, vh: int, cfg: ClipConfig,
+                face_x: float | None = None) -> LayoutPlan:
     """Pick the layout and compute crops in *video* pixels (the replay may be scaled from
-    the canvas, so the facecam box is rescaled from canvas to video size)."""
+    the canvas, so the facecam box is rescaled from canvas to video size). `face_x` (AI
+    Shorts: where the face is, as a share of the width) centres the cam crop on the face."""
     output_w, output_h = output_dimensions(cfg.aspect_ratio)
     aspect = output_w / output_h
     if cfg.layout == "blur":
@@ -85,7 +99,8 @@ def plan_layout(snap: ObsSnapshot | None, vw: int, vh: int, cfg: ClipConfig) -> 
             return LayoutPlan(
                 "single",
                 f"facecam covers {snap.coverage:.0%} of the screen",
-                single=centre_crop_9x16(vw, vh, snap.facecam.cx * fx, aspect),
+                single=centre_crop_9x16(
+                    vw, vh, snap.facecam.cx * fx if face_x is None else face_x * vw, aspect),
                 output_w=output_w, output_h=output_h,
             )
         cam_canvas = snap.facecam
@@ -115,6 +130,9 @@ def plan_layout(snap: ObsSnapshot | None, vw: int, vh: int, cfg: ClipConfig) -> 
     zoomed = Box(vw / 2 - vw / cfg.gameplay_zoom / 2, vh / 2 - vh / cfg.gameplay_zoom / 2,
                  vw / cfg.gameplay_zoom, vh / cfg.gameplay_zoom)
     gameplay = even_box(aspect_crop(zoomed.intersect(full) or full, output_w / top_h), vw, vh)
-    facecam = even_box(aspect_crop(cam_video, output_w / bottom_h), vw, vh)
+    cam_aspect = output_w / bottom_h
+    cam_crop = aspect_crop(cam_video, cam_aspect) if face_x is None else \
+        aspect_crop_at(cam_video, cam_aspect, face_x * vw)
+    facecam = even_box(cam_crop, vw, vh)
     return LayoutPlan("stacked", reason, top_h, bottom_h, gameplay, facecam,
                       output_w=output_w, output_h=output_h)

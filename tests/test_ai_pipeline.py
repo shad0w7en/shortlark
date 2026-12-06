@@ -549,3 +549,79 @@ def test_face_finding_problems_never_stop_the_short(rig, problem):
     run_all(rig.build(face_finder=finder), rig.clock)
     job = rig.jobs.get(job_id)
     assert job["status"] == ai_jobs.DONE and job["faces"] is None
+
+
+def _switching_job(rig):
+    """A replay where the streamer switches from the corner cam to the full-screen cam at
+    3 s (AI keeps 0.5-5.5 s)."""
+    from stream_clipper.ai_jobs import snapshot_to_json
+    from stream_clipper.faces import Face, FaceTrack
+    from stream_clipper.geometry import Box
+    from stream_clipper.obs import CamPlace, ObsSnapshot
+
+    corner = CamPlace("Right Mid", Box(1438, 466, 482, 359), 0.083)
+    full = CamPlace("Talking", Box(0, 0, 1920, 1080), 1.0)
+    snap = ObsSnapshot(True, scene="Talking", facecam=full.box, facecam_visible=True,
+                       coverage=1.0, places=[corner, full])
+    cam_face, big = Face(0.81, 0.48, 0.06, 0.12, 0.9), Face(0.22, 0.2, 0.16, 0.38, 0.93)
+    track = FaceTrack(2.0, [[cam_face]] * 6 + [[big]] * 6)
+    job_id, _ = rig.add_replay()
+    rig.jobs.update(job_id, snapshot=snapshot_to_json(snap))
+    return job_id, track
+
+
+@needs_ffmpeg
+def test_the_short_follows_the_cam_when_the_scene_changes(rig, monkeypatch):
+    from stream_clipper import render
+
+    job_id, track = _switching_job(rig)
+    seen = {}
+
+    def fake_render(ffmpeg, src, dst, plan, cfg, info, segments, words, hook, workdir,
+                    low_priority=False, layouts=None):
+        seen.update(segments=segments, layouts=layouts)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(b"mp4")
+        return dst
+    monkeypatch.setattr(render, "render", fake_render)
+    worker = rig.build(face_finder=lambda replay, info: track)
+    for _ in range(3):
+        worker.process_one()
+    assert rig.jobs.get(job_id)["step"] == "rendered"
+    assert seen["segments"] == [(0.5, 2.75), (2.75, 5.5)]
+    corner, full = seen["layouts"]
+    assert corner.kind == "stacked" and full.kind == "single"
+    assert abs((full.single.x + full.single.w / 2) / 1920 - 0.30) < 0.01  # on the face
+    notes = [e["details"] for e in rig.jobs.events(job_id) if e["event"] == "layout"]
+    assert notes and "Right Mid" in notes[0] and "Talking" in notes[0]
+
+
+@needs_ffmpeg
+def test_one_layout_all_through_renders_as_before(rig, monkeypatch):
+    from stream_clipper import render
+
+    seen = {}
+
+    def fake_render(*args, layouts=None, **kw):
+        seen.update(segments=args[6], layouts=layouts)
+        args[2].parent.mkdir(parents=True, exist_ok=True)
+        args[2].write_bytes(b"mp4")
+        return args[2]
+    monkeypatch.setattr(render, "render", fake_render)
+    rig.add_replay()
+    worker = rig.build()
+    for _ in range(3):
+        worker.process_one()
+    assert seen == {"segments": [(0.5, 5.5)], "layouts": None}
+
+
+def test_the_camera_path_is_timed_from_each_piece():
+    from stream_clipper.geometry import IntBox
+    from stream_clipper.layout import LayoutPlan
+
+    lay = LayoutPlan("single", "face", single=IntBox(600, 0, 606, 1080))
+    pan = ((0.0, 0.3), (4.0, 0.3), (6.0, 0.6), (9.0, 0.6))
+    moving = ai_pipeline.with_pan(lay, pan, 3.0, 8.0, 1920)
+    assert moving.pan == ((-3.0, 272), (1.0, 272), (3.0, 848), (6.0, 848))
+    still = ai_pipeline.with_pan(lay, pan, 0.0, 3.5, 1920)
+    assert still.pan == () and still.single.x == 272

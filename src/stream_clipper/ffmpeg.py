@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shutil
@@ -151,6 +152,18 @@ def clip_window(duration: float, cfg: ClipConfig) -> tuple[float, float]:
     return max(0.0, duration - want), want
 
 
+def pan_expression(points: tuple[tuple[float, int], ...]) -> str:
+    """FFmpeg expression for a crop edge that moves in straight lines between points
+    (time in seconds, x in pixels), holding still before the first and after the last.
+    Commas are escaped for use inside a filter graph."""
+    expr = str(points[-1][1])
+    for (ta, xa), (tb, xb) in reversed(list(itertools.pairwise(points))):
+        span = max(tb - ta, 1e-3)
+        expr = f"if(lt(t,{tb:.3f}),{xa}+({xb - xa})*(t-{ta:.3f})/{span:.3f},{expr})"
+    t0, x0 = points[0]
+    return f"if(lt(t,{t0:.3f}),{x0},{expr})".replace(",", r"\,")
+
+
 def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
     """The layout part of the filter graph: [source] in, the laid-out picture out (no output
     label, so the caller adds what follows). `tag` keeps inner labels unique when several
@@ -171,7 +184,11 @@ def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
         )
     if plan.kind == "single":
         assert plan.single
-        return (f"[{source}]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
+        crop = plan.single.as_crop()
+        if plan.pan:
+            s = plan.single
+            crop = f"crop={s.w}:{s.h}:{pan_expression(plan.pan)}:{s.y}"
+        return (f"[{source}]{crop},scale={plan.output_w}:{plan.output_h}:"
                 "flags=lanczos,setsar=1")
     if plan.kind == "blur":
         background_h = round(270 * plan.output_h / plan.output_w)
