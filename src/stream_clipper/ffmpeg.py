@@ -63,11 +63,12 @@ def find_ffprobe(ffmpeg: Path) -> Path | None:
     return Path(found) if found else None
 
 
-def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None) -> str:
+def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None,
+        creationflags: int = CREATE_NO_WINDOW) -> str:
     try:
         proc = subprocess.run(
             cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, creationflags=CREATE_NO_WINDOW,
+            timeout=timeout, creationflags=creationflags,
         )
     except FileNotFoundError:
         raise FfmpegError(f"Could not run {cmd[0]}. Is FFmpeg installed?") from None

@@ -1,0 +1,132 @@
+"""One-pass render: cuts, layout, captions off the facecam, hook text."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from conftest import make_replay, needs_ffmpeg
+from stream_clipper import render
+from stream_clipper.config import ClipConfig
+from stream_clipper.ffmpeg import find_ffprobe, probe
+from stream_clipper.geometry import IntBox
+from stream_clipper.layout import LayoutPlan
+from stream_clipper.transcribe import Word
+
+STACKED = LayoutPlan("stacked", "cam", 1152, 768, IntBox(454, 0, 1012, 1080),
+                     IntBox(1300, 700, 600, 426))
+SINGLE = LayoutPlan("single", "centre crop", single=IntBox(656, 0, 608, 1080))
+
+
+def test_output_time_skips_cut_parts():
+    segs = [(2.0, 5.0), (8.0, 10.0)]
+    assert render.to_output_time(2.0, segs) == 0.0
+    assert render.to_output_time(4.0, segs) == 2.0
+    assert render.to_output_time(6.0, segs) is None
+    assert render.to_output_time(9.0, segs) == 4.0
+    assert render.to_output_time(10.0, segs) is None
+
+
+def test_retime_drops_cut_words_and_clips_at_cuts():
+    words = [Word(1.0, 1.5, "gone"), Word(4.5, 6.0, "edge"), Word(8.5, 9.0, "ok")]
+    out = render.retime(words, [(2.0, 5.0), (8.0, 10.0)])
+    assert [(w.text, w.start, w.end) for w in out] == [("edge", 2.5, 3.0), ("ok", 3.5, 4.0)]
+
+
+def test_caption_lines_break_on_pauses_and_length():
+    words = [Word(i * 0.3, i * 0.3 + 0.25, t) for i, t in enumerate(
+        ["bhai", "ye", "dekho", "kya", "hua"])] + [Word(5, 5.2, "GG")]
+    lines = render.caption_lines(words)
+    assert [[w.text for w in line] for line in lines] == [["bhai", "ye", "dekho", "kya"],
+                                                          ["hua"], ["GG"]]
+
+
+def test_captions_sit_above_the_facecam_panel():
+    where = render.placement(STACKED)
+    assert where.caption_margin == STACKED.bottom_h + 40      # baseline above the cam panel
+    doc = render.ass_document([Word(0.5, 0.8, "hi")], "", STACKED, 10)
+    style = next(line for line in doc.splitlines() if line.startswith("Style: Caption"))
+    assert style.endswith(f",2,40,40,{STACKED.bottom_h + 40},1")  # bottom-centre, margin
+
+
+def test_each_word_is_highlighted_in_turn():
+    doc = render.ass_document([Word(0, 0.4, "Bhai"), Word(0.5, 0.9, "kya")], "", STACKED, 5)
+    events = [line for line in doc.splitlines() if line.startswith("Dialogue: 0")]
+    assert len(events) == 2
+    assert f"{{\\c{render.HIGHLIGHT}}}Bhai" in events[0] and events[0].endswith(" kya")
+    assert events[0].split(",")[1:3] == ["0:00:00.00", "0:00:00.50"]
+    assert f"{{\\c{render.HIGHLIGHT}}}kya" in events[1]
+
+
+def test_hook_shows_first_and_text_cannot_style_itself():
+    doc = render.ass_document([Word(0, 1, "{\\fs200}big")], "Ye {dekho}\\N", SINGLE, 1.5)
+    hook = next(line for line in doc.splitlines() if line.startswith("Dialogue: 1"))
+    assert hook.split(",")[1:3] == ["0:00:00.00", "0:00:01.50"]
+    assert hook.endswith("Ye (dekho)/N")
+    assert "{\\fs200}" not in doc and "(/fs200)big" in doc
+
+
+def test_command_cuts_joins_and_lays_out_once(tmp_path):
+    from stream_clipper.ffmpeg import ProbeInfo
+
+    info = ProbeInfo(60.0, 1920, 1080, 2, 60)
+    cmd = render.build_command(tmp_path / "ffmpeg", tmp_path / "r.mkv", tmp_path / "o.part",
+                               STACKED, ClipConfig(), info, [(10.0, 20.0), (25.0, 30.0)],
+                               "short.ass")
+    assert cmd[cmd.index("-ss") + 1] == "10.000"
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "[vs0]trim=start=0.000:end=10.000" in graph
+    assert "[vs1]trim=start=15.000:end=20.000" in graph
+    assert "[0:a:0]asplit=2[as0][as1]" in graph
+    assert "[v0][a0][v1][a1]concat=n=2:v=1:a=1[vc][ac]" in graph
+    assert "[vc]split=2[gsrc][csrc]" in graph and "ass=filename=short.ass" in graph
+    assert cmd.count("-i") == 1 and "[ac]" in cmd
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("plan", [STACKED, SINGLE], ids=["stacked", "single"])
+def test_real_render_has_the_right_length_and_size(tmp_path, plan):
+    ffmpeg = shutil.which("ffmpeg")
+    src = make_replay(tmp_path / "Replay.mkv", seconds=8)
+    info = probe(find_ffprobe(Path(ffmpeg)), src)
+    dst = tmp_path / "out" / "Short.mp4"
+    words = [Word(1.2, 1.6, "Bhai"), Word(1.7, 2.0, "dekho"), Word(6.5, 7.0, "GG")]
+    render.render(ffmpeg, src, dst, plan, ClipConfig(preset="ultrafast"), info,
+                  [(1.0, 3.0), (6.0, 8.0)], words, "Clutch!", tmp_path)
+    out = probe(find_ffprobe(Path(ffmpeg)), dst)
+    assert (out.width, out.height) == (1080, 1920)
+    assert out.duration == pytest.approx(4.0, abs=0.15) and out.audio_streams == 1
+    assert not dst.with_name(dst.name + ".part").exists()
+    assert (tmp_path / "short.ass").is_file()
+
+
+@needs_ffmpeg
+def test_render_without_audio_or_captions(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    src = make_replay(tmp_path / "Replay.mkv", seconds=4, tracks=0)
+    info = probe(find_ffprobe(Path(ffmpeg)), src)
+    dst = tmp_path / "Short.mp4"
+    render.render(ffmpeg, src, dst, SINGLE, ClipConfig(preset="ultrafast"), info,
+                  [(0.0, 4.0)], [], "", tmp_path)
+    out = probe(find_ffprobe(Path(ffmpeg)), dst)
+    assert out.audio_streams == 0 and out.duration == pytest.approx(4.0, abs=0.15)
+    assert not (tmp_path / "short.ass").exists()
+
+
+def test_nothing_to_render_is_an_error(tmp_path):
+    from stream_clipper.ffmpeg import FfmpegError, ProbeInfo
+
+    with pytest.raises(FfmpegError, match="Nothing to render"):
+        render.render("ffmpeg", tmp_path / "r.mkv", tmp_path / "o.mp4", SINGLE, ClipConfig(),
+                      ProbeInfo(4, 1920, 1080, 1, 30), [], [], "", tmp_path)
+
+
+def test_ffmpeg_missing_is_reported(tmp_path):
+    from stream_clipper.ffmpeg import FfmpegError, ProbeInfo
+
+    with pytest.raises(FfmpegError, match="Could not run"):
+        render.render(str(tmp_path / "nope.exe"), tmp_path / "r.mkv", tmp_path / "o.mp4",
+                      SINGLE, ClipConfig(), ProbeInfo(4, 1920, 1080, 1, 30), [(0, 4)], [],
+                      "", tmp_path)
