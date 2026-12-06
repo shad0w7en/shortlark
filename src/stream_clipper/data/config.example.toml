@@ -90,3 +90,24 @@ dry_run = "auto"           # auto = on only for a development copy; "on" never u
 timezone = "Asia/Calcutta"
 notifications = true
 log_level = "INFO"
+
+[ai_shorts]
+# AI Shorts: local transcription, an AI edit plan, one render, private upload with a publish
+# time. Off by default; when off, replays are handled exactly as before.
+enabled = false
+process_when = "after_stream"  # after_stream (wait until OBS stops streaming and recording) or live
+review_before_upload = false
+gap_hours = 1.0                # hours between publish times (India time)
+window_start = "10:00"
+window_end = "22:00"
+min_lead_minutes = 30          # never publish sooner than this after a Short is ready
+whisper_model = "large-v3-turbo"
+whisper_device = "auto"        # auto, cuda (NVIDIA GPU) or cpu
+language = ""                  # "" = detect; "hi" or "en" to force
+mic_track = 0                  # OBS track with only your mic; 0 = use clip.audio_tracks
+game_track = 0                 # OBS track with only game audio; 0 = none
+quiet_db = -45.0               # quieter than this counts as silence
+silence_seconds = 1.5          # shortest pause that is cut (only when mic AND game are quiet)
+captions = true
+hook = true
+max_attempts = 5

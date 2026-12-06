@@ -125,6 +125,29 @@ class GeneralConfig:
     log_level: str = "INFO"
 
 
+@dataclass
+class AiShortsConfig:
+    """AI Shorts: transcribe locally, AI edit plan, one render, private upload with a
+    publish time. Off by default; when off, replays are handled exactly as before."""
+    enabled: bool = False
+    process_when: str = "after_stream"  # after_stream | live
+    review_before_upload: bool = False
+    gap_hours: float = 1.0
+    window_start: str = "10:00"  # Asia/Kolkata
+    window_end: str = "22:00"
+    min_lead_minutes: int = 30  # a publish time is at least this far ahead
+    whisper_model: str = "large-v3-turbo"
+    whisper_device: str = "auto"  # auto | cuda | cpu
+    language: str = ""  # "" = detect per Short; e.g. "hi" or "en" to force
+    mic_track: int = 0  # OBS track with only your mic; 0 = use clip.audio_tracks
+    game_track: int = 0  # OBS track with only game audio; 0 = none
+    quiet_db: float = -45.0  # audio below this (dBFS) counts as quiet
+    silence_seconds: float = 1.5  # shortest quiet pause that is cut
+    captions: bool = True
+    hook: bool = True
+    max_attempts: int = 5
+
+
 SECTIONS: dict[str, type] = {
     "obs": ObsConfig,
     "paths": PathsConfig,
@@ -132,6 +155,7 @@ SECTIONS: dict[str, type] = {
     "clip": ClipConfig,
     "youtube": YouTubeConfig,
     "general": GeneralConfig,
+    "ai_shorts": AiShortsConfig,
 }
 
 
@@ -143,6 +167,7 @@ class Config:
     clip: ClipConfig = field(default_factory=ClipConfig)
     youtube: YouTubeConfig = field(default_factory=YouTubeConfig)
     general: GeneralConfig = field(default_factory=GeneralConfig)
+    ai_shorts: AiShortsConfig = field(default_factory=AiShortsConfig)
     sources: dict[str, str] = field(default_factory=dict)  # "clip.crf" -> "toml" etc.
     config_file: Path | None = None
 
@@ -437,8 +462,40 @@ def validate(cfg: Config) -> list[str]:
         ZoneInfo(g.timezone)
     except (ZoneInfoNotFoundError, ValueError):
         p.append(f"general.timezone {g.timezone!r} is not a known time zone (try Asia/Kolkata)")
+    p.extend(_validate_ai_shorts(cfg.ai_shorts))
     if g.log_level.upper() not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         p.append("general.log_level must be DEBUG, INFO, WARNING or ERROR")
+    return p
+
+
+def _validate_ai_shorts(a: AiShortsConfig) -> list[str]:
+    p: list[str] = []
+    if a.process_when not in {"after_stream", "live"}:
+        p.append("ai_shorts.process_when must be after_stream or live")
+    if not 0.25 <= a.gap_hours <= 24:
+        p.append("ai_shorts.gap_hours must be between 0.25 and 24")
+    try:
+        start, end = time.fromisoformat(a.window_start), time.fromisoformat(a.window_end)
+        if start >= end:
+            p.append("ai_shorts.window_start must be earlier than window_end")
+    except ValueError:
+        p.append("ai_shorts.window_start and window_end must use HH:MM")
+    if not 15 <= a.min_lead_minutes <= 24 * 60:
+        p.append("ai_shorts.min_lead_minutes must be between 15 and 1440")
+    if not a.whisper_model.strip():
+        p.append("ai_shorts.whisper_model must not be empty")
+    if a.whisper_device not in {"auto", "cuda", "cpu"}:
+        p.append("ai_shorts.whisper_device must be auto, cuda or cpu")
+    if a.mic_track < 0 or a.game_track < 0 or max(a.mic_track, a.game_track) > 6:
+        p.append("ai_shorts.mic_track and game_track are OBS tracks 1-6, or 0 for none")
+    if a.mic_track and a.mic_track == a.game_track:
+        p.append("ai_shorts.mic_track and game_track must be different OBS tracks")
+    if not -90 <= a.quiet_db <= -10:
+        p.append("ai_shorts.quiet_db must be between -90 and -10")
+    if not 0.5 <= a.silence_seconds <= 10:
+        p.append("ai_shorts.silence_seconds must be between 0.5 and 10")
+    if a.max_attempts < 1:
+        p.append("ai_shorts.max_attempts must be at least 1")
     return p
 
 

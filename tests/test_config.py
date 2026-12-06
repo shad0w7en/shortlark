@@ -162,3 +162,48 @@ def test_reserved_env_not_flagged():
 def test_cwd_config_is_found():
     write(Path.cwd() / "config.toml", "[clip]\ncrf = 30\n")
     assert load_config(environ={}).clip.crf == 30
+
+
+def test_ai_shorts_is_off_by_default_and_has_safe_defaults():
+    cfg = load_config()
+    a = cfg.ai_shorts
+    assert a.enabled is False and a.review_before_upload is False
+    assert a.process_when == "after_stream" and a.gap_hours == 1.0
+    assert (a.window_start, a.window_end, a.min_lead_minutes) == ("10:00", "22:00", 30)
+
+
+def test_ai_shorts_settings_load_from_env_and_toml(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text(
+        "[ai_shorts]\nenabled = true\ngap_hours = 1.5\nmic_track = 2\n", encoding="utf-8")
+    monkeypatch.setenv("STREAMCLIPPER_AI_SHORTS_GAME_TRACK", "3")
+    cfg = load_config(tmp_path / "config.toml")
+    assert cfg.ai_shorts.enabled is True and cfg.ai_shorts.gap_hours == 1.5
+    assert (cfg.ai_shorts.mic_track, cfg.ai_shorts.game_track) == (2, 3)
+    assert cfg.sources["ai_shorts.game_track"] == "environment"
+
+
+@pytest.mark.parametrize(("key", "value", "words"), [
+    ("process_when", "sometimes", "process_when"),
+    ("gap_hours", 0.0, "gap_hours"),
+    ("window_start", "23:00", "earlier than"),
+    ("window_end", "late", "HH:MM"),
+    ("min_lead_minutes", 5, "min_lead_minutes"),
+    ("whisper_device", "tpu", "whisper_device"),
+    ("game_track", 9, "OBS tracks"),
+    ("quiet_db", 0.0, "quiet_db"),
+    ("silence_seconds", 0.1, "silence_seconds"),
+])
+def test_ai_shorts_settings_are_checked(key, value, words):
+    from stream_clipper.config import Config, validate
+
+    cfg = Config()
+    setattr(cfg.ai_shorts, key, value)
+    assert any(words in p for p in validate(cfg)), validate(cfg)
+
+
+def test_mic_and_game_must_be_different_tracks():
+    from stream_clipper.config import Config, validate
+
+    cfg = Config()
+    cfg.ai_shorts.mic_track = cfg.ai_shorts.game_track = 2
+    assert any("different" in p for p in validate(cfg))
