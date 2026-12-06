@@ -126,12 +126,8 @@ def test_save_token_is_private(tmp_path):
 
 def test_load_credentials_without_token(tmp_path):
     with pytest.raises(yt.YouTubeError) as ei:
-        yt.load_credentials(
-            tmp_path / "token.json",
-            login_command="shortlark youtube-login --scheduler",
-        )
-    assert ei.value.kind == AUTH and "youtube-login" in str(ei.value)
-    assert "--scheduler" in str(ei.value)
+        yt.load_credentials(tmp_path / "token.json")
+    assert ei.value.kind == AUTH and "shortlark youtube-login" in str(ei.value)
 
 
 def test_youtube_edit_scope_is_requested():
@@ -288,3 +284,17 @@ def test_set_publish_time_sends_private_status_and_keeps_settings():
     assert sent["body"] == {"id": "vid1", "status": {
         "license": "youtube", "embeddable": True, "privacyStatus": "private",
         "publishAt": "2026-12-06T13:00:00Z"}}
+
+
+def test_daily_upload_quota_sent_as_rate_limit_is_a_daily_limit():
+    # What YouTube sent on 2026-12-06 when a project's 100 uploads for the day were used.
+    message = ("Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per "
+               "day' of service 'youtube.googleapis.com' for consumer 'project_number:1'.")
+    err = classify(http_error(429, "rateLimitExceeded", message))
+    assert (err.kind, err.reason) == (LIMIT, "quotaExceeded")
+    assert "uploads for today" in str(err) and "midnight Pacific Time" in str(err)
+
+
+def test_per_minute_rate_limit_stays_temporary():
+    message = "Quota exceeded for quota metric 'Queries' and limit 'Queries per minute'."
+    assert classify(http_error(429, "rateLimitExceeded", message)).kind == TRANSIENT

@@ -165,10 +165,6 @@ def next_pacific_midnight(now: float) -> float:
     ).timestamp()
 
 
-class _StopRun(Exception):
-    """Stop working through jobs; the reason is already logged."""
-
-
 class _Run:
     """State for one scheduler run."""
 
@@ -519,9 +515,12 @@ class _Run:
             if kind == "LIMIT" or _is_youtube_api_limited(exc):
                 self.queue.mark_schedule_failure(video_id, str(exc), self.clock())
                 self.writes_blocked = str(exc)
-                self.result.waits.append(f"YouTube updates: {exc}")
+                self.result.waits.append(
+                    f"YouTube updates: {exc} YouTube's quota for this Google project is used "
+                    "up, so this run stopped. Choose another Google client in Settings and "
+                    "press Run now, or wait until midnight Pacific Time when it resets.")
                 self._log(logging.WARNING, job, "schedule", SOURCE_API,
-                          "YouTube limit reached; no more updates this run. reason=%s", exc)
+                          "YouTube limit reached; ending this run. reason=%s", exc)
                 self.result.failed += 1
                 return
             if kind == "PERMANENT":
@@ -618,6 +617,11 @@ class _Run:
             if self._process(job):
                 self.result.considered += 1
                 worked_since_refresh += 1
+            if self.writes_blocked and self.apply:
+                # Nothing more can be scheduled; end now so Run now (e.g. with another
+                # Google client) isn't blocked for many minutes by caption requests.
+                log.info("step=run Ending the run early: YouTube updates are blocked.")
+                break
         if not self.result.considered:
             print("No Shorts jobs are due; queued retries will be picked up on a later run.")
         self._summary()

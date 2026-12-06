@@ -115,6 +115,13 @@ class UploadQueue:
                 "SELECT * FROM uploads ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
 
+    def title_for(self, video_id: str) -> str | None:
+        """The title a clip was uploaded with, by its YouTube video ID."""
+        with self._lock:
+            row = self._db.execute("SELECT title FROM uploads WHERE video_id=? "
+                                   "ORDER BY id DESC LIMIT 1", (video_id,)).fetchone()
+        return row["title"] if row else None
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._db.execute(
@@ -170,6 +177,17 @@ class UploadQueue:
                 "UPDATE uploads SET status=?, last_error=?, error_kind=?, attempts=attempts+1,"
                 " updated_at=? WHERE id=?", (FAILED, error, kind, time.time(), job_id))
             self._db.commit()
+
+    def make_due(self, kinds: tuple[str, ...], now: float) -> int:
+        """Pending jobs that wait because of one of these error kinds become due now."""
+        marks = ",".join("?" * len(kinds))
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE uploads SET next_attempt_at=?, updated_at=? WHERE status=? "
+                f"AND next_attempt_at>? AND error_kind IN ({marks})",
+                (now, time.time(), PENDING, now, *kinds))
+            self._db.commit()
+            return cur.rowcount
 
     def recover(self) -> int:
         """After a crash, jobs left 'uploading' go back to pending."""

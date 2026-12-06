@@ -327,6 +327,27 @@ def test_quota_and_rate_limits_do_not_count_as_attempts(env):
     assert job["next_attempt_at"] > env.clock() + 3600  # after midnight Pacific
 
 
+def test_youtube_quota_on_update_ends_the_run_so_run_now_can_start_again(env, capsys):
+    client = FakeYouTube([video("a", "2026-12-05T01:00:00Z"),
+                          video("b", "2026-12-05T02:00:00Z"),
+                          video("c", "2026-12-05T03:00:00Z")])
+    client.update_error = YouTubeError("LIMIT", "quotaExceeded", "quota")
+
+    result = env.run(client, apply=True)
+
+    # No more captions or AI titles once nothing can be scheduled this run.
+    assert env.ytdlp.calls == ["a"] and len(env.ai.calls) == 1
+    assert env.queue.get_job("a")["status"] == "ready"
+    assert env.queue.get_job("b") is None or env.queue.get_job("b")["status"] == "queued"
+    assert result.failed == 1
+    assert "Choose another Google client in Settings" in capsys.readouterr().out
+
+    # A new run (e.g. after switching the Google client) tries the saved Short again.
+    client.update_error = None
+    env.run(client, apply=True)
+    assert env.queue.get_job("a")["status"] == "scheduled"
+
+
 def test_permanent_error_goes_straight_to_manual_review(env):
     client = FakeYouTube([video("v")])
     env.ai.results = [GeneratedMetadata("T", "D #a #b #c")]

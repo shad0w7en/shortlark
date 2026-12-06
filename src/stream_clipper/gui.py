@@ -279,7 +279,6 @@ class DashboardApp:
         self.engine = None
         self._starting: threading.Event | None = None
         self._oauth_override = False
-        self._scheduler_oauth_override = False
         self._ui: queue.Queue[Callable[[], None]] = queue.Queue()
         self.status = tk.StringVar(value="Not watching")
         self.queue_status = tk.StringVar(value="Upload queue: checking…")
@@ -290,7 +289,6 @@ class DashboardApp:
         self.replay_dir = tk.StringVar()
         self.ffmpeg = tk.StringVar()
         self.oauth_path = tk.StringVar()
-        self.scheduler_oauth_path = tk.StringVar()
         self.aspect = tk.StringVar(value="9:16")
         self.split = tk.DoubleVar(value=60)
         self.shorts_cutoff = tk.StringVar()
@@ -435,28 +433,6 @@ class DashboardApp:
             wraplength=820,
         ).pack(anchor="w", pady=(4, 12))
 
-        credentials = ttk.LabelFrame(parent, text="Scheduler YouTube API project (optional)",
-                                     padding=12)
-        credentials.pack(fill="x", pady=(0, 10))
-        credentials.columnconfigure(1, weight=1)
-        ttk.Label(credentials, text="Separate Desktop OAuth client JSON").grid(
-            row=0, column=0, sticky="w", padx=(0, 10), pady=5
-        )
-        ttk.Entry(credentials, textvariable=self.scheduler_oauth_path, state="readonly").grid(
-            row=0, column=1, sticky="ew", pady=5
-        )
-        ttk.Button(credentials, text="Choose file…",
-                   command=self._browse_scheduler_oauth).grid(
-            row=0, column=2, padx=(8, 0), pady=5
-        )
-        ttk.Label(
-            credentials,
-            text=("Leave blank to reuse the upload project's YouTube login and quota. "
-                  "When selected, scheduling uses this project's own login and quota; "
-                  "choose the same channel as the upload login."),
-            wraplength=760,
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 4))
-
         settings = ttk.LabelFrame(parent, text="Schedule and AI settings", padding=12)
         settings.pack(fill="x")
         settings.columnconfigure(1, weight=1)
@@ -509,7 +485,7 @@ class DashboardApp:
         ttk.Entry(settings, textvariable=self.shorts_gap_hours, width=12).grid(
             row=9, column=1, sticky="w", pady=5
         )
-        ttk.Label(settings, text="Maximum videos per run (0 = unlimited)").grid(
+        ttk.Label(settings, text="Most Shorts per run (0 = all of them)").grid(
             row=10, column=0, sticky="w", padx=(0, 10), pady=5
         )
         ttk.Entry(settings, textvariable=self.shorts_max_videos, width=12).grid(
@@ -522,8 +498,6 @@ class DashboardApp:
                    command=self.save_settings).pack(side="left", padx=(0, 8))
         ttk.Button(actions, text="Sign in to YouTube",
                    command=self.youtube_login).pack(side="left", padx=8)
-        ttk.Button(actions, text="Sign in to scheduler project",
-                   command=self.youtube_scheduler_login).pack(side="left", padx=8)
         ttk.Button(actions, text="View job history",
                    command=self.show_shorts_history).pack(side="left", padx=8)
         self.preview_schedule_button = ttk.Button(
@@ -557,7 +531,6 @@ class DashboardApp:
         )
         secret = cfg.client_secret_path()
         self.oauth_path.set(str(secret) if secret.is_file() else "")
-        self.scheduler_oauth_path.set(form.scheduler_oauth_path)
 
     def _draw_preview(self) -> None:
         canvas = self.preview
@@ -594,7 +567,6 @@ class DashboardApp:
             shorts_gap_hours=self.shorts_gap_hours.get(),
             ai_provider=self.ai_provider.get(), ai_model=self.ai_model.get(),
             ai_api_key=self.ai_api_key.get(),
-            scheduler_oauth_path=self.scheduler_oauth_path.get(),
         )
 
     def save_settings(self, show_message: bool = True) -> Config | None:
@@ -603,9 +575,7 @@ class DashboardApp:
         try:
             form = self._form()
             cfg = app_actions.config_from_form(self._cfg(), form)
-            updates = app_actions.settings_env_updates(
-                cfg, form, self._oauth_override, self._scheduler_oauth_override,
-            )
+            updates = app_actions.settings_env_updates(cfg, form, self._oauth_override)
             write_env(updates)
             self.password.set("")
             self.ai_api_key.set("")
@@ -719,31 +689,6 @@ class DashboardApp:
                             "app-data folder. It is not included in the release ZIP.")
         except (ClientSecretError, OSError) as exc:
             self._show_error("Could not use that OAuth file", str(exc))
-
-    def _browse_scheduler_oauth(self) -> None:
-        from tkinter import filedialog
-
-        from stream_clipper.youtube import ClientSecretError
-
-        path = filedialog.askopenfilename(
-            parent=self.root, title="Choose the separate scheduler Google Desktop OAuth JSON",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        source = Path(path)
-        target = paths.default_scheduler_client_secret()
-        try:
-            app_actions.import_client_secret(source, target)
-            self.scheduler_oauth_path.set(str(target))
-            self._scheduler_oauth_override = True
-            self._show_info(
-                "Scheduler OAuth client ready",
-                "A private copy was saved to your Windows app-data folder. It is not "
-                "included in the release ZIP.",
-            )
-        except (ClientSecretError, OSError) as exc:
-            self._show_error("Could not use that scheduler OAuth file", str(exc))
 
     def _show_info(self, title: str, text: str) -> None:
         from tkinter import messagebox
@@ -883,42 +828,6 @@ class DashboardApp:
                 self._ui.put(lambda error=str(exc): self._show_error(
                     "YouTube login did not finish", error
                 ))
-        self._background(work)
-
-    def youtube_scheduler_login(self) -> None:
-        from stream_clipper.youtube import ClientSecretError, YouTubeError
-
-        cfg = self.save_settings(show_message=False)
-        if cfg is None:
-            return
-        if not cfg.scheduler_uses_separate_project:
-            self._show_error(
-                "Scheduler project not configured",
-                "Choose a Desktop OAuth JSON from a separate Google Cloud project first. "
-                "Without it, the scheduler uses the upload project's YouTube login.",
-            )
-            return
-
-        def work() -> None:
-            cfg = self._cfg()
-            if cfg is None:
-                return
-            try:
-                text, channel = app_actions.youtube_login(cfg, scheduler=True)
-                self._show_text(
-                    "Scheduler YouTube login complete",
-                    text + f"\nSelected channel: {channel['title']}",
-                )
-            except (ClientSecretError, YouTubeError, OSError, ValueError) as exc:
-                self._ui.put(lambda error=str(exc): self._show_error(
-                    "Scheduler YouTube login did not finish", error
-                ))
-            except Exception as exc:
-                log.exception("Unexpected scheduler YouTube login failure")
-                self._ui.put(lambda error=str(exc): self._show_error(
-                    "Scheduler YouTube login did not finish", error
-                ))
-
         self._background(work)
 
     def install_ffmpeg(self) -> None:

@@ -7,9 +7,14 @@ ends or crashes, so a stale lock never blocks the next run.
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+_sleep = time.sleep
+TRIES = 3            # the window checks the lock for an instant; don't fail on that
+TRY_GAP_SECONDS = 0.1
 
 
 class AlreadyRunning(Exception):
@@ -17,23 +22,39 @@ class AlreadyRunning(Exception):
 
 
 @contextmanager
-def single_instance(path: Path) -> Iterator[None]:
+def single_instance(path: Path, wait: Callable[[float], None] | None = None,
+                    tries: int = TRIES) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+b")  # noqa: SIM115 - held open for the lock's lifetime
     try:
-        try:
-            _lock(handle)
-        except OSError:
+        for attempt in range(tries):
+            try:
+                _lock(handle)
+                break
+            except OSError:
+                if attempt + 1 < tries:
+                    (wait or _sleep)(TRY_GAP_SECONDS)
+        else:
             raise AlreadyRunning(
                 "The Shorts scheduler is already running (in the app or the daily task). "
-                "Nothing was changed; try again when it has finished."
-            ) from None
+                "Nothing was changed. Wait for it to finish, then press Run now again. If "
+                "YouTube's quota ran out, it ends on its own within about a minute."
+            )
         try:
             yield
         finally:
             _unlock(handle)
     finally:
         handle.close()
+
+
+def is_running(path: Path) -> bool:
+    """Whether a run holds the lock right now. Checks for an instant only."""
+    try:
+        with single_instance(path, tries=1):
+            return False
+    except AlreadyRunning:
+        return True
 
 
 if sys.platform == "win32":

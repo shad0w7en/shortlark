@@ -29,6 +29,39 @@ versions follow SemVer.
 - A copy of Shortlark run from source no longer takes over a daily task that runs the
   installed `Shortlark.exe`.
 
+## [1.4.0] - 2026-12-06
+
+### Added
+- **Today** card on the Dashboard: uploads left today (Shortlark's own count, as YouTube
+  doesn't tell apps), clips waiting to upload, unlisted Shorts not scheduled yet (and any
+  needing review) and how many are scheduled.
+- **Your Shorts** also says which Short a scheduling run is working on and its step
+  (getting captions, writing the title, setting the time), for runs from the window or
+  the daily task.
+- **Try uploads now** when uploads are paused, for example after phone-verifying the
+  channel. Signing in again does the same. If YouTube still says no, they pause again.
+
+### Changed
+- One Google sign-in for uploads and scheduling. The separate scheduling client and its
+  **Sign in for scheduling** button are gone; an old setting for it is ignored (its files
+  are left alone). YouTube's developer policies allow one Google project per app.
+- **Most Shorts per run** now defaults to all of them (0). A number you set is kept.
+- Each waiting Short says that uploads are paused, until when and why.
+
+### Fixed
+- When a Google project's 100 uploads for the day were used up, YouTube's reply looked like
+  a short-lived error, so Shortlark kept retrying and used up each clip's 10 attempts. Now
+  uploads pause until midnight Pacific Time without using attempts.
+
+## [1.3.1] - 2026-12-06
+
+### Fixed
+- When YouTube's quota runs out while scheduling Shorts, the run now ends straight away
+  instead of fetching captions and titles for every other Short first. **Run now** used to
+  say "already running" for many minutes, even after switching to another Google client;
+  now it can start again within about a minute. The "already running" message also says
+  what to do.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

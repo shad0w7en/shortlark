@@ -6,6 +6,7 @@ import argparse
 import signal
 import sys
 import threading
+import time
 from dataclasses import fields
 from pathlib import Path
 
@@ -116,25 +117,6 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
     from stream_clipper.youtube import ClientSecretError, YouTubeError, login
 
     cfg = _load(args)
-    if args.scheduler:
-        if not cfg.scheduler_uses_separate_project:
-            print(
-                "A separate scheduler OAuth client is not configured. Set "
-                "youtube.scheduler_client_secret_file or "
-                "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE first."
-            )
-            return 1
-        try:
-            login(
-                cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
-                cfg.youtube.expected_channel, open_browser=not args.no_browser,
-                role="Shorts scheduling",
-            )
-        except (ClientSecretError, YouTubeError) as exc:
-            print(exc)
-            return 1
-        return 0
-
     try:
         login(cfg.client_secret_path(), cfg.token_path(), cfg.youtube.expected_channel,
               open_browser=not args.no_browser)
@@ -142,12 +124,11 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
         print(exc)
         return 1
     from stream_clipper.queue_db import UploadQueue
-    from stream_clipper.uploader import KEY_AUTH_PAUSED
+    from stream_clipper.uploader import resume_paused_uploads
 
     q = UploadQueue(paths.queue_db())
-    if q.get_state(KEY_AUTH_PAUSED):
-        q.set_state(KEY_AUTH_PAUSED, None)
-        print("Uploads that were waiting for login will resume.")
+    if resume_paused_uploads(q, time.time()):
+        print("Paused uploads will be tried again now.")
     q.close()
     return 0
 
@@ -201,12 +182,11 @@ def cmd_queue(args: argparse.Namespace) -> int:
             c = q.counts()
             print(f"\n{c['pending']} pending, {c['done']} done, {c['failed']} failed")
         elif args.action == "retry":
-            from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+            from stream_clipper.uploader import resume_paused_uploads
 
             n = q.retry(args.id)
             if args.now:
-                q.set_state(KEY_LIMIT_UNTIL, None)
-                q.set_state(KEY_AUTH_PAUSED, None)
+                resume_paused_uploads(q, time.time())
             print(f"{n} job(s) will be retried.")
         elif args.action == "add":
             from datetime import datetime
@@ -301,10 +281,6 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_sources)
     yl = sub.add_parser("youtube-login", help="log in and choose the channel")
     yl.add_argument("--no-browser", action="store_true", help="print the URL instead")
-    yl.add_argument(
-        "--scheduler", action="store_true",
-        help="log in with the separate Shorts scheduler OAuth project",
-    )
     yl.set_defaults(func=cmd_youtube_login)
 
     ss = sub.add_parser(

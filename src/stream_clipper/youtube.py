@@ -48,6 +48,7 @@ AUTH_REASONS = {"authError", "invalidCredentials", "insufficientPermissions",
 TRANSIENT_REASONS = {"backendError", "internalError", "rateLimitExceeded",
                      "userRateLimitExceeded", "serviceUnavailable", "processingFailure"}
 
+LOGIN_COMMAND = "shortlark youtube-login"
 TESTING_MODE_HELP = (
     "Google refused to refresh your YouTube login (invalid_grant). The usual cause is an OAuth "
     "consent screen left in 'Testing' mode, where logins expire after 7 days. Fix it once in "
@@ -146,34 +147,27 @@ def token_meta(path: Path) -> dict[str, Any]:
         return {}
 
 
-def load_credentials(
-    token_path: Path,
-    refresh: bool = True,
-    login_command: str = "shortlark youtube-login",
-) -> Any:
+def load_credentials(token_path: Path, refresh: bool = True) -> Any:
     """Load saved credentials, refreshing if needed. Raises YouTubeError(AUTH)."""
     from google.auth.exceptions import RefreshError, TransportError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     if not token_path.is_file():
-        raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {login_command}")
+        raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {LOGIN_COMMAND}")
     try:
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     except (ValueError, json.JSONDecodeError):
         raise YouTubeError(AUTH, "badToken", "The saved YouTube login is unreadable. Run:  "
-                           f"{login_command}") from None
+                           f"{LOGIN_COMMAND}") from None
     if refresh and (not creds.valid) and creds.refresh_token:
         try:
             creds.refresh(Request())
         except RefreshError as exc:
             if "invalid_grant" in str(exc):
-                help_text = TESTING_MODE_HELP.replace(
-                    "shortlark youtube-login", login_command
-                )
-                raise YouTubeError(AUTH, "invalid_grant", help_text) from None
+                raise YouTubeError(AUTH, "invalid_grant", TESTING_MODE_HELP) from None
             raise YouTubeError(AUTH, "refresh", f"YouTube login could not be refreshed: {exc}. "
-                               f"Run:  {login_command}") from None
+                               f"Run:  {LOGIN_COMMAND}") from None
         except TransportError as exc:
             raise YouTubeError(TRANSIENT, "network",
                                f"No connection to Google: {exc}") from None
@@ -181,12 +175,12 @@ def load_credentials(
         save_token(creds, token_path, meta or None)
     if not creds.valid and not creds.refresh_token:
         raise YouTubeError(AUTH, "expired", "YouTube login expired. Run:  "
-                           f"{login_command}")
+                           f"{LOGIN_COMMAND}")
     return creds
 
 
 def login(client_secret: Path, token_path: Path, expected_channel: str = "",
-          open_browser: bool = True, role: str = "Uploads") -> dict[str, str]:
+          open_browser: bool = True) -> dict[str, str]:
     """Run the browser login with the account/brand-account chooser, save the token
     (chmod 600) and return the chosen channel."""
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -210,7 +204,8 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
     channel = client.channel()
     extra["channel_id"], extra["channel_title"] = channel["id"], channel["title"]
     save_token(creds, token_path, extra)
-    print(f"Logged in. {role} will use channel: {channel['title']} ({channel['id']})")
+    print("Logged in. Uploads and scheduling will use channel: "
+          f"{channel['title']} ({channel['id']})")
     print(f"Login saved to {token_path} (readable only by you).")
     if expected_channel and channel["title"].strip().lower() != expected_channel.strip().lower():
         print(f"WARNING: expected channel '{expected_channel}' but you picked "
@@ -234,17 +229,37 @@ class UploadResult:
     status: dict[str, Any] | None = None  # the video's status as YouTube returned it
 
 
+def project_key(client_id: str) -> str:
+    """How the local quota meter tells Google projects apart (no secret is stored)."""
+    return sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
+
+
+def quota_usage_today(token_path: Path, now: float) -> YouTubeQuotaUsage | None:
+    """This app's own count of today's YouTube use for the signed-in project, or None
+    before sign-in. YouTube does not tell apps how much quota is left."""
+    try:
+        client_id = json.loads(token_path.read_text(encoding="utf-8")).get("client_id")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not client_id:
+        return None
+    from stream_clipper.youtube_quota import PACIFIC
+
+    meter = YouTubeQuotaMeter(queue_db(), project_key(client_id),
+                              clock=lambda: datetime.fromtimestamp(now, PACIFIC))
+    return meter.snapshot()
+
+
 class YouTubeClient:
     def __init__(self, creds: Any):
         from googleapiclient.discovery import build
 
         self._yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
         self._creds = creds
-        client_id = getattr(creds, "client_id", "") or ""
-        project_key = sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
         self._project_quota_exceeded = False
         try:
-            self._quota_meter = YouTubeQuotaMeter(queue_db(), project_key)
+            self._quota_meter = YouTubeQuotaMeter(
+                queue_db(), project_key(getattr(creds, "client_id", "") or ""))
         except (OSError, sqlite3.Error) as exc:
             self._quota_meter = None
             log.warning("Could not initialize YouTube API quota tracking: %s", exc)
@@ -480,6 +495,11 @@ def classify(exc: BaseException) -> YouTubeError:
     if name in ("HttpError", "ResumableUploadError"):
         status, reason, message = _http_reason(exc)
         msg = f"YouTube said {status} {reason}: {message}".strip()
+        if reason == "rateLimitExceeded" and "Video Uploads per day" in message:
+            # The project's daily videos.insert allowance; it only resets at midnight PT.
+            return YouTubeError(LIMIT, "quotaExceeded", (
+                "This Google project's uploads for today are used up. Uploads resume "
+                "automatically after midnight Pacific Time."))
         if reason in LIMIT_REASONS:
             if reason == "uploadLimitExceeded":
                 msg = ("YouTube's daily upload limit for this channel is reached. Uploads will "

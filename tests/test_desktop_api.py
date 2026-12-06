@@ -67,7 +67,7 @@ def test_dashboard_summarises_queue_sign_in_and_automation():
     data = make_api().dashboard()
 
     assert data["headline"] == "1 Short needs your review."
-    assert data["scheduled"] == {"count": 2, "until": data["upcoming"][-1]["when"]}
+    assert data["today"]["scheduled"] == 2 and len(data["upcoming"]) == 2
     assert data["automation"] == {"enabled": False, "time": "09:00"}
     assert data["youtube"] == {"ok": False, "text": "Not signed in"}
 
@@ -353,9 +353,104 @@ def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
     q.close()
     now = make_api().clips()["now"]
     assert len(now) == 1 and now[0]["level"] == "warn"
-    assert now[0]["text"].startswith("Uploads are paused by a YouTube limit until ")
+    assert now[0]["text"].startswith("Uploads are paused until ")
 
     q = UploadQueue(paths.queue_db())
     q.set_state(KEY_AUTH_PAUSED, "1")
     q.close()
-    assert "Sign in for uploads" in make_api().clips()["now"][0]["text"]
+    assert "Sign in to YouTube" in make_api().clips()["now"][0]["text"]
+
+
+def test_waiting_shorts_say_uploads_are_paused_and_why_and_can_be_tried_now():
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    q.mark_retry(q.add("a.mp4", "Clip A"), NOW + 3600, "limit", "LIMIT", count_attempt=False)
+    q.add("b.mp4", "Clip B")
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.set_state(KEY_LIMIT_REASON, "uploadLimitExceeded")
+    q.close()
+    api = make_api()
+
+    c = api.clips()
+    assert len(c["now"]) == 1 and c["now"][0]["action"] == "resume_uploads"
+    assert "daily upload limit for this channel" in c["now"][0]["text"]
+    steps = {i["title"]: (i["step"], i["level"]) for i in c["items"]}
+    assert steps["Clip B"][0].startswith("Waiting: uploads are paused until ")
+    assert steps["Clip A"] == steps["Clip B"] and steps["Clip B"][1] == "warn"
+
+    assert api.resume_uploads()["ok"] is True
+    c = api.clips()
+    assert c["now"] == []
+    assert {i["step"] for i in c["items"]} == {"Waiting to upload"}
+    assert api.resume_uploads()["ok"] is False      # nothing to resume
+
+
+def test_project_quota_pause_says_when_it_resets():
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.set_state(KEY_LIMIT_REASON, "quotaExceeded")
+    q.close()
+    assert "Google project's uploads for today are used up" in make_api().clips()["now"][0]["text"]
+
+
+def test_today_shows_uploads_left_and_where_every_short_is():
+    import json
+    from datetime import datetime
+
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+    from stream_clipper.youtube import project_key
+    from stream_clipper.youtube_quota import PACIFIC, YouTubeQuotaMeter
+
+    fill_queue()                     # 2 coming up, 1 already public, 1 review, 1 unlisted
+    q = UploadQueue(paths.queue_db())
+    q.add("a.mp4", "A")
+    q.add("b.mp4", "B")
+    q.close()
+    api = make_api()
+    assert api.dashboard()["today"]["uploads_left"] is None     # not signed in yet
+
+    paths.default_token_file().write_text(json.dumps({"client_id": "abc"}), encoding="utf-8")
+    meter = YouTubeQuotaMeter(paths.queue_db(), project_key("abc"),
+                              clock=lambda: datetime.fromtimestamp(NOW, PACIFIC))
+    for _ in range(3):
+        meter.record("videos.insert", 0)
+
+    today = api.dashboard()["today"]
+    assert today["uploads_left"] == 97 and today["uploads_limit"] == 100
+    assert today["resets"]
+    assert (today["waiting_upload"], today["unlisted"], today["review"],
+            today["scheduled"]) == (2, 1, 1, 2)
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.set_state(KEY_LIMIT_REASON, "quotaExceeded")    # YouTube said none are left
+    q.close()
+    assert api.dashboard()["today"]["uploads_left"] == 0
+
+
+def test_working_on_now_names_the_short_being_scheduled_and_its_step():
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.run_lock import single_instance
+
+    fill_queue()
+    q = UploadQueue(paths.queue_db())
+    q.mark_done(q.add("n.mp4", "Funny moment"), "new", "unlisted")
+    q.close()
+    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
+        store.event("new", "processing_started", "", NOW - 5)
+
+    assert not [n for n in make_api().clips()["now"] if n["text"].startswith("Scheduling")]
+    with single_instance(paths.shorts_scheduler_lock()):        # a run is going
+        c = make_api().clips()
+        assert {"text": "Scheduling “Funny moment”: getting captions",
+                "level": "busy"} in c["now"]
+        assert c["busy"] is True
+        with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
+            store.event("new", "transcript_saved", "", NOW - 1)
+        assert "writing the title" in make_api().clips()["now"][0]["text"]

@@ -273,3 +273,30 @@ def test_background_run_needs_no_console(monkeypatch):
     assert background.run_daily_shorts() == 3
     assert gui.gui_main(["--run-shorts"]) == 3
     assert seen == [["schedule-shorts", "--apply"]] * 2
+
+
+def test_a_running_scheduler_can_be_seen_without_blocking_it(tmp_path):
+    from stream_clipper.run_lock import is_running
+
+    lock = tmp_path / "s.lock"
+    assert is_running(lock) is False
+    with single_instance(lock):
+        assert is_running(lock) is True
+    assert is_running(lock) is False
+    with single_instance(lock):            # the check itself never kept the lock
+        pass
+
+
+def test_a_new_run_waits_a_moment_for_a_status_check_instead_of_failing(tmp_path):
+    lock = tmp_path / "s.lock"
+    check = single_instance(lock)
+    check.__enter__()                       # the window is looking at the lock
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        check.__exit__(None, None, None)    # ...and lets go a moment later
+
+    with single_instance(lock, wait=wait):
+        pass
+    assert waits == [0.1]

@@ -256,9 +256,3 @@ def visible_fraction(box: Box | None, canvas_w: float, canvas_h: float) -> float
         return 0.0
     clipped = box.intersect(Box(0, 0, canvas_w, canvas_h))
     return 0.0 if clipped is None else clipped.area / (canvas_w * canvas_h)
-
-
-def clamp_to_canvas(box: Box | None, canvas_w: float, canvas_h: float) -> Box | None:
-    if box is None:
-        return None
-    return box.intersect(Box(0, 0, canvas_w, canvas_h))

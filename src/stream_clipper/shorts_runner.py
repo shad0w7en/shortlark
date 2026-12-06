@@ -20,11 +20,6 @@ log = get_logger("shorts_runner")
 QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
 
 
-def scheduler_login_command(cfg: Config) -> str:
-    return ("shortlark youtube-login --scheduler"
-            if cfg.scheduler_uses_separate_project else "shortlark youtube-login")
-
-
 def run_scheduler(
     cfg: Config,
     apply: bool,
@@ -58,9 +53,7 @@ def _run(cfg: Config, apply: bool, max_videos: int | None, notifier: Notifier,
     job_queue = None
     log.info("step=run Shorts scheduler started (%s).", "apply" if apply else "preview")
     try:
-        client = youtube.YouTubeClient(youtube.load_credentials(
-            cfg.scheduler_token_path(), login_command=scheduler_login_command(cfg),
-        ))
+        client = youtube.YouTubeClient(youtube.load_credentials(cfg.token_path()))
         job_queue = ShortsSchedulerQueue(paths.shorts_scheduler_db())
         result = shorts_scheduler.run_schedule_job(
             cfg.youtube, client, job_queue=job_queue, apply=apply, max_videos=max_videos,

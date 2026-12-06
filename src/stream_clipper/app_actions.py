@@ -83,7 +83,6 @@ class SettingsForm:
     ai_provider: str = ""
     ai_model: str = ""
     ai_api_key: str = ""
-    scheduler_oauth_path: str = ""
     # AI Shorts. None = not on this form (the tray dashboard): keep the saved value.
     ai_shorts_enabled: bool | None = None
     ai_shorts_live: bool | None = None    # process during the stream instead of after it
@@ -116,7 +115,6 @@ def form_from_config(cfg: Config) -> SettingsForm:
         shorts_gap_hours=str(cfg.youtube.shorts_gap_hours),
         ai_provider=cfg.youtube.ai_provider,
         ai_model=cfg.youtube.ai_model,
-        scheduler_oauth_path=cfg.youtube.scheduler_client_secret_file,
         ai_shorts_enabled=cfg.ai_shorts.enabled,
         ai_shorts_live=cfg.ai_shorts.process_when == "live",
         ai_shorts_review=cfg.ai_shorts.review_before_upload,
@@ -157,7 +155,6 @@ def config_from_form(cfg: Config, form: SettingsForm) -> Config:
     cfg.youtube.shorts_window_end = form.shorts_window_end.strip()
     cfg.youtube.ai_provider = form.ai_provider.strip()
     cfg.youtube.ai_model = form.ai_model.strip()
-    cfg.youtube.scheduler_client_secret_file = form.scheduler_oauth_path.strip()
     if form.ai_api_key.strip():
         cfg.youtube.ai_api_key = form.ai_api_key.strip()
     _apply_ai_shorts(cfg, form)
@@ -199,8 +196,8 @@ def _apply_ai_shorts(cfg: Config, form: SettingsForm) -> None:
         a.hook = bool(form.ai_shorts_hook)
 
 
-def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool = False,
-                         scheduler_oauth_override: bool = False) -> dict[str, str]:
+def settings_env_updates(cfg: Config, form: SettingsForm,
+                         oauth_override: bool = False) -> dict[str, str]:
     """The .env lines to write for a validated config. Blank secrets keep the saved ones."""
     updates = {
         "STREAMCLIPPER_OBS_HOST": cfg.obs.host,
@@ -230,9 +227,6 @@ def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool =
     if oauth_override:
         updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
             str(paths.default_client_secret())
-    if scheduler_oauth_override:
-        updates["STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE"] = \
-            str(paths.default_scheduler_client_secret())
     if form.password:
         updates["STREAMCLIPPER_OBS_PASSWORD"] = form.password
     if form.ai_api_key.strip():
@@ -279,21 +273,15 @@ def doctor_report(cfg: Config) -> str:
     return buf.getvalue()
 
 
-def youtube_login(cfg: Config, scheduler: bool = False) -> tuple[str, dict[str, Any]]:
-    """Browser sign-in for uploads, or for the separate scheduler project.
+def youtube_login(cfg: Config) -> tuple[str, dict[str, Any]]:
+    """Browser sign-in, used for uploads and scheduling.
     Returns the printed guidance and the chosen channel; raises on failure."""
     from stream_clipper.youtube import login
 
     buf = io.StringIO()
     with redirect_stdout(buf):
-        if scheduler:
-            channel = login(
-                cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
-                cfg.youtube.expected_channel, role="Shorts scheduling",
-            )
-        else:
-            channel = login(cfg.client_secret_path(), cfg.token_path(),
-                            cfg.youtube.expected_channel)
+        channel = login(cfg.client_secret_path(), cfg.token_path(),
+                        cfg.youtube.expected_channel)
     return buf.getvalue(), channel
 
 
