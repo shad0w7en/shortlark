@@ -72,3 +72,11 @@ def test_measure_reads_voice_and_game_tracks(tmp_path):
     assert not any(lv.quiet(i, -45) for i in range(8))   # game still loud: never quiet
     only_voice = al.measure(ffmpeg, src, 2, voice_tracks=[1])
     assert only_voice.game is None and only_voice.quiet(7, -45)
+
+
+def test_same_sound_on_mic_and_game_tracks_is_noticed():
+    """OBS sends every source to every track by default, so both tracks hold the full mix."""
+    assert al.Levels(0.25, [-20.0, -50.0], [-20.0, -50.0]).same_sound
+    assert not al.Levels(0.25, [-20.0, -50.0], [-20.0, -30.0]).same_sound
+    assert not al.Levels(0.25, [-20.0, -50.0]).same_sound
+    assert not al.Levels(0.25, [], []).same_sound

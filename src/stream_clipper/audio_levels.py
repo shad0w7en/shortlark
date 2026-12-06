@@ -29,6 +29,12 @@ class Levels:
     def duration(self) -> float:
         return len(self.voice) * self.window
 
+    @property
+    def same_sound(self) -> bool:
+        """True when the 'game' track is the same sound as the voice: in OBS every source
+        still goes to every track, so there is no mic-only track."""
+        return bool(self.voice) and self.game == self.voice
+
     def quiet(self, i: int, quiet_db: float) -> bool:
         voice = self.voice[i] if i < len(self.voice) else FLOOR_DB
         if voice >= quiet_db:

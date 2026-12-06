@@ -503,3 +503,22 @@ def test_paused_reason_is_shown_on_the_job(rig):
     for _ in range(4):
         worker.process_one()
     assert rig.jobs.get(job_id)["last_error"] == "YouTube uploads are turned off."
+
+
+@needs_ffmpeg
+def test_mic_and_game_tracks_with_the_same_sound_get_a_plain_note(rig, monkeypatch):
+    from stream_clipper.audio_levels import Levels
+
+    rig.cfg.ai_shorts.mic_track, rig.cfg.ai_shorts.game_track = 2, 3
+    monkeypatch.setattr(ai_pipeline.audio_levels, "measure",
+                        lambda *a, **k: Levels(0.25, [-20.0] * 8, [-20.0] * 8))
+    first, _ = rig.add_replay()
+    second, _ = rig.add_replay("Replay 2026-12-06 14-00-00.mkv")
+    run_all(rig.build(), rig.clock)
+    for job_id in (first, second):
+        assert rig.jobs.get(job_id)["status"] == ai_jobs.DONE        # still carries on
+        notes = [e["details"] for e in rig.jobs.events(job_id) if e["event"] == "note"]
+        assert any("tracks 2 and 3 have the same sound" in n
+                   and "Advanced Audio Properties" in n for n in notes)
+    told = [m for m in rig.notifier.sent if m[0] == "Check your OBS audio tracks"]
+    assert len(told) == 1                          # once per run, not once per Short

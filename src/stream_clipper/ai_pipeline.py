@@ -154,6 +154,7 @@ class AiShortsWorker:
         self._ai: Any = None
         self._youtube: Any = None
         self._nvenc: bool | None = None
+        self._told_same_tracks = False  # one notification per run, not per Short
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -281,6 +282,16 @@ class AiShortsWorker:
         voice = [a.mic_track] if a.mic_track else self.cfg.clip.audio_tracks
         levels = audio_levels.measure(self.ffmpeg, replay, info.audio_streams, voice,
                                       a.game_track)
+        if a.mic_track and levels.same_sound:
+            note = (f"OBS tracks {a.mic_track} and {a.game_track} have the same sound, so "
+                    "pauses are only cut when everything is quiet. To fix it: in OBS open "
+                    "Edit > Advanced Audio Properties and tick only your mic on track "
+                    f"{a.mic_track} and only game or desktop audio on track {a.game_track}.")
+            self._event(job, "transcribe", "note", note)
+            self._log("warning", job, "transcribe", "levels", note)
+            if not self._told_same_tracks:
+                self._told_same_tracks = True
+                self.notifier.notify("Check your OBS audio tracks", note)
         if self._transcriber is None:
             self._transcriber = self.transcriber_factory(self.live)
         text = transcribe.transcribe_file(self._transcriber, self.ffmpeg, replay, voice,
