@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-06
+
 ### Fixed
 - When YouTube's quota runs out while scheduling Shorts, the run now ends straight away
   instead of fetching captions and titles for every other Short first. **Run now** used to
