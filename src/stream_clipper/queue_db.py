@@ -170,6 +170,17 @@ class UploadQueue:
                 " updated_at=? WHERE id=?", (FAILED, error, kind, time.time(), job_id))
             self._db.commit()
 
+    def make_due(self, kinds: tuple[str, ...], now: float) -> int:
+        """Pending jobs that wait because of one of these error kinds become due now."""
+        marks = ",".join("?" * len(kinds))
+        with self._lock:
+            cur = self._db.execute(
+                f"UPDATE uploads SET next_attempt_at=?, updated_at=? WHERE status=? "
+                f"AND next_attempt_at>? AND error_kind IN ({marks})",
+                (now, time.time(), PENDING, now, *kinds))
+            self._db.commit()
+            return cur.rowcount
+
     def recover(self) -> int:
         """After a crash, jobs left 'uploading' go back to pending."""
         with self._lock:

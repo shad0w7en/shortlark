@@ -129,7 +129,9 @@ function clipsCard(c) {
       h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
     h("div", { class: "now" }, c.now.length
       ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
-          n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text)))
+          n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
+          n.action === "resume_uploads" ? h("button", { onclick: async () => {
+            const r = await api.resume_uploads(); toast(r.message); fill(await api.clips()); } }, "Try uploads now") : null))
       : h("p", { class: "muted" }, "Nothing happening right now. Press your OBS Save Replay hotkey to make a Short.")),
     c.items.length ? h("div", { class: "list" }, c.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),

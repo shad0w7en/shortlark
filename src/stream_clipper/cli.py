@@ -6,6 +6,7 @@ import argparse
 import signal
 import sys
 import threading
+import time
 from dataclasses import fields
 from pathlib import Path
 
@@ -123,12 +124,11 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
         print(exc)
         return 1
     from stream_clipper.queue_db import UploadQueue
-    from stream_clipper.uploader import KEY_AUTH_PAUSED
+    from stream_clipper.uploader import resume_paused_uploads
 
     q = UploadQueue(paths.queue_db())
-    if q.get_state(KEY_AUTH_PAUSED):
-        q.set_state(KEY_AUTH_PAUSED, None)
-        print("Uploads that were waiting for login will resume.")
+    if resume_paused_uploads(q, time.time()):
+        print("Paused uploads will be tried again now.")
     q.close()
     return 0
 
@@ -182,12 +182,11 @@ def cmd_queue(args: argparse.Namespace) -> int:
             c = q.counts()
             print(f"\n{c['pending']} pending, {c['done']} done, {c['failed']} failed")
         elif args.action == "retry":
-            from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+            from stream_clipper.uploader import resume_paused_uploads
 
             n = q.retry(args.id)
             if args.now:
-                q.set_state(KEY_LIMIT_UNTIL, None)
-                q.set_state(KEY_AUTH_PAUSED, None)
+                resume_paused_uploads(q, time.time())
             print(f"{n} job(s) will be retried.")
         elif args.action == "add":
             from datetime import datetime

@@ -276,3 +276,21 @@ def test_setup_wizard_writes_env(monkeypatch, tmp_path, capsys):
     assert env["STREAMCLIPPER_PATHS_REPLAY_DIR"] == ""
     assert paths.default_client_secret().is_file()
     assert paths.default_config_file().is_file()
+
+
+def test_signing_in_again_lifts_an_upload_pause(monkeypatch, capsys):
+    from stream_clipper import youtube
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_LIMIT_UNTIL, "9999999999")
+    q.close()
+    monkeypatch.setattr(youtube, "login", lambda *args, **kwargs: None)
+
+    assert cli.main(["youtube-login", "--no-browser"]) == 0
+
+    q = UploadQueue(paths.queue_db())
+    assert q.get_state(KEY_LIMIT_UNTIL) is None
+    q.close()
+    assert "tried again now" in capsys.readouterr().out

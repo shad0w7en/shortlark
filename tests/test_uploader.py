@@ -209,3 +209,27 @@ def test_upload_progress_is_cleared_when_the_upload_fails(tmp_path):
     w, q, *_ = setup(tmp_path, [http_error(500, "backendError")])
     assert w.process_one() == "retry"
     assert q.get_state(KEY_UPLOAD_PROGRESS) is None
+
+
+def test_resume_lifts_a_limit_pause_and_tries_the_waiting_clip_at_once(tmp_path):
+    from stream_clipper.uploader import resume_paused_uploads
+
+    w, q, jid, _f, clock, _clip, _t = setup(
+        tmp_path, [http_error(400, "uploadLimitExceeded"), UploadResult("v", "private")])
+    assert w.process_one() == "retry"
+    assert w.process_one() == "paused"
+
+    assert resume_paused_uploads(q, clock()) is True
+    assert w.process_one() == "done"            # if YouTube still refused, it pauses again
+    assert q.get(jid).attempts == 0
+    assert resume_paused_uploads(q, clock()) is False   # nothing was paused
+
+
+def test_resume_also_lifts_a_sign_in_pause(tmp_path):
+    from stream_clipper.uploader import resume_paused_uploads
+
+    w, q, _jid, _f, clock, _clip, _t = setup(
+        tmp_path, [http_error(401, "authError"), UploadResult("v", "private")])
+    assert w.process_one() == "retry"
+    assert resume_paused_uploads(q, clock()) is True
+    assert w.process_one() == "done"

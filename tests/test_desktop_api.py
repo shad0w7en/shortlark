@@ -353,9 +353,46 @@ def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
     q.close()
     now = make_api().clips()["now"]
     assert len(now) == 1 and now[0]["level"] == "warn"
-    assert now[0]["text"].startswith("Uploads are paused by a YouTube limit until ")
+    assert now[0]["text"].startswith("Uploads are paused until ")
 
     q = UploadQueue(paths.queue_db())
     q.set_state(KEY_AUTH_PAUSED, "1")
     q.close()
-    assert "Sign in for uploads" in make_api().clips()["now"][0]["text"]
+    assert "Sign in to YouTube" in make_api().clips()["now"][0]["text"]
+
+
+def test_waiting_shorts_say_uploads_are_paused_and_why_and_can_be_tried_now():
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    q.mark_retry(q.add("a.mp4", "Clip A"), NOW + 3600, "limit", "LIMIT", count_attempt=False)
+    q.add("b.mp4", "Clip B")
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.set_state(KEY_LIMIT_REASON, "uploadLimitExceeded")
+    q.close()
+    api = make_api()
+
+    c = api.clips()
+    assert len(c["now"]) == 1 and c["now"][0]["action"] == "resume_uploads"
+    assert "daily upload limit for this channel" in c["now"][0]["text"]
+    steps = {i["title"]: (i["step"], i["level"]) for i in c["items"]}
+    assert steps["Clip B"][0].startswith("Waiting: uploads are paused until ")
+    assert steps["Clip A"] == steps["Clip B"] and steps["Clip B"][1] == "warn"
+
+    assert api.resume_uploads()["ok"] is True
+    c = api.clips()
+    assert c["now"] == []
+    assert {i["step"] for i in c["items"]} == {"Waiting to upload"}
+    assert api.resume_uploads()["ok"] is False      # nothing to resume
+
+
+def test_project_quota_pause_says_when_it_resets():
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.set_state(KEY_LIMIT_REASON, "quotaExceeded")
+    q.close()
+    assert "Google project's uploads for today are used up" in make_api().clips()["now"][0]["text"]

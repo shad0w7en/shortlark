@@ -52,6 +52,29 @@ class Uploader(Protocol):
                progress: Callable[[float], None] | None = ...) -> UploadResult: ...
 
 
+def limit_reason_text(reason: str | None) -> str:
+    """Why uploads are paused by a YouTube limit, in plain words."""
+    if reason == "uploadLimitExceeded":
+        return ("YouTube's daily upload limit for this channel is reached (verifying the "
+                "channel's phone number in YouTube Studio raises it)")
+    if reason == "quotaExceeded":
+        return ("this Google project's uploads for today are used up (YouTube resets them at "
+                "midnight Pacific Time)")
+    return "a YouTube limit was reached"
+
+
+def resume_paused_uploads(queue: UploadQueue, now: float) -> bool:
+    """Lift a limit or sign-in pause so waiting clips are tried now. If YouTube still
+    refuses, the next upload pauses again. Returns whether uploads were paused."""
+    paused = bool(queue.get_state(KEY_LIMIT_UNTIL) or queue.get_state(KEY_AUTH_PAUSED))
+    for key in (KEY_LIMIT_UNTIL, KEY_LIMIT_REASON, KEY_AUTH_PAUSED, KEY_AUTH_TOKEN_MTIME):
+        queue.set_state(key, None)
+    queue.make_due((LIMIT, AUTH), now)
+    if paused:
+        log.info("Uploads resumed; trying the waiting clips now.")
+    return paused
+
+
 def backoff_seconds(attempt: int) -> float:
     """attempt = 1 for the first retry."""
     return min(BACKOFF_CAP, BACKOFF_BASE * (2 ** max(0, attempt - 1)))
@@ -103,12 +126,6 @@ class UploadWorker:
             self.queue.set_state(KEY_LIMIT_UNTIL, None)
             self.queue.set_state(KEY_LIMIT_REASON, None)
         return None
-
-    def clear_pauses(self) -> None:
-        for k in (KEY_LIMIT_UNTIL, KEY_LIMIT_REASON, KEY_AUTH_PAUSED, KEY_AUTH_TOKEN_MTIME):
-            self.queue.set_state(k, None)
-        self._client = None
-        self._wake.set()
 
     # ---- one step -----------------------------------------------------------
     def process_one(self) -> str:

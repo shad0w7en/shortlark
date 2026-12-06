@@ -282,7 +282,12 @@ class DesktopApi:
         made -> uploaded -> title written -> scheduled. Read from the databases, so it also
         shows what the tray app is doing."""
         from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
-        from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+        from stream_clipper.uploader import (
+            KEY_AUTH_PAUSED,
+            KEY_LIMIT_REASON,
+            KEY_LIMIT_UNTIL,
+            limit_reason_text,
+        )
 
         now = self._clock()
         uploads = UploadQueue(paths.queue_db())
@@ -292,6 +297,7 @@ class DesktopApi:
             progress = _json_state(uploads.get_state(KEY_UPLOAD_PROGRESS))
             auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
+            limit_reason = uploads.get_state(KEY_LIMIT_REASON)
         finally:
             uploads.close()
         scheduled: dict[str, dict[str, Any]] = {}
@@ -311,18 +317,22 @@ class DesktopApi:
             if job.status == "uploading" and progress and progress.get("job_id") == job.id:
                 percent = int(progress.get("percent", 0))
                 live.append({"text": f"Uploading “{job.title}”: {percent}%", "level": "busy"})
+        paused = ""
         if auth_paused:
+            paused = "Waiting: sign in to YouTube again (Settings)"
             live.append({"text": "Uploads are paused until you sign in again: Settings > "
-                                 "Sign in for uploads.", "level": "warn"})
+                                 "Sign in to YouTube.", "level": "warn"})
         elif limit_until > now:
-            live.append({"text": f"Uploads are paused by a YouTube limit until "
-                                 f"{_when(limit_until)}. They resume by themselves.",
-                         "level": "warn"})
+            paused = f"Waiting: uploads are paused until {_when(limit_until)}"
+            live.append({"text": f"Uploads are paused until {_when(limit_until)}: "
+                                 f"{limit_reason_text(limit_reason)}. They start again by "
+                                 "themselves.",
+                         "level": "warn", "action": "resume_uploads"})
 
         items = []
         for job in jobs:
             found = scheduled.get(job.video_id or "")
-            step, level = _clip_step(job, found, percent, now)
+            step, level = _clip_step(job, found, percent, now, paused)
             items.append({"title": (found or {}).get("title") or job.title,
                           "when": _when(job.created_at), "step": step, "level": level,
                           "video_id": job.video_id or ""})
@@ -558,9 +568,25 @@ class DesktopApi:
             return {"ok": False, "path": ""}
         return {"ok": True, "path": str(picked[0])}
 
+    def resume_uploads(self) -> dict[str, Any]:
+        """Try paused uploads now (e.g. after phone-verifying the channel)."""
+        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.uploader import resume_paused_uploads
+
+        uploads = UploadQueue(paths.queue_db())
+        try:
+            resumed = resume_paused_uploads(uploads, self._clock())
+        finally:
+            uploads.close()
+        if self._engine is not None:
+            self._engine.uploader.wake()
+        return {"ok": resumed, "message": "Trying uploads now. If YouTube still says no, "
+                "they pause again." if resumed else "Uploads are not paused."}
+
     def sign_in(self) -> dict[str, Any]:
         def work() -> str:
             _text, channel = app_actions.youtube_login(self._cfg())
+            self.resume_uploads()
             return f"Signed in. Using channel: {channel['title']}"
         return self._background("sign_in", work)
 
@@ -677,13 +703,16 @@ def _short_error(error: str | None) -> str:
 
 
 def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
-               now: float) -> tuple[str, str]:
-    """(where this Short has got to, level) in plain words."""
+               now: float, paused: str = "") -> tuple[str, str]:
+    """(where this Short has got to, level) in plain words. `paused` says why every
+    waiting upload is on hold."""
     if job.status == "uploading":
         return (f"Uploading {percent}%" if percent is not None else "Uploading…"), "busy"
     if job.status == "failed":
         return f"Upload failed: {_short_error(job.last_error)}", "bad"
     if job.status == "pending":
+        if paused:
+            return paused, "warn"
         if job.last_error and job.next_attempt_at > now:
             return (f"Will try uploading again {_when(job.next_attempt_at)}: "
                     f"{_short_error(job.last_error)}"), "warn"
