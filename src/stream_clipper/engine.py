@@ -88,14 +88,18 @@ def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Pat
     from stream_clipper.ai_jobs import AiJobs
     from stream_clipper.ai_pipeline import AiShortsWorker
     from stream_clipper.shorts_metadata import MetadataGenerator
+    from stream_clipper.speech_helper import HelperTranscriber, helper_path
     from stream_clipper.transcribe import Transcriber
 
     a, y = cfg.ai_shorts, cfg.youtube
+    helper = helper_path()   # the installed app runs speech recognition as its own program
 
-    def transcriber(live: bool) -> Transcriber:
+    def transcriber(live: bool) -> Transcriber | HelperTranscriber:
         # live: keep the GPU for the game and use only a few CPU threads
-        return Transcriber(a.whisper_model, "cpu" if live else a.whisper_device, a.language,
-                           cpu_threads=2 if live else 0)
+        device, threads = ("cpu", 2) if live else (a.whisper_device, 0)
+        if helper is not None:
+            return HelperTranscriber(helper, a.whisper_model, device, a.language, threads)
+        return Transcriber(a.whisper_model, device, a.language, cpu_threads=threads)
 
     def paused() -> str | None:
         if not y.enabled:

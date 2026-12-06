@@ -221,6 +221,9 @@ def transcribe_file(transcriber: Transcriber, ffmpeg: Path, src: Path, tracks: l
     """Transcribe the chosen tracks of a whole replay. No audio track = no words."""
     if audio_streams == 0:
         return Transcript(model=transcriber.model_name)
+    run_file = getattr(transcriber, "run_file", None)
+    if run_file is not None:   # speech_helper.HelperTranscriber: a separate program does it
+        return run_file(ffmpeg, src, tracks, audio_streams)
     import numpy as np
 
     raw = run_bytes(audio_command(ffmpeg, src, tracks, audio_streams))
