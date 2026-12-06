@@ -285,6 +285,27 @@ def youtube_login(cfg: Config) -> tuple[str, dict[str, Any]]:
     return buf.getvalue(), channel
 
 
+def resume_uploads(now: float) -> bool:
+    """Lift an upload pause and try waiting clips and AI Shorts now (Try uploads now, or a
+    new sign-in). If YouTube still refuses, they pause again. True if anything waited."""
+    from stream_clipper.ai_jobs import open_existing
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import resume_paused_uploads
+
+    uploads = UploadQueue(paths.queue_db())
+    try:
+        resumed = resume_paused_uploads(uploads, now)
+    finally:
+        uploads.close()
+    jobs = open_existing(paths.queue_db())
+    if jobs is not None:
+        try:
+            resumed = jobs.resume_upload_waits(now) > 0 or resumed
+        finally:
+            jobs.close()
+    return resumed
+
+
 def ffmpeg_found(path: str) -> bool:
     from stream_clipper.ffmpeg import find_ffmpeg
 

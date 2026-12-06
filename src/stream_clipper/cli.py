@@ -123,13 +123,10 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
     except (ClientSecretError, YouTubeError) as exc:
         print(exc)
         return 1
-    from stream_clipper.queue_db import UploadQueue
-    from stream_clipper.uploader import resume_paused_uploads
+    from stream_clipper.app_actions import resume_uploads
 
-    q = UploadQueue(paths.queue_db())
-    if resume_paused_uploads(q, time.time()):
+    if resume_uploads(time.time()):
         print("Paused uploads will be tried again now.")
-    q.close()
     return 0
 
 

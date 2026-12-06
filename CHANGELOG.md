@@ -18,12 +18,20 @@ versions follow SemVer.
   saved in their own folder (Desktop\Shortlark AI Shorts by default, changeable in Settings).
 - The Shorts scheduler and AI Shorts share publish times and keep the larger gap; the
   scheduler leaves AI Shorts alone.
+- With AI Shorts on, its Dashboard card also shows what scheduling is working on and when
+  uploads are paused (with **Try uploads now**); the **Today** card counts AI Shorts waiting
+  to upload. **Try uploads now** and signing in again also wake AI Shorts that wait on a
+  YouTube limit.
 - `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would
   have been sent is written to the log. Off for normal use.
 - `scripts/dev.ps1` runs an isolated development copy (own app folder, dry run, own test
   replay folder) that never changes the "Shortlark Shorts" Windows task.
 
 ### Fixed
+- AI Shorts now tell "this Google project's uploads for today are used up" (wait until
+  midnight Pacific Time) from the channel's upload limit by YouTube's reason code, not by
+  looking for the word "quota" in the message.
+- The AI Shorts card no longer shows the word "null" when nothing is being made.
 - Burned-in captions (`clip.captions`) now listen to the OBS tracks chosen in
   `clip.audio_tracks` (mixed if several), not always track 1.
 - A copy of Shortlark run from source no longer takes over a daily task that runs the

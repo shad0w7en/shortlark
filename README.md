@@ -461,7 +461,7 @@ run anything.
 | AI unavailable | Retried with growing waits; after 5 tries the Short waits for you (**Retry**). |
 | AI plan invalid or extreme | The whole clip is used instead. |
 | Publish time already passed | A new time is picked. A Short is never published straight away. |
-| YouTube quota or upload limit | The Short waits and continues after the limit resets. |
+| YouTube quota or upload limit | The Short waits and continues after the limit resets (the project's daily uploads: midnight Pacific Time; the channel limit: `limit_pause_hours`). **Try uploads now** on the Dashboard tries at once. |
 | PC crash or power cut | It continues from the last finished step. An upload that was cut off is continued, or checked on your channel. If it is still unclear, it waits for you: check YouTube Studio, then press **Upload again** only if it is not there. |
 | Review before upload on | The Short waits for **Approve upload** on the Dashboard (**Watch** opens it). |
 

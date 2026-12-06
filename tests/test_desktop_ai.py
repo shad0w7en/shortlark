@@ -166,3 +166,74 @@ def test_ai_shorts_folder_is_saved_and_shown(tmp_path):
     assert api.settings()["form"]["ai_shorts_output_dir"] == str(tmp_path / "AI")
     assert api.save_settings({"ai_shorts_output_dir": ""})["ok"]   # back to the default
     assert load_config().ai_shorts.output_dir == ""
+
+
+def _waiting_on_youtube(tmp_path):
+    """Two AI Shorts: one rendered and waiting on YouTube's daily uploads, one scheduled."""
+    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
+
+    jobs, (waiting, done, _a, _b) = _jobs(tmp_path)
+    jobs.update(waiting, step="rendered", status="waiting", next_attempt_at=NOW + 3600,
+                error_kind="youtube_quota", last_error="uploads for today are used up")
+    jobs.update(done, step="scheduled", status="done", video_id="vid1")
+    jobs.update(_a, step="scheduled", status="done", video_id="vid2")
+    jobs.update(_b, step="scheduled", status="done", video_id="vid3")
+    jobs.close()
+    queue = UploadQueue(paths.queue_db())
+    queue.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    queue.set_state(KEY_LIMIT_REASON, "quotaExceeded")
+    queue.close()
+    return waiting
+
+
+def test_ai_card_shows_the_scheduler_and_paused_uploads_too(tmp_path):
+    from stream_clipper.run_lock import single_instance
+    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+
+    _waiting_on_youtube(tmp_path)
+    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
+        store.event("abc123", "transcript_saved", "", NOW - 2)
+    with single_instance(paths.shorts_scheduler_lock()):
+        data = make_api().ai_shorts()
+    texts = [n["text"] for n in data["now"]]
+    assert "Scheduling “abc123”: writing the title" in texts and data["busy"] is True
+    paused = [n for n in data["now"] if n.get("action") == "resume_uploads"]
+    assert len(paused) == 1 and "uploads for today are used up" in paused[0]["text"]
+
+
+def test_try_uploads_now_also_wakes_ai_shorts_waiting_on_youtube(tmp_path):
+    waiting = _waiting_on_youtube(tmp_path)
+    api = make_api()
+    assert api.resume_uploads()["ok"] is True
+    jobs = AiJobs(paths.queue_db())
+    assert jobs.get(waiting)["next_attempt_at"] == NOW
+    jobs.close()
+    assert [n for n in api.ai_shorts()["now"] if n.get("action")] == []
+
+
+def test_today_counts_ai_shorts_waiting_to_upload(tmp_path):
+    _waiting_on_youtube(tmp_path)
+    queue = UploadQueue(paths.queue_db())
+    queue.add("clip.mp4", "A clip")
+    queue.close()
+    today = make_api().dashboard()["today"]
+    assert (today["waiting_upload"], today["waiting_ai"]) == (1, 1)
+
+
+def test_signing_in_again_also_wakes_waiting_ai_shorts(tmp_path, monkeypatch):
+    from stream_clipper import cli, youtube
+
+    waiting = _waiting_on_youtube(tmp_path)
+    jobs = AiJobs(paths.queue_db())
+    jobs.update(waiting, next_attempt_at=9_999_999_999)     # far in the future
+    jobs.close()
+    monkeypatch.setattr(youtube, "login", lambda *args, **kwargs: None)
+    assert cli.main(["youtube-login", "--no-browser"]) == 0
+    jobs = AiJobs(paths.queue_db())
+    assert jobs.get(waiting)["next_attempt_at"] <= datetime.now(UTC).timestamp()
+    jobs.close()
+
+
+def test_feature_never_used_resume_creates_no_ai_table():
+    assert make_api().resume_uploads()["ok"] is False
+    assert "ai_jobs" not in _tables()

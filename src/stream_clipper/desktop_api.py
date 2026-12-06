@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import threading
 import time
 import webbrowser
@@ -284,6 +283,12 @@ class DesktopApi:
             limit_reason = uploads.get_state(KEY_LIMIT_REASON)
         finally:
             uploads.close()
+        jobs = self._ai_jobs()
+        try:
+            waiting_ai = jobs.waiting_to_upload() if jobs is not None else 0
+        finally:
+            if jobs is not None:
+                jobs.close()
         usage = quota_usage_today(self._safe_cfg().token_path(), now)
         left = None if usage is None else max(
             0, DEFAULT_DAILY_UPLOAD_CALLS - usage.video_upload_calls)
@@ -292,6 +297,7 @@ class DesktopApi:
         return {"uploads_left": left, "uploads_limit": DEFAULT_DAILY_UPLOAD_CALLS,
                 "resets": _when(next_pacific_midnight(now)),
                 "waiting_upload": upload_counts["pending"] + upload_counts["uploading"],
+                "waiting_ai": waiting_ai,
                 "unlisted": unlisted, "review": review, "scheduled": scheduled}
 
     def _scheduling_now(self, uploads: Any) -> dict[str, str] | None:
@@ -309,6 +315,34 @@ class DesktopApi:
         title = uploads.title_for(video_id) or video_id
         return {"text": f"Scheduling “{title}”: {step}", "level": "busy"}
 
+    def _shared_status(self, uploads: Any, now: float) -> tuple[list[dict[str, str]], str]:
+        """Lines both the clips card and the AI Shorts card show: what scheduling is doing
+        and whether uploads are paused (with Try uploads now). Also the short label each
+        waiting upload gets while paused ("" when not paused)."""
+        from stream_clipper.uploader import (
+            KEY_AUTH_PAUSED,
+            KEY_LIMIT_REASON,
+            KEY_LIMIT_UNTIL,
+            limit_reason_text,
+        )
+
+        lines: list[dict[str, str]] = []
+        scheduling = self._scheduling_now(uploads)
+        if scheduling:
+            lines.append(scheduling)
+        limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
+        if uploads.get_state(KEY_AUTH_PAUSED):
+            lines.append({"text": "Uploads are paused until you sign in again: Settings > "
+                                  "Sign in to YouTube.", "level": "warn"})
+            return lines, "Waiting: sign in to YouTube again (Settings)"
+        if limit_until > now:
+            reason = limit_reason_text(uploads.get_state(KEY_LIMIT_REASON))
+            lines.append({"text": f"Uploads are paused until {_when(limit_until)}: {reason}. "
+                                  "They start again by themselves.",
+                          "level": "warn", "action": "resume_uploads"})
+            return lines, f"Waiting: uploads are paused until {_when(limit_until)}"
+        return lines, ""
+
     def _watching(self) -> dict[str, Any]:
         """Short status for the Clipper tile; the folder is separate so it never overflows."""
         folder = str(self._engine.replay_dir) if self._engine is not None else ""
@@ -321,12 +355,6 @@ class DesktopApi:
         made -> uploaded -> title written -> scheduled. Read from the databases, so it also
         shows what the tray app is doing."""
         from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
-        from stream_clipper.uploader import (
-            KEY_AUTH_PAUSED,
-            KEY_LIMIT_REASON,
-            KEY_LIMIT_UNTIL,
-            limit_reason_text,
-        )
 
         now = self._clock()
         uploads = UploadQueue(paths.queue_db())
@@ -334,10 +362,7 @@ class DesktopApi:
             jobs = uploads.recent(limit)
             making = _json_state(uploads.get_state(KEY_MAKING))
             progress = _json_state(uploads.get_state(KEY_UPLOAD_PROGRESS))
-            auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
-            limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
-            limit_reason = uploads.get_state(KEY_LIMIT_REASON)
-            scheduling = self._scheduling_now(uploads)
+            shared, paused = self._shared_status(uploads, now)
         finally:
             uploads.close()
         scheduled: dict[str, dict[str, Any]] = {}
@@ -357,19 +382,7 @@ class DesktopApi:
             if job.status == "uploading" and progress and progress.get("job_id") == job.id:
                 percent = int(progress.get("percent", 0))
                 live.append({"text": f"Uploading “{job.title}”: {percent}%", "level": "busy"})
-        if scheduling:
-            live.append(scheduling)
-        paused = ""
-        if auth_paused:
-            paused = "Waiting: sign in to YouTube again (Settings)"
-            live.append({"text": "Uploads are paused until you sign in again: Settings > "
-                                 "Sign in to YouTube.", "level": "warn"})
-        elif limit_until > now:
-            paused = f"Waiting: uploads are paused until {_when(limit_until)}"
-            live.append({"text": f"Uploads are paused until {_when(limit_until)}: "
-                                 f"{limit_reason_text(limit_reason)}. They start again by "
-                                 "themselves.",
-                         "level": "warn", "action": "resume_uploads"})
+        live += shared
 
         items = []
         for job in jobs:
@@ -613,16 +626,12 @@ class DesktopApi:
 
     def resume_uploads(self) -> dict[str, Any]:
         """Try paused uploads now (e.g. after phone-verifying the channel)."""
-        from stream_clipper.queue_db import UploadQueue
-        from stream_clipper.uploader import resume_paused_uploads
-
-        uploads = UploadQueue(paths.queue_db())
-        try:
-            resumed = resume_paused_uploads(uploads, self._clock())
-        finally:
-            uploads.close()
+        resumed = app_actions.resume_uploads(self._clock())
         if self._engine is not None:
             self._engine.uploader.wake()
+            worker = getattr(self._engine, "ai_worker", None)
+            if worker is not None:
+                worker.wake()
         return {"ok": resumed, "message": "Trying uploads now. If YouTube still says no, "
                 "they pause again." if resumed else "Uploads are not paused."}
 
@@ -722,24 +731,11 @@ class DesktopApi:
             self._watch_status = f"Could not start: {exc}"
 
     # ---- AI Shorts
-    def _ai_jobs(self, create: bool):
-        """The AI Shorts job store, or None while the feature has never been used (so the
-        window writes nothing new to the database with the feature off)."""
-        from stream_clipper.ai_jobs import AiJobs
+    def _ai_jobs(self):
+        """The AI Shorts job store, or None while the feature has never been used."""
+        from stream_clipper.ai_jobs import open_existing
 
-        db = paths.queue_db()
-        if not create:
-            if not db.is_file():
-                return None
-            con = sqlite3.connect(str(db))
-            try:
-                found = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
-                                    "name='ai_jobs'").fetchone()
-            finally:
-                con.close()
-            if not found:
-                return None
-        return AiJobs(db)
+        return open_existing(paths.queue_db())
 
     def ai_shorts(self, limit: int = 15) -> dict[str, Any]:
         """Live status and recent AI Shorts, in plain words, with the actions each allows."""
@@ -751,30 +747,33 @@ class DesktopApi:
         live = a.process_when == "live"
         result: dict[str, Any] = {"enabled": a.enabled, "live": live, "now": [], "items": [],
                                   "busy": False}
-        jobs = self._ai_jobs(create=False)
+        now = self._clock()
+        queue = UploadQueue(paths.queue_db())
+        try:
+            working = _json_state(queue.get_state(KEY_AI_WORKING))
+            # With AI Shorts on, this card replaces the clips card, so it shows these too.
+            shared, _paused = self._shared_status(queue, now)
+        finally:
+            queue.close()
+        if working and now - float(working.get("since", 0)) < MAKING_STALE_SECONDS:
+            verb = AI_STEP_VERBS.get(str(working.get("step")), "Working on")
+            result["now"].append({"text": f"{verb} {working.get('name', 'a replay')}",
+                                  "level": "busy"})
+        result["now"] += shared
+        result["busy"] = any(n["level"] == "busy" for n in result["now"])
+        jobs = self._ai_jobs()
         if jobs is None:
             return result
         try:
             rows = jobs.list(limit)
         finally:
             jobs.close()
-        queue = UploadQueue(paths.queue_db())
-        try:
-            working = _json_state(queue.get_state(KEY_AI_WORKING))
-        finally:
-            queue.close()
-        now = self._clock()
-        if working and now - float(working.get("since", 0)) < MAKING_STALE_SECONDS:
-            verb = AI_STEP_VERBS.get(str(working.get("step")), "Working on")
-            result["now"].append({"text": f"{verb} {working.get('name', 'a replay')}",
-                                  "level": "busy"})
-            result["busy"] = True
         result["items"] = [ai_job_view(row, now, live) for row in rows]
         return result
 
     def ai_action(self, action: str, job_id: int) -> dict[str, Any]:
         """approve | retry | upload_again for one AI Short."""
-        jobs = self._ai_jobs(create=False)
+        jobs = self._ai_jobs()
         if jobs is None or action not in ("approve", "retry", "upload_again"):
             return {"ok": False, "message": "Nothing to do."}
         try:
@@ -792,7 +791,7 @@ class DesktopApi:
 
     def ai_open(self, job_id: int) -> dict[str, Any]:
         """Open a made AI Short in the default video player (path read from the database)."""
-        jobs = self._ai_jobs(create=False)
+        jobs = self._ai_jobs()
         job = None
         if jobs is not None:
             try:

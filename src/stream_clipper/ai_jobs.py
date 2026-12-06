@@ -34,6 +34,7 @@ STEPS = ("saved", "transcribed", "planned", "rendered", "uploaded", "scheduled")
 WAITING, WORKING, REVIEW, HELD, DONE, FAILED = (
     "waiting", "working", "review", "held", "done", "failed")
 OPEN = (WAITING, WORKING, REVIEW, HELD)
+UPLOAD_WAITS = ("youtube_limit", "youtube_quota", "youtube_auth")  # waiting on YouTube
 UNCLEAR_UPLOAD = "unclear_upload"
 
 SCHEMA = """
@@ -96,6 +97,20 @@ def snapshot_from_json(text: str | None) -> ObsSnapshot | None:
     return ObsSnapshot(**data)
 
 
+def open_existing(path: Path | str) -> AiJobs | None:
+    """The job store, or None while AI Shorts has never been used, so nothing new is
+    written to the database with the feature off."""
+    if not Path(path).is_file():
+        return None
+    con = sqlite3.connect(str(path))
+    try:
+        found = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                            "name='ai_jobs'").fetchone()
+    finally:
+        con.close()
+    return AiJobs(path) if found else None
+
+
 class AiJobs:
     def __init__(self, path: Path | str):
         self.path = Path(path)
@@ -150,6 +165,30 @@ class AiJobs:
             rows = self._db.execute(
                 "SELECT status, COUNT(*) AS n FROM ai_jobs GROUP BY status").fetchall()
         return {r["status"]: int(r["n"]) for r in rows}
+
+    def waiting_to_upload(self) -> int:
+        """Open jobs not uploaded yet (made, being made, or waiting for review)."""
+        steps = STEPS[:STEPS.index("uploaded")]
+        marks = ",".join("?" * len(steps))
+        with self._lock:
+            row = self._db.execute(
+                f"SELECT COUNT(*) FROM ai_jobs WHERE status IN ({','.join('?' * len(OPEN))}) "
+                f"AND step IN ({marks})", (*OPEN, *steps)).fetchone()
+        return int(row[0])
+
+    def resume_upload_waits(self, now: float) -> int:
+        """Jobs waiting on a YouTube limit or sign-in are tried now (Try uploads now, or a
+        new sign-in). If YouTube still refuses, they wait again."""
+        marks = ",".join("?" * len(UPLOAD_WAITS))
+        with self._lock, self._db:
+            cur = self._db.execute(
+                f"UPDATE ai_jobs SET next_attempt_at=?, updated_at=? WHERE status=? "
+                f"AND next_attempt_at>? AND error_kind IN ({marks})",
+                (now, now, WAITING, now, *UPLOAD_WAITS))
+        if cur.rowcount:
+            log.info("step=upload %d AI Short(s) waiting on YouTube will be tried now.",
+                     cur.rowcount)
+        return cur.rowcount
 
     def claim_next(self, now: float | None = None) -> dict[str, Any] | None:
         """Take the oldest due job and mark it working."""

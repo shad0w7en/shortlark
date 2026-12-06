@@ -122,16 +122,22 @@ let schedulerOutput = "";
 
 // What the clipper is doing now and where each recent Short has got to. Refreshes itself:
 // every 2 seconds while something is happening, every 10 seconds otherwise.
+// One "what is happening now" line: a spinner while busy, and Try uploads now when paused.
+// `refresh` redraws the card it is in.
+function nowLine(n, refresh) {
+  return h("div", { class: `now-line ${n.level}` },
+    n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
+    n.action === "resume_uploads" ? h("button", { onclick: async () => {
+      const r = await api.resume_uploads(); toast(r.message); refresh(); } }, "Try uploads now") : null);
+}
+
 function clipsCard(c) {
   const card = h("section", { class: "card", "aria-label": "Your Shorts" });
   const fill = (c) => card.replaceChildren(
     h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
       h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
     h("div", { class: "now" }, c.now.length
-      ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
-          n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
-          n.action === "resume_uploads" ? h("button", { onclick: async () => {
-            const r = await api.resume_uploads(); toast(r.message); fill(await api.clips()); } }, "Try uploads now") : null))
+      ? c.now.map((n) => nowLine(n, async () => fill(await api.clips())))
       : h("p", { class: "muted" }, "Nothing happening right now. Press your OBS Save Replay hotkey to make a Short.")),
     c.items.length ? h("div", { class: "list" }, c.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),
@@ -170,8 +176,7 @@ function aiCard(a) {
   const fill = (a) => card.replaceChildren(
     h("div", { class: "row between" }, h("h2", {}, "AI Shorts"),
       h("span", { class: "muted small" }, a.enabled ? (a.live ? "Made during the stream" : "Made after the stream ends") : "Turned off in Settings")),
-    a.now.length ? h("div", { class: "now" }, a.now.map((n) => h("div", { class: `now-line ${n.level}` },
-      h("span", { class: "spinner" }), h("span", { class: "grow" }, n.text)))) : "",
+    a.now.length ? h("div", { class: "now" }, a.now.map((n) => nowLine(n, async () => fill(await api.ai_shorts())))) : "",
     a.items.length ? h("div", { class: "list" }, a.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),
         h("span", { class: "grow" }, h("div", { class: "strong" }, i.title || i.name),
@@ -203,7 +208,7 @@ function todayCard(t) {
     h("div", { class: "grid" },
       stat("Uploads left today", t.uploads_left === null ? "Sign in to see" : `${t.uploads_left} of ${t.uploads_limit}`,
         `Counted by Shortlark on this PC. Resets ${t.resets}.`),
-      stat("Clips waiting to upload", plural(t.waiting_upload, "clip")),
+      stat("Waiting to upload", plural(t.waiting_upload, "clip") + (t.waiting_ai ? `, ${plural(t.waiting_ai, "AI Short")}` : "")),
       stat("Unlisted, not scheduled yet", plural(t.unlisted, "Short"),
         t.review ? `${plural(t.review, "Short")} need${t.review === 1 ? "s" : ""} review` : "", t.review ? "#review" : null),
       stat("Scheduled", plural(t.scheduled, "Short"), "", "#upcoming")));
