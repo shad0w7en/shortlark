@@ -13,7 +13,6 @@ faster-whisper's own decoder (PyAV) is never used.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -22,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from stream_clipper import paths
-from stream_clipper.ffmpeg import CREATE_NO_WINDOW, FfmpegError, chosen_tracks
+from stream_clipper.ffmpeg import run_bytes, track_map_args
 from stream_clipper.log import get_logger
 
 log = get_logger("transcribe")
@@ -135,34 +134,14 @@ def choose_device(preference: str) -> tuple[str, str]:
 def audio_command(ffmpeg: Path, src: Path, tracks: list[int], audio_streams: int,
                   start: float = 0.0, length: float = 0.0) -> list[str]:
     """FFmpeg command printing the chosen OBS tracks as 16 kHz mono float samples."""
-    chosen = chosen_tracks(tracks, max(audio_streams, 1))
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error"]
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-i", str(src)]
     if length > 0:
         cmd += ["-t", f"{length:.3f}"]
-    if len(chosen) > 1:
-        ins = "".join(f"[0:a:{t - 1}]" for t in chosen)
-        cmd += ["-filter_complex", f"{ins}amix=inputs={len(chosen)}:normalize=0[a]",
-                "-map", "[a]"]
-    else:
-        cmd += ["-map", f"0:a:{chosen[0] - 1}"]
+    cmd += track_map_args(tracks, audio_streams)
     return [*cmd, "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
-
-
-def read_samples(cmd: list[str], timeout: float = 600) -> bytes:
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
-                              creationflags=CREATE_NO_WINDOW)
-    except FileNotFoundError:
-        raise FfmpegError(f"Could not run {cmd[0]}. Is FFmpeg installed?") from None
-    except subprocess.TimeoutExpired:
-        raise FfmpegError("FFmpeg took too long reading the audio and was stopped.") from None
-    if proc.returncode != 0:
-        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
-        raise FfmpegError("FFmpeg could not read the audio: " + " ".join(tail))
-    return proc.stdout
 
 
 # ---------------------------------------------------------------- transcriber
@@ -244,7 +223,7 @@ def transcribe_file(transcriber: Transcriber, ffmpeg: Path, src: Path, tracks: l
         return Transcript(model=transcriber.model_name)
     import numpy as np
 
-    raw = read_samples(audio_command(ffmpeg, src, tracks, audio_streams))
+    raw = run_bytes(audio_command(ffmpeg, src, tracks, audio_streams))
     samples = np.frombuffer(raw, dtype=np.float32)
     if samples.size < SAMPLE_RATE // 2:
         return Transcript(model=transcriber.model_name)

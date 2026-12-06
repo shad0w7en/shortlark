@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from stream_clipper.ffmpeg import chosen_tracks, run
+from stream_clipper.ffmpeg import run, track_map_args
 from stream_clipper.log import get_logger
 
 log = get_logger("captions")
@@ -69,15 +69,9 @@ def audio_command(ffmpeg: Path, src: Path, start: float, length: float, tracks: 
                   audio_streams: int, wav: Path) -> list[str]:
     """FFmpeg command writing the chosen OBS audio tracks (clip.audio_tracks, mixed if
     several) as 16 kHz mono WAV for speech recognition."""
-    chosen = chosen_tracks(tracks, max(audio_streams, 1))
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
            "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}"]
-    if len(chosen) > 1:
-        ins = "".join(f"[0:a:{t - 1}]" for t in chosen)
-        cmd += ["-filter_complex", f"{ins}amix=inputs={len(chosen)}:normalize=0[a]",
-                "-map", "[a]"]
-    else:
-        cmd += ["-map", f"0:a:{chosen[0] - 1}"]
+    cmd += track_map_args(tracks, audio_streams)
     return [*cmd, "-ac", "1", "-ar", "16000", str(wav)]
 
 

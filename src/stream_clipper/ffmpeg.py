@@ -79,6 +79,21 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: float | None = None) -
     return proc.stdout
 
 
+def run_bytes(cmd: list[str], timeout: float = 600) -> bytes:
+    """Run FFmpeg and return what it writes to stdout (raw samples)."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                              creationflags=CREATE_NO_WINDOW)
+    except FileNotFoundError:
+        raise FfmpegError(f"Could not run {cmd[0]}. Is FFmpeg installed?") from None
+    except subprocess.TimeoutExpired:
+        raise FfmpegError("FFmpeg took too long reading the audio and was stopped.") from None
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-3:]
+        raise FfmpegError("FFmpeg could not read the audio: " + " ".join(tail))
+    return proc.stdout
+
+
 @dataclass
 class ProbeInfo:
     duration: float
@@ -178,6 +193,16 @@ def chosen_tracks(tracks: list[int], audio_streams: int) -> list[int]:
         return []
     chosen = [t for t in (tracks or range(1, audio_streams + 1)) if t <= audio_streams]
     return chosen or [1]
+
+
+def track_map_args(tracks: list[int], audio_streams: int) -> list[str]:
+    """FFmpeg arguments selecting the chosen OBS tracks of input 0, mixed into one if
+    several (for analysis and speech recognition; at least track 1)."""
+    chosen = chosen_tracks(tracks, max(audio_streams, 1))
+    if len(chosen) == 1:
+        return ["-map", f"0:a:{chosen[0] - 1}"]
+    ins = "".join(f"[0:a:{t - 1}]" for t in chosen)
+    return ["-filter_complex", f"{ins}amix=inputs={len(chosen)}:normalize=0[a]", "-map", "[a]"]
 
 
 def audio_args(cfg: ClipConfig, audio_streams: int) -> tuple[list[str], str | None]:
