@@ -86,13 +86,11 @@ def test_wait_for_engine_retries_until_obs_is_up(monkeypatch):
     assert eng_mod.wait_for_engine(Config(), stop) is None
 
 
-def test_upload_client_factory_keeps_using_upload_token_with_scheduler_project(monkeypatch):
+def test_upload_client_factory_uses_the_saved_sign_in(monkeypatch):
     from stream_clipper import engine
 
     cfg = Config()
     cfg.youtube.token_file = "upload-token.json"
-    cfg.youtube.scheduler_client_secret_file = "scheduler-client.json"
-    cfg.youtube.scheduler_token_file = "scheduler-token.json"
     used = []
     monkeypatch.setattr(
         engine, "load_credentials", lambda path: used.append(path) or object()

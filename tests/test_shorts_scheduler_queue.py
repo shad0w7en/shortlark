@@ -151,14 +151,14 @@ def test_preview_batches_cover_queued_videos_before_repreviewing_ready_ones(
 
     try:
         first = run_schedule_job(
-            YouTubeConfig(shorts_cutoff_date="2026-01-01"),
+            YouTubeConfig(shorts_cutoff_date="2026-01-01", shorts_max_videos=10),
             client,
             job_queue=queue,
             now=now,
             generator=Generator(),
         )
         second = run_schedule_job(
-            YouTubeConfig(shorts_cutoff_date="2026-01-01"),
+            YouTubeConfig(shorts_cutoff_date="2026-01-01", shorts_max_videos=10),
             client,
             job_queue=queue,
             now=now + timedelta(minutes=1),

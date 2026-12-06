@@ -414,12 +414,12 @@ def test_youtube_api_quota_does_not_stop_yt_dlp_first_lookups(monkeypatch, capsy
     assert "yt-dlp 2 video(s)" in totals
 
 
-def test_default_config_processes_ten_but_explicit_limits_are_respected():
+def test_default_config_processes_every_due_short_but_explicit_limits_are_respected():
     videos = [video(f"video-{index}") for index in range(17)]
     cfg = YouTubeConfig(shorts_cutoff_date="2026-01-01")
     now = datetime(2026, 12, 5, 15, 0, tzinfo=IST)
 
-    default_cap = run_schedule_job(
+    default = run_schedule_job(
         cfg, FakeClient(videos), now=now, generator=FakeGenerator(),
     )
     unlimited = run_schedule_job(
@@ -429,7 +429,7 @@ def test_default_config_processes_ten_but_explicit_limits_are_respected():
         cfg, FakeClient(videos), max_videos=3, now=now, generator=FakeGenerator(),
     )
 
-    assert default_cap.considered == 10
+    assert default.considered == 17
     assert unlimited.considered == 17
     assert capped.considered == 3
 

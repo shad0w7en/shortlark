@@ -22,6 +22,9 @@ from stream_clipper import paths
 
 ENV_PREFIX = "STREAMCLIPPER_"
 RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG"}
+# Settings from older versions that are now ignored, so existing setups keep loading.
+# 1.3.x: scheduling had its own Google client; now it uses the upload sign-in.
+RETIRED = {"youtube": {"scheduler_client_secret_file", "scheduler_token_file"}}
 
 
 class ConfigError(Exception):
@@ -99,10 +102,8 @@ class YouTubeConfig:
     limit_pause_hours: float = 6.0
     client_secret_file: str = ""
     token_file: str = ""
-    scheduler_client_secret_file: str = ""
-    scheduler_token_file: str = ""
     shorts_cutoff_date: str = "2026-01-01"
-    shorts_max_videos: int = 10
+    shorts_max_videos: int = 0
     shorts_window_enabled: bool = True
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
@@ -156,23 +157,6 @@ class Config:
     def token_path(self) -> Path:
         return Path(self.youtube.token_file or paths.default_token_file())
 
-    @property
-    def scheduler_uses_separate_project(self) -> bool:
-        return bool(self.youtube.scheduler_client_secret_file.strip())
-
-    def scheduler_client_secret_path(self) -> Path:
-        return Path(
-            self.youtube.scheduler_client_secret_file
-            or self.youtube.client_secret_file
-            or paths.default_client_secret()
-        )
-
-    def scheduler_token_path(self) -> Path:
-        if self.scheduler_uses_separate_project:
-            return Path(
-                self.youtube.scheduler_token_file or paths.default_scheduler_token_file()
-            )
-        return self.token_path()
 
     def output_dir_for(self, replay_dir: Path) -> Path:
         return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
@@ -296,7 +280,7 @@ def load_config(
             sec_toml = {}
         valid_keys = {f.name for f in fields(dc)}
         for key in sec_toml:
-            if key not in valid_keys:
+            if key not in valid_keys and key not in RETIRED.get(section, ()):
                 problems.append(
                     f"Unknown setting '{section}.{key}' in config.toml "
                     f"(valid: {', '.join(sorted(valid_keys))})"
@@ -323,8 +307,9 @@ def load_config(
     for key in toml_data:
         if key not in SECTIONS:
             problems.append(f"Unknown section [{key}] in config.toml")
+    retired_env = {env_name(s, k) for s, keys in RETIRED.items() for k in keys}
     for key in list(environ) + list(dotenv_data):
-        if key.startswith(ENV_PREFIX) and key not in known_env and key not in RESERVED_ENV:
+        if key.startswith(ENV_PREFIX) and key not in known_env | RESERVED_ENV | retired_env:
             problems.append(f"Unknown variable {key} (check the spelling)")
 
     problems.extend(validate(cfg))
@@ -384,10 +369,6 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.max_attempts must be at least 1")
     if y.limit_pause_hours <= 0:
         p.append("youtube.limit_pause_hours must be more than 0")
-    if y.scheduler_token_file and not y.scheduler_client_secret_file:
-        p.append(
-            "youtube.scheduler_token_file requires youtube.scheduler_client_secret_file"
-        )
     if y.shorts_max_videos < 0:
         p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
     if y.shorts_gap_hours <= 0:

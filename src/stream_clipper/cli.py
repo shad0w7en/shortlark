@@ -116,25 +116,6 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
     from stream_clipper.youtube import ClientSecretError, YouTubeError, login
 
     cfg = _load(args)
-    if args.scheduler:
-        if not cfg.scheduler_uses_separate_project:
-            print(
-                "A separate scheduler OAuth client is not configured. Set "
-                "youtube.scheduler_client_secret_file or "
-                "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE first."
-            )
-            return 1
-        try:
-            login(
-                cfg.scheduler_client_secret_path(), cfg.scheduler_token_path(),
-                cfg.youtube.expected_channel, open_browser=not args.no_browser,
-                role="Shorts scheduling",
-            )
-        except (ClientSecretError, YouTubeError) as exc:
-            print(exc)
-            return 1
-        return 0
-
     try:
         login(cfg.client_secret_path(), cfg.token_path(), cfg.youtube.expected_channel,
               open_browser=not args.no_browser)
@@ -301,10 +282,6 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_sources)
     yl = sub.add_parser("youtube-login", help="log in and choose the channel")
     yl.add_argument("--no-browser", action="store_true", help="print the URL instead")
-    yl.add_argument(
-        "--scheduler", action="store_true",
-        help="log in with the separate Shorts scheduler OAuth project",
-    )
     yl.set_defaults(func=cmd_youtube_login)
 
     ss = sub.add_parser(

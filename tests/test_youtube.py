@@ -126,12 +126,8 @@ def test_save_token_is_private(tmp_path):
 
 def test_load_credentials_without_token(tmp_path):
     with pytest.raises(yt.YouTubeError) as ei:
-        yt.load_credentials(
-            tmp_path / "token.json",
-            login_command="shortlark youtube-login --scheduler",
-        )
-    assert ei.value.kind == AUTH and "youtube-login" in str(ei.value)
-    assert "--scheduler" in str(ei.value)
+        yt.load_credentials(tmp_path / "token.json")
+    assert ei.value.kind == AUTH and "shortlark youtube-login" in str(ei.value)
 
 
 def test_youtube_edit_scope_is_requested():

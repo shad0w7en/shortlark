@@ -148,7 +148,7 @@ user. Secrets never go in the project folder.
 
 | Limit | What it is | What Shortlark does |
 |---|---|---|
-| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler processes up to 10 queued Shorts jobs per run by default. YouTube's API quota and yt-dlp throttling still apply. |
+| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler handles every due Shorts job each run unless you set a cap. YouTube's API quota and yt-dlp throttling still apply. |
 | **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. |
 | **API compliance audit** | Google's current upload guide says uploads from unverified API projects are not restricted to private and an API Compliance Audit is not required to upload public or unlisted videos. Channel/account restrictions can still affect publishing. | Uploads use your `youtube.privacy` setting (default `unlisted`); the uploader warns if YouTube reports another privacy. |
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
@@ -191,7 +191,7 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 | `shortlark doctor [--offline]` | Checks FFmpeg, encoder, folders, OBS connection, facecam in the live scene, replay buffer running, clip length, YouTube login, queue |
 | `shortlark run` | Watch for replays, clip, upload. Ctrl+C stops after the current clip. |
 | `shortlark sources` | Lists sources in the live scene with their positions and marks your facecam |
-| `shortlark youtube-login [--no-browser] [--scheduler]` | Log in for uploads, or for the separate scheduler project |
+| `shortlark youtube-login [--no-browser]` | Sign in to YouTube (used for uploads and scheduling) |
 | `shortlark schedule-shorts [--apply] [--max-videos N] [--video VIDEO_ID] [--history [VIDEO_ID]]` | Preview/schedule eligible unlisted Shorts or inspect persistent job history. `--video` handles only that Short (repeatable) and reuses its previewed text |
 | `shortlark shorts list [--status S]` | Every Short in the scheduler queue: status, attempts, next try, publish time, last error |
 | `shortlark shorts retry VIDEO_ID... \| --all` | Retry waiting or failed Shorts now (skips backoff and the attempt limit) |
@@ -264,9 +264,7 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `youtube.delete_clip_after_upload` | `false` | Delete the local Short only after YouTube confirms |
 | `youtube.max_attempts` | `10` | Network/server retries (60 s, 120 s, ... up to 6 h) |
 | `youtube.limit_pause_hours` | `6` | Pause after the channel upload limit |
-| `youtube.client_secret_file` / `token_file` | `""` | Upload OAuth client and token; default `%APPDATA%\StreamClipper\...` |
-| `youtube.scheduler_client_secret_file` | `""` | Optional separate Google Cloud Desktop OAuth client for scheduler API calls; blank reuses upload credentials |
-| `youtube.scheduler_token_file` | `""` | Separate scheduler token; defaults to `%APPDATA%\StreamClipper\shorts-scheduler-token.json` when the scheduler client is configured |
+| `youtube.client_secret_file` / `token_file` | `""` | Google OAuth client and sign-in, used for uploads and scheduling; default `%APPDATA%\StreamClipper\...` |
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
 | `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB, plus `failures.log` for Shorts needing review). Keys, tokens and passwords are removed from logs. |
@@ -323,8 +321,8 @@ performs one `videos.update` for each video, setting title, description, private
 and future `publishAt` together while retaining existing tags/category and other writable
 video settings. It starts no earlier than the next day, uses Asia/Kolkata, defaults to a
 10:00-22:00 window, and keeps the configured gap from already-scheduled private videos.
-Each run discovers all eligible videos and processes up to 10 due jobs by default, continuing
-in later runs until the queue is complete. One failed item is logged and does not stop the
+Each run discovers all eligible videos and handles every due job by default (Shortlark sets
+no cap of its own; YouTube's quota still applies). One failed item is logged and does not stop the
 rest. `--max-videos N` or `youtube.shorts_max_videos` changes the per-run cap; `0` means
 unlimited. Each Short is scheduled as soon as its text is ready, so a stopped run loses
 nothing. If YouTube's API quota or rate limit is reached while scheduling, the run ends
@@ -339,7 +337,7 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | Key | Default | Meaning |
 |---|---|---|
 | `youtube.shorts_cutoff_date` | `2026-01-01` | ISO date (`YYYY-MM-DD`); only videos uploaded strictly after it are eligible. For example, `2026-01-01` excludes Jan 1 and earlier. |
-| `youtube.shorts_max_videos` | `10` | Due jobs processed per run; the dashboard exposes this setting; `0` is unlimited |
+| `youtube.shorts_max_videos` | `0` | Most due jobs per run (Settings: **Most Shorts per run**); `0` means all of them |
 | `youtube.shorts_window_enabled` | `true` | Set `false` to remove the daily time window |
 | `youtube.shorts_window_start` / `shorts_window_end` | `10:00` / `22:00` | Asia/Kolkata scheduling window |
 | `youtube.shorts_gap_hours` | `2.0` | Minimum gap between scheduled Shorts |
@@ -362,31 +360,21 @@ titles and descriptions** (**Test key and model** checks them), and the cutoff, 
 maximum videos per run under **When Shorts go public**, then press **Save**. On the Dashboard,
 press **Preview next run** and inspect the proposed metadata and times before **Run now**.
 
-Optionally, scheduling can use a separate Google Cloud project with its own quota. Set it up in
-the classic window (`Shortlark.exe --classic`, **Schedule Shorts** tab: choose its Desktop
-OAuth JSON under **Scheduler YouTube API project**, then **Sign in to scheduler project**).
-Leave it blank to keep using the upload project's credentials and quota. The separate project
-uses a separate login token; the hotkey upload flow continues to use the original upload
-credentials. Once it is set up, the new window's Settings shows **Sign in for uploads** and
-**Sign in for scheduling**.
+Scheduling uses the same Google client and sign-in as uploads. Up to 1.3.1 it could use a
+second Google project; that setting is now ignored (its files are left alone), so scheduling
+uses the upload sign-in. YouTube's developer policies allow one Google project per app, so
+don't swap projects to get more quota; ask Google for more instead (see Limits above).
 
 For a CLI first run, open the per-user `.env` with
 `notepad "$env:APPDATA\StreamClipper\.env"` and add
 `STREAMCLIPPER_YOUTUBE_AI_API_KEY=your-key-here` (replace the placeholder with your key).
-Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`. To use a second
-Google Cloud project, create a Desktop OAuth client there, enable the YouTube Data API, and set
-the same YouTube OAuth scopes listed in the setup above. Set
-`youtube.scheduler_client_secret_file` to its downloaded JSON path. Then run
-`shortlark youtube-login --scheduler` and choose the same channel as the upload login;
-when no separate client is configured, `shortlark youtube-login` authorizes the shared
-upload project. Run
+Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`. Run
 `shortlark schedule-shorts` to preview. Inspect the proposed metadata and times before
 running `shortlark schedule-shorts --apply`. The preview calls the configured AI provider
 and sends it the transcripts, but it does not change YouTube.
 
-Scheduler and upload API usage are tracked separately by OAuth client. The local quota meter is
-an estimate from this app only; Google Cloud Console remains authoritative for each project's
-total quota.
+The local quota meter is an estimate from this app only; Google Cloud Console remains
+authoritative for the project's total quota.
 
 Official references checked for this feature: [YouTube upload/audit guidance](https://developers.google.com/youtube/data/guides/uploading_a_video),
 [videos.update](https://developers.google.com/youtube/data/reference/rest/v3/videos/update),

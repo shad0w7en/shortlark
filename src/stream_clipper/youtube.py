@@ -48,6 +48,7 @@ AUTH_REASONS = {"authError", "invalidCredentials", "insufficientPermissions",
 TRANSIENT_REASONS = {"backendError", "internalError", "rateLimitExceeded",
                      "userRateLimitExceeded", "serviceUnavailable", "processingFailure"}
 
+LOGIN_COMMAND = "shortlark youtube-login"
 TESTING_MODE_HELP = (
     "Google refused to refresh your YouTube login (invalid_grant). The usual cause is an OAuth "
     "consent screen left in 'Testing' mode, where logins expire after 7 days. Fix it once in "
@@ -146,34 +147,27 @@ def token_meta(path: Path) -> dict[str, Any]:
         return {}
 
 
-def load_credentials(
-    token_path: Path,
-    refresh: bool = True,
-    login_command: str = "shortlark youtube-login",
-) -> Any:
+def load_credentials(token_path: Path, refresh: bool = True) -> Any:
     """Load saved credentials, refreshing if needed. Raises YouTubeError(AUTH)."""
     from google.auth.exceptions import RefreshError, TransportError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
     if not token_path.is_file():
-        raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {login_command}")
+        raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {LOGIN_COMMAND}")
     try:
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     except (ValueError, json.JSONDecodeError):
         raise YouTubeError(AUTH, "badToken", "The saved YouTube login is unreadable. Run:  "
-                           f"{login_command}") from None
+                           f"{LOGIN_COMMAND}") from None
     if refresh and (not creds.valid) and creds.refresh_token:
         try:
             creds.refresh(Request())
         except RefreshError as exc:
             if "invalid_grant" in str(exc):
-                help_text = TESTING_MODE_HELP.replace(
-                    "shortlark youtube-login", login_command
-                )
-                raise YouTubeError(AUTH, "invalid_grant", help_text) from None
+                raise YouTubeError(AUTH, "invalid_grant", TESTING_MODE_HELP) from None
             raise YouTubeError(AUTH, "refresh", f"YouTube login could not be refreshed: {exc}. "
-                               f"Run:  {login_command}") from None
+                               f"Run:  {LOGIN_COMMAND}") from None
         except TransportError as exc:
             raise YouTubeError(TRANSIENT, "network",
                                f"No connection to Google: {exc}") from None
@@ -181,12 +175,12 @@ def load_credentials(
         save_token(creds, token_path, meta or None)
     if not creds.valid and not creds.refresh_token:
         raise YouTubeError(AUTH, "expired", "YouTube login expired. Run:  "
-                           f"{login_command}")
+                           f"{LOGIN_COMMAND}")
     return creds
 
 
 def login(client_secret: Path, token_path: Path, expected_channel: str = "",
-          open_browser: bool = True, role: str = "Uploads") -> dict[str, str]:
+          open_browser: bool = True) -> dict[str, str]:
     """Run the browser login with the account/brand-account chooser, save the token
     (chmod 600) and return the chosen channel."""
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -210,7 +204,8 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
     channel = client.channel()
     extra["channel_id"], extra["channel_title"] = channel["id"], channel["title"]
     save_token(creds, token_path, extra)
-    print(f"Logged in. {role} will use channel: {channel['title']} ({channel['id']})")
+    print("Logged in. Uploads and scheduling will use channel: "
+          f"{channel['title']} ({channel['id']})")
     print(f"Login saved to {token_path} (readable only by you).")
     if expected_channel and channel["title"].strip().lower() != expected_channel.strip().lower():
         print(f"WARNING: expected channel '{expected_channel}' but you picked "

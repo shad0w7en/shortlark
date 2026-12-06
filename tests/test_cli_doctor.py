@@ -134,7 +134,7 @@ def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
     credentials = []
     monkeypatch.setattr(
         youtube, "load_credentials",
-        lambda path, **kwargs: credentials.append((path, kwargs)) or object(),
+        lambda path: credentials.append(path) or object(),
     )
     monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
     monkeypatch.setattr(
@@ -147,51 +147,27 @@ def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
 
     assert cli.main(["schedule-shorts"]) == 0
     assert calls == [(False, None, True, None)]
-    assert credentials[0][0] == paths.default_token_file()
+    assert credentials == [paths.default_token_file()]
 
 
-def test_schedule_shorts_uses_configured_scheduler_project(monkeypatch):
+def test_old_separate_scheduler_settings_are_ignored_for_one_sign_in(monkeypatch):
     from stream_clipper import shorts_scheduler, youtube
     from stream_clipper.shorts_scheduler import ScheduleRun
 
     monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE", "scheduler.json")
     monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_TOKEN_FILE", "scheduler-token.json")
-    credentials = []
-    monkeypatch.setattr(
-        youtube, "load_credentials",
-        lambda path, **kwargs: credentials.append((path, kwargs)) or object(),
-    )
+    credentials, logins = [], []
+    monkeypatch.setattr(youtube, "load_credentials",
+                        lambda path: credentials.append(path) or object())
     monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
-    monkeypatch.setattr(
-        shorts_scheduler, "run_schedule_job",
-        lambda *_args, **_kwargs: ScheduleRun(),
-    )
+    monkeypatch.setattr(shorts_scheduler, "run_schedule_job",
+                        lambda *_args, **_kwargs: ScheduleRun())
+    monkeypatch.setattr(youtube, "login", lambda *args, **kwargs: logins.append(args))
 
     assert cli.main(["schedule-shorts"]) == 0
-    assert credentials == [(
-        Path("scheduler-token.json"),
-        {"login_command": "shortlark youtube-login --scheduler"},
-    )]
-
-
-def test_scheduler_login_uses_scheduler_client_and_token(monkeypatch):
-    from stream_clipper import youtube
-
-    cfg = Config()
-    cfg.youtube.scheduler_client_secret_file = "scheduler-client.json"
-    cfg.youtube.scheduler_token_file = "scheduler-token.json"
-    calls = []
-    monkeypatch.setattr(cli, "_load", lambda _args: cfg)
-    monkeypatch.setattr(
-        youtube, "login",
-        lambda *args, **kwargs: calls.append((args, kwargs)),
-    )
-
-    assert cli.main(["youtube-login", "--scheduler", "--no-browser"]) == 0
-    assert calls == [(
-        (Path("scheduler-client.json"), Path("scheduler-token.json"), ""),
-        {"open_browser": False, "role": "Shorts scheduling"},
-    )]
+    assert cli.main(["youtube-login", "--no-browser"]) == 0
+    assert credentials == [paths.default_token_file()]
+    assert logins == [(paths.default_client_secret(), paths.default_token_file(), "")]
 
 
 def test_schedule_shorts_history_reads_persistent_job_events(capsys):

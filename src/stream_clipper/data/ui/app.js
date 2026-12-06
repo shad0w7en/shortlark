@@ -325,11 +325,11 @@ async function settings() {
   const obsMessage = h("span", { role: "status" });
   const signInMessage = h("span", { role: "status", class: "muted" });
   const ytdlpMessage = h("span", { role: "status" });
-  const signInButton = (scheduler, label) => h("button", { onclick: async () => {
-    const r = await api.sign_in(scheduler); if (!r.started) { toast(r.message); return; }
+  const signInButton = h("button", { onclick: async () => {
+    const r = await api.sign_in(); if (!r.started) { toast(r.message); return; }
     signInMessage.className = "muted"; signInMessage.textContent = "Finish signing in in your browser…";
     const end = await follow("sign_in", () => {});
-    signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, label);
+    signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, "Sign in to YouTube");
 
   function values() {
     const v = {};
@@ -387,10 +387,9 @@ async function settings() {
       h("section", { class: "card" }, h("h2", {}, "YouTube"),
         h("p", {}, s.oauth_saved ? "Your Google client file is saved." : "No Google client file yet."),
         h("div", { class: "row" },
-          h("button", { onclick: async () => { const r = await api.choose_google_file(false); if (r.message) toast(r.message); } }, "Choose Google client file"),
-          signInButton(false, s.scheduler_oauth_saved ? "Sign in for uploads" : "Sign in to YouTube"),
-          s.scheduler_oauth_saved ? signInButton(true, "Sign in for scheduling") : null),
-        s.scheduler_oauth_saved ? h("p", { class: "muted small" }, "Scheduling uses its own Google project, so it has its own sign-in.") : null,
+          h("button", { onclick: async () => { const r = await api.choose_google_file(); if (r.message) toast(r.message); } }, "Choose Google client file"),
+          signInButton),
+        h("p", { class: "muted small" }, "One sign-in is used for both uploads and scheduling."),
         signInMessage),
       h("section", { class: "card" }, h("h2", {}, "OBS and clips"),
         h("div", { class: "row" }, field("OBS host", text("host")), field("Port", text("port", { type: "number" }))),
@@ -473,12 +472,12 @@ async function openWizard() {
           h("li", {}, "OAuth consent screen → External; add yourself as a test user."),
           h("li", {}, "Credentials → Create credentials → OAuth client ID → Desktop app → Download JSON.")),
         h("p", {}, s.oauth_saved ? "A Google client file is already saved. You can choose a new one." : ""),
-        h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => say(await api.choose_google_file(false)) }, "Choose the downloaded file")), msg];
+        h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => say(await api.choose_google_file()) }, "Choose the downloaded file")), msg];
       case "YouTube": return [h("h1", {}, "Sign in to YouTube"),
         h("p", {}, "Your browser opens. Pick your Google account, then the channel your Shorts are on."),
         h("p", { class: "muted" }, "If Google says the app is not verified, press Advanced → Go to (unsafe). It is your own project."),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
-          const r = await api.sign_in(false); if (!r.started) { say({ ok: false, message: r.message }); return; }
+          const r = await api.sign_in(); if (!r.started) { say({ ok: false, message: r.message }); return; }
           msg.textContent = "Waiting for you to finish in the browser…";
           say(await follow("sign_in", () => {})); } }, "Sign in")), msg];
       case "AI": return [h("h1", {}, "Your AI key"),

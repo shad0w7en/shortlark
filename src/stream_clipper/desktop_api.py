@@ -337,7 +337,7 @@ class DesktopApi:
             cfg = self._cfg()
         except ConfigError:
             return {"ok": False, "text": "Settings need attention"}
-        token = cfg.scheduler_token_path()
+        token = cfg.token_path()
         if not token.is_file():
             return {"ok": False, "text": "Not signed in"}
         meta = token_meta(token) or {}
@@ -495,7 +495,6 @@ class DesktopApi:
             "ai_key_saved": bool(cfg.youtube.ai_api_key),
             "obs_password_saved": bool(cfg.obs.password),
             "oauth_saved": cfg.client_secret_path().is_file(),
-            "scheduler_oauth_saved": cfg.scheduler_uses_separate_project,
             "automation": {"enabled": enabled,
                            "time": (self._automation("start_time") if enabled else None)
                            or "09:00"},
@@ -526,7 +525,7 @@ class DesktopApi:
         except ConfigError:
             return Config()
 
-    def choose_google_file(self, scheduler: bool = False) -> dict[str, Any]:
+    def choose_google_file(self) -> dict[str, Any]:
         """Let the user pick their Google Desktop OAuth JSON, check it and keep a copy."""
         from stream_clipper.setup_wizard import write_env
         from stream_clipper.youtube import ClientSecretError
@@ -539,13 +538,10 @@ class DesktopApi:
             webview.FileDialog.OPEN, file_types=("Google client file (*.json)",))
         if not picked:
             return {"ok": False, "message": ""}
-        target = paths.default_scheduler_client_secret() if scheduler \
-            else paths.default_client_secret()
+        target = paths.default_client_secret()
         try:
             app_actions.import_client_secret(Path(picked[0]), target)
-            key = "STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE" if scheduler \
-                else "STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"
-            write_env({key: str(target)})
+            write_env({"STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE": str(target)})
         except (ClientSecretError, OSError) as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": "Google client file saved on this PC."}
@@ -562,9 +558,9 @@ class DesktopApi:
             return {"ok": False, "path": ""}
         return {"ok": True, "path": str(picked[0])}
 
-    def sign_in(self, scheduler: bool = False) -> dict[str, Any]:
+    def sign_in(self) -> dict[str, Any]:
         def work() -> str:
-            _text, channel = app_actions.youtube_login(self._cfg(), scheduler=bool(scheduler))
+            _text, channel = app_actions.youtube_login(self._cfg())
             return f"Signed in. Using channel: {channel['title']}"
         return self._background("sign_in", work)
 

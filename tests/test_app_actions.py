@@ -34,15 +34,12 @@ def test_typed_secrets_and_new_oauth_files_are_saved():
     form.password, form.ai_api_key = "obs-pass", "  key-123  "
     cfg = app_actions.config_from_form(Config(), form)
 
-    updates = app_actions.settings_env_updates(cfg, form, oauth_override=True,
-                                               scheduler_oauth_override=True)
+    updates = app_actions.settings_env_updates(cfg, form, oauth_override=True)
 
     assert updates["STREAMCLIPPER_OBS_PASSWORD"] == "obs-pass"
     assert updates["STREAMCLIPPER_YOUTUBE_AI_API_KEY"] == "key-123"
     assert updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] == \
         str(paths.default_client_secret())
-    assert updates["STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE"] == \
-        str(paths.default_scheduler_client_secret())
 
 
 @pytest.mark.parametrize(("field", "value", "message"), [
