@@ -171,13 +171,20 @@ def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None
     return graph + f"{fps},format=yuv420p[v]"
 
 
+def chosen_tracks(tracks: list[int], audio_streams: int) -> list[int]:
+    """OBS track numbers (from 1) to use that exist in the file. An empty setting means
+    every track; if none of the chosen tracks exist, track 1."""
+    if audio_streams == 0:
+        return []
+    chosen = [t for t in (tracks or range(1, audio_streams + 1)) if t <= audio_streams]
+    return chosen or [1]
+
+
 def audio_args(cfg: ClipConfig, audio_streams: int) -> tuple[list[str], str | None]:
     """Returns (extra filter_complex parts, map label/spec) for the chosen audio tracks."""
-    if audio_streams == 0:
-        return [], None
-    tracks = [t for t in (cfg.audio_tracks or range(1, audio_streams + 1)) if t <= audio_streams]
+    tracks = chosen_tracks(cfg.audio_tracks, audio_streams)
     if not tracks:
-        tracks = [1]
+        return [], None
     if len(tracks) == 1:
         return [], f"0:a:{tracks[0] - 1}"
     ins = "".join(f"[0:a:{t - 1}]" for t in tracks)
