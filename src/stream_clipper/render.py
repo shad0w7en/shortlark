@@ -95,11 +95,38 @@ def placement(plan: LayoutPlan) -> Placement:
     return Placement(round(h * 0.24), round(h * 0.10))  # above YouTube's bottom buttons
 
 
+# Bold capitals in Arial are at most about 0.7 of the font size wide; the subtitle header
+# turns automatic wrapping off (WrapStyle 2), so the hook is split into lines here.
+HOOK_CHAR_WIDTH = 0.7
+HOOK_SIDE_MARGIN = 60
+HOOK_BOX = 18
+
+
+def caption_size(plan: LayoutPlan) -> int:
+    return round(plan.output_w * 0.075)
+
+
+def hook_chars_per_line(plan: LayoutPlan) -> int:
+    usable = plan.output_w - 2 * (HOOK_SIDE_MARGIN + HOOK_BOX)
+    return max(8, int(usable / (round(caption_size(plan) * 1.1) * HOOK_CHAR_WIDTH)))
+
+
+def hook_lines(hook: str, per_line: int) -> list[str]:
+    """Whole words per line, each line at most `per_line` characters (a longer word alone)."""
+    lines: list[str] = []
+    for word in hook.split():
+        if lines and len(lines[-1]) + 1 + len(word) <= per_line:
+            lines[-1] += " " + word
+        else:
+            lines.append(word)
+    return lines
+
+
 def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float,
                  hook_seconds: float = HOOK_SECONDS) -> str:
     w, h = plan.output_w, plan.output_h
     where = placement(plan)
-    size = round(w * 0.075)
+    size = caption_size(plan)
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
         "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
@@ -110,14 +137,16 @@ def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float
         f"Style: Caption,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,"
         f"100,100,0,0,1,6,2,2,40,40,{where.caption_margin},1",
         f"Style: Hook,Arial,{round(size * 1.1)},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,"
-        f"-1,0,0,0,100,100,0,0,3,18,0,8,60,60,{where.hook_margin},1",
+        f"-1,0,0,0,100,100,0,0,3,{HOOK_BOX},0,8,{HOOK_SIDE_MARGIN},{HOOK_SIDE_MARGIN},"
+        f"{where.hook_margin},1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     events = []
     if hook:
         events.append(f"Dialogue: 1,{_ass_time(0)},{_ass_time(min(hook_seconds, duration))},"
-                      f"Hook,,0,0,0,,{ass_text(hook)}")
+                      "Hook,,0,0,0,,"
+                      + r"\N".join(hook_lines(ass_text(hook), hook_chars_per_line(plan))))
     for line in caption_lines(words):
         for i, word in enumerate(line):
             end = line[i + 1].start if i + 1 < len(line) else word.end

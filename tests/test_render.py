@@ -68,6 +68,17 @@ def test_hook_shows_first_and_text_cannot_style_itself():
     assert "{\\fs200}" not in doc and "(/fs200)big" in doc
 
 
+def test_a_long_hook_is_split_into_lines_that_fit_the_screen():
+    """'APNA HI NADE BHOOL GAYA' ran off both sides of a real Short: WrapStyle 2 never wraps."""
+    doc = render.ass_document([], "APNA HI NADE BHOOL GAYA", SINGLE, 5)
+    hook = next(line for line in doc.splitlines() if line.startswith("Dialogue: 1"))
+    lines = hook.split(",,", 1)[1].split(",", 4)[-1].split("\\N")
+    assert lines == ["APNA HI NADE", "BHOOL GAYA"]
+    assert all(len(x) <= render.hook_chars_per_line(SINGLE) for x in lines)
+    longest = "W" * 40                               # one long word still shows, on its own
+    assert render.hook_lines(f"OK {longest}", 14) == ["OK", longest]
+
+
 def test_command_cuts_joins_and_lays_out_once(tmp_path):
     from stream_clipper.ffmpeg import ProbeInfo
 
