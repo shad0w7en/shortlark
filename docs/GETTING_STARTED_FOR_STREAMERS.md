@@ -139,8 +139,8 @@ Short you will title yourself). Common reasons:
 
 ## 6. Make clips while you stream
 
-1. In **Settings > OBS and clips**, check the replay folder (leave it empty to use OBS's),
-   the shape (**Tall 9:16** or **Square 1:1**) and the gameplay share (60% by default), then
+1. In **Settings > OBS and clips**, check the replay folder. Press **Browse…** to pick it,
+   or **Use OBS's folder** to leave it empty and follow OBS. Then check the shape (**Tall 9:16** or **Square 1:1**) and the gameplay share (60% by default), then
    press **Save**. **Run setup check** tests OBS, FFmpeg, your Google file and sign-in.
 
    ![Settings](images/settings.png)
@@ -149,6 +149,10 @@ Short you will title yourself). Common reasons:
    (`ShortlarkTray.exe`) can also watch OBS while the window is closed.
 3. During your stream, press the OBS **Save Replay** hotkey. A notification appears when the
    Short is made, and another when it is uploaded (unlisted by default).
+4. The **Your Shorts** card on the Dashboard shows what is happening right now (making a
+   Short, uploading with a percentage, or uploads paused and why) and where each recent
+   Short has got to: uploading, trying again later, uploaded, title written, scheduled (with
+   when it goes public) or needs review. **Studio** opens a Short in YouTube Studio.
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
 square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay

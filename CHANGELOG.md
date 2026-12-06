@@ -10,6 +10,15 @@ versions follow SemVer.
   with Shortlark, a free tool for streamers, and viewers can reach Shadow7en on Insta or YT
   if they want to use it or need help. It is added once, and never pushes a description
   past YouTube's limit.
+- **Your Shorts** on the Dashboard: what is happening right now (making a Short from a
+  replay, uploading with a percentage, uploads paused and why) and where each recent Short
+  has got to, from uploading to scheduled, with a Studio link. It also shows what the tray
+  app is doing, and refreshes every 2 seconds while something is happening.
+- **Browse…** and **Use OBS's folder** buttons for the replay folder in Settings.
+
+### Fixed
+- The Clipper tile no longer spills a long replay folder path out of its box; it shows
+  the folder's name, with the full path on hover.
 
 ### Changed
 - The GitHub repository is now `shad0w7en/shortlark`. Old `stream-clipper` links

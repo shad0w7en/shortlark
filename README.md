@@ -32,7 +32,9 @@ for download, setup, and your first clip.
 [Releases page](https://github.com/shad0w7en/shortlark/releases), either download the
 portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
 wizard connects OBS, your Google project, your YouTube channel and your AI key. The window has
-a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. OBS Studio
+a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. The
+Dashboard's **Your Shorts** card shows live progress (making a Short, upload percentage,
+paused uploads) and each recent Short's step, from upload to scheduled. OBS Studio
 is still required for replay capture; each user also needs their own Google Desktop OAuth
 client and AI provider key for AI metadata.
 
