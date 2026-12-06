@@ -72,15 +72,16 @@ Then, in either case:
    the password. *Settings > Output > Replay Buffer*: enable it and set the length. Click
    **Start Replay Buffer** (or let it start with the stream). Give **Save Replay** a hotkey
    in *Settings > Hotkeys*.
-2. **YouTube:** create your own Google OAuth client (see [YouTube setup](#youtube-setup),
-   about 10 minutes, once).
+2. **YouTube:** release builds sign in through Shortlark's own Google app, so there's
+   nothing to create. Running from source, create your own Google OAuth client first (see
+   [YouTube setup](#youtube-setup), about 10 minutes, once).
 3. Run the wizard:
    ```powershell
    shortlark setup        # or: ShortlarkCLI.exe setup
    ```
    It installs FFmpeg with winget if needed, connects to OBS, reads OBS's Recording Path,
-   lets you pick the facecam source from a list, copies your `client_secret.json` and
-   logs you in to YouTube.
+   lets you pick the facecam source from a list and logs you in to YouTube (from source,
+   it first copies your `client_secret.json`).
 4. Check everything:
    ```powershell
    shortlark doctor
@@ -100,8 +101,11 @@ a menu.
 The [release workflow](.github/workflows/release.yml) runs when a `v*` version tag is pushed
 (an ordinary branch push does not publish a release). It builds the dashboard, CLI, and tray
 executables, bundles Python dependencies and FFmpeg 9.1, then publishes a portable ZIP and a
-Windows installer. Releases target Windows 10/11 x64. OBS, per-user OAuth files, and AI keys are
-not bundled. The smoke test checks that `Shortlark.exe` contains its window (pywebview,
+Windows installer. Releases target Windows 10/11 x64. OBS, sign-ins and AI keys are not
+bundled. Shortlark's Desktop OAuth client is: the workflow writes it to
+`src/stream_clipper/data/google_client.json` from the `GOOGLE_DESKTOP_CLIENT_JSON` repository
+secret, checks it with `scripts/check_google_client.py`, and fails a tag build without it.
+The file is git-ignored and the secret scan refuses it. The smoke test checks that `Shortlark.exe` contains its window (pywebview,
 pythonnet and the WebView2 library; exit code 2 if not) and FFmpeg. pywebview and pythonnet
 ship their own PyInstaller hooks, so no extra build flags are needed. FFmpeg's license, build README, and source notice ship with the packages. The
 executables are unsigned, so Windows SmartScreen may show a warning.
@@ -110,7 +114,9 @@ executables are unsigned, so Windows SmartScreen may show a warning.
 
 ## YouTube setup
 
-Everyone who uses Shortlark needs **their own** Google OAuth client. It's free.
+From 1.5, release builds sign in through Shortlark's own Google app; press **Sign in to
+YouTube** and you're done. The steps below are for running from source (or 1.4 and
+earlier), where you need **your own** Google OAuth client. It's free.
 
 1. Go to <https://console.cloud.google.com/>, then create a project (e.g. "Shortlark").
 2. **APIs & Services > Library**: search **YouTube Data API v3** and click **Enable**.
@@ -333,9 +339,9 @@ unlimited. Each Short is scheduled as soon as its text is ready, so a stopped ru
 nothing. If YouTube's API quota or rate limit is reached while scheduling, the run ends
 straight away; Shorts whose text is ready stay ready, and the next run schedules them. To carry
 on the same day, choose another Google client for scheduling and press **Run now** again.
-If the AI key, model or account is wrong (for example no credits left), the
-run stops before touching any Short and tells you what to fix; the configured model is
-checked once per run. The regular uploader/clip hotkey path remains separate.
+If shortlark.in can't confirm your YouTube sign-in, the run stops before touching any
+Short and asks you to sign in again. When the channel's 10 AI titles for the day are used,
+the remaining Shorts wait for the next day without counting as failures. The regular uploader/clip hotkey path remains separate.
 
 Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 
@@ -349,20 +355,18 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | `youtube.shorts_transcript_sources` | `["yt-dlp", "youtube_api"]` | Transcript sources, in the order to try them; leave one out to turn it off |
 | `youtube.shorts_max_attempts` | `3` | Failed attempts (limits and missing captions not counted) before manual review |
 | `youtube.shorts_caption_wait_hours` | `48` | Send a Short to manual review if captions are still missing this long after upload |
-| `youtube.ai_provider` | `gemini` | `gemini`, `claude` or `gpt` |
-| `youtube.ai_model` | `gemini-3.5-flash-lite` | Provider model ID |
-| `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\StreamClipper\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
 | `youtube.ai_min_interval_seconds` | `4.0` | Minimum time between AI requests; 429 responses are retried using `Retry-After` |
 
-Google's current Gemini pricing page lists **`gemini-3.5-flash-lite`** as free on the standard
-Gemini API tier. On the free tier, Google may use submitted content to improve its products;
-review its current terms before sending transcripts. Claude and GPT providers are configurable
-but their API usage is billed or requires available credits. Keep the provider key in the
-per-user `.env`, never in the repository or a committed config file.
+From 1.5, titles and descriptions come from shortlark.in, free for up to 10 Shorts per
+channel a day (UTC). The app sends each Short's transcript and caption language with its
+short-lived YouTube access token; shortlark.in checks the token with Google, asks Gemini, and
+keeps neither the transcript nor the result (see https://shortlark.in/legal/privacy). There
+is no provider, model or key to set, and old `youtube.ai_provider`, `ai_model` and
+`ai_api_key` settings are ignored. `SHORTLARK_SERVICE_URL` points the app at a local
+server for development (https, or http to localhost only).
 
-In the Shortlark window, open **Settings**. Set the provider, model and key under **AI for
-titles and descriptions** (**Test key and model** checks them), and the cutoff, times, gap and
-maximum videos per run under **When Shorts go public**, then press **Save**. On the Dashboard,
+In the Shortlark window, open **Settings** and set the cutoff, times, gap and maximum videos
+per run under **When Shorts go public**, then press **Save**. On the Dashboard,
 press **Preview next run** and inspect the proposed metadata and times before **Run now**.
 
 Scheduling uses the same Google client and sign-in as uploads. Up to 1.3.1 it could use a

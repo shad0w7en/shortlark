@@ -8,7 +8,7 @@ Shortlark watches for OBS replay saves, makes a clip, and adds it to the YouTube
 upload queue. New clips are **unlisted by default**. (Shortlark used to be called Stream
 Clipper; if you used it before, your settings carry over.)
 
-You need OBS Studio, an internet connection, and your own Google Desktop OAuth client.
+You need OBS Studio, an internet connection and a YouTube channel.
 FFmpeg and the Python dependencies are included in the Windows release. You do not need
 Python, pip, Git, or a separate FFmpeg install.
 
