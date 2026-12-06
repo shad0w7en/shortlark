@@ -59,7 +59,7 @@ jobs:
           $version = python -c "import stream_clipper; print(stream_clipper.__version__)"
           if ("${{ github.ref_type }}" -eq "tag") {
             if ("${{ github.ref_name }}" -ne "free-v$version") {
-              throw "Tag ${{ github.ref_name }} does not match free-v$version. Bump pyproject.toml and src/stream_clipper/__init__.py first."
+              throw "Tag ${{ github.ref_name }} does not match the app version $version (expected free-v$version). Bump pyproject.toml and src/stream_clipper/__init__.py first."
             }
             $label = "v$version"
           } else {
