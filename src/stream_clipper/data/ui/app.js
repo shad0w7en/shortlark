@@ -151,8 +151,49 @@ function clipsCard(c) {
   return card;
 }
 
+// AI Shorts: what is being made now and where each one has got to, with the user's actions.
+// Refreshes itself like the clips card. Hidden until AI Shorts is turned on or used.
+function aiCard(a) {
+  const card = h("section", { class: "card", "aria-label": "AI Shorts" });
+  const act = async (action, id) => {
+    if (action === "open") { const r = await api.ai_open(id); if (!r.ok) toast(r.message); return; }
+    if (action === "upload_again" && !await confirmDialog("Upload this Short again?",
+        "Only do this if you checked YouTube Studio and the Short is not there. Otherwise it is uploaded twice.",
+        "Upload again")) return;
+    const r = await api.ai_action(action, id);
+    toast(r.message);
+    fill(await api.ai_shorts());
+  };
+  const labels = { open: "Watch", approve: "Approve upload", retry: "Retry", upload_again: "Upload again" };
+  const fill = (a) => card.replaceChildren(
+    h("div", { class: "row between" }, h("h2", {}, "AI Shorts"),
+      h("span", { class: "muted small" }, a.enabled ? (a.live ? "Made during the stream" : "Made after the stream ends") : "Turned off in Settings")),
+    a.now.length ? h("div", { class: "now" }, a.now.map((n) => h("div", { class: `now-line ${n.level}` },
+      h("span", { class: "spinner" }), h("span", { class: "grow" }, n.text)))) : null,
+    a.items.length ? h("div", { class: "list" }, a.items.map((i) =>
+      h("div", {}, h("span", { class: "when" }, i.when),
+        h("span", { class: "grow" }, h("div", { class: "strong" }, i.title || i.name),
+          h("div", { class: `small step ${i.level}` }, i.text)),
+        h("span", { class: "row" },
+          i.actions.map((x) => h("button", { class: x === "approve" ? "primary" : "", onclick: () => act(x, i.id) }, labels[x])),
+          i.video_id ? h("a", { onclick: () => api.open("studio", i.video_id) }, "Studio") : null))))
+      : h("p", { class: "empty" }, "No AI Shorts yet. Press your OBS Save Replay hotkey during a stream."));
+  fill(a);
+  const poll = async (wait) => {
+    await new Promise((done) => setTimeout(done, wait));
+    if (!card.isConnected) return;
+    let next;
+    try { next = await api.ai_shorts(); } catch { poll(10000); return; }
+    if (!card.isConnected) return;
+    fill(next);
+    poll(next.busy ? 2000 : 10000);
+  };
+  poll(a.busy ? 2000 : 10000);
+  return card;
+}
+
 async function dashboard() {
-  const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
+  const [d, c, a] = await Promise.all([api.dashboard(), api.clips(), api.ai_shorts()]);
   const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
   const runStatus = h("span", { class: "muted small" });
 
@@ -211,7 +252,8 @@ async function dashboard() {
           ? `${plural(d.scheduled.count, "Short")}, through ${d.scheduled.until}` : "Nothing yet")),
       h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
         h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
-    clipsCard(c),
+    a.enabled || a.items.length ? aiCard(a) : null,
+    a.enabled ? null : clipsCard(c),
     outputBox,
     h("div", { class: "cols" },
       h("section", { class: "card" },
@@ -319,6 +361,10 @@ async function settings() {
   const autoToggle = h("input", { type: "checkbox", class: "toggle", checked: s.automation.enabled });
   const autoTime = h("input", { type: "time", value: s.automation.time });
   const windowToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_window_enabled });
+  const aiToggles = {};
+  const aiCheck = (name) => (aiToggles[name] = h("input", { type: "checkbox", checked: f[name] }));
+  const aiEnabled = (aiToggles.ai_shorts_enabled = h("input", { type: "checkbox", class: "toggle", checked: f.ai_shorts_enabled }));
+  const tracks = [["0", "Same as clips"], ...[1, 2, 3, 4, 5, 6].map((n) => [String(n), `Track ${n}`])];
   const aiKey = h("input", { type: "password", placeholder: s.ai_key_saved ? "Saved (type to replace)" : "Paste your AI key", autocomplete: "off" });
   const obsPassword = h("input", { type: "password", placeholder: s.obs_password_saved ? "Saved (type to replace)" : "OBS WebSocket password", autocomplete: "off" });
   const aiMessage = h("span", { role: "status" });
@@ -335,6 +381,7 @@ async function settings() {
     const v = {};
     for (const [name, el] of Object.entries(inputs)) v[name] = el.value;
     v.shorts_window_enabled = windowToggle.checked;
+    for (const [name, el] of Object.entries(aiToggles)) v[name] = el.checked;
     v.split = Number(inputs.split.value);
     if (aiKey.value.trim()) v.ai_api_key = aiKey.value.trim();
     if (obsPassword.value) v.password = obsPassword.value;
@@ -415,6 +462,24 @@ async function settings() {
             const r = await api.check_setup(); if (!r.started) { toast(r.message); return; }
             const end = await follow("doctor", () => {}); textDialog("Setup check", end.output); } }, "Run setup check")),
         obsMessage),
+      h("section", { class: "card" }, h("h2", {}, "AI Shorts"),
+        h("label", { class: "switch" }, h("span", {}, "Make, upload and schedule each replay with AI"), aiEnabled),
+        h("p", { class: "muted small" }, "Each replay is listened to on this PC, the AI picks the best part and writes the title, " +
+          "and it is uploaded as private with a publish time. Only the words, their timings, loudness numbers and the game name go to the AI. " +
+          "Stop and start watching after saving to use the new settings."),
+        h("label", { class: "row" }, aiCheck("ai_shorts_review"), "Let me approve each Short before it is uploaded"),
+        h("label", { class: "row" }, aiCheck("ai_shorts_live"), "Make Shorts during the stream (uses some CPU while you play)"),
+        h("label", { class: "row" }, aiCheck("ai_shorts_captions"), "Word-by-word captions"),
+        h("label", { class: "row" }, aiCheck("ai_shorts_hook"), "Short hook text at the top"),
+        h("div", { class: "row" },
+          field("From", text("ai_shorts_window_start", { type: "time" })),
+          field("Until", text("ai_shorts_window_end", { type: "time" })),
+          field("Hours apart", text("ai_shorts_gap_hours", { type: "number", min: "0.25", step: "0.25" }))),
+        h("div", { class: "row" },
+          field("Microphone track", select("ai_shorts_mic_track", tracks)),
+          field("Game audio track", select("ai_shorts_game_track", tracks))),
+        h("p", { class: "muted small" }, "India time. Shorts never go public sooner than 30 minutes ahead. " +
+          "The tracks are the OBS audio tracks in your replay; with separate tracks, silence is only cut when the game is quiet too.")),
       h("section", { class: "card" }, h("h2", {}, "Caption downloader (yt-dlp)"),
         h("p", {}, `Version ${s.ytdlp.version}${s.ytdlp.downloaded ? " (updated by you)" : " (built in)"}.`),
         h("p", { class: "muted small" }, "If captions stop downloading, YouTube may have changed something. Updating yt-dlp usually fixes it, without a new Shortlark."),

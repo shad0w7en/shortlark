@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 import webbrowser
@@ -656,6 +657,93 @@ class DesktopApi:
             self._engine = None
             self._watch_status = f"Could not start: {exc}"
 
+    # ---- AI Shorts
+    def _ai_jobs(self, create: bool):
+        """The AI Shorts job store, or None while the feature has never been used (so the
+        window writes nothing new to the database with the feature off)."""
+        from stream_clipper.ai_jobs import AiJobs
+
+        db = paths.queue_db()
+        if not create:
+            if not db.is_file():
+                return None
+            con = sqlite3.connect(str(db))
+            try:
+                found = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                                    "name='ai_jobs'").fetchone()
+            finally:
+                con.close()
+            if not found:
+                return None
+        return AiJobs(db)
+
+    def ai_shorts(self, limit: int = 15) -> dict[str, Any]:
+        """Live status and recent AI Shorts, in plain words, with the actions each allows."""
+        from stream_clipper.ai_pipeline import KEY_AI_WORKING
+        from stream_clipper.queue_db import UploadQueue
+
+        cfg = self._safe_cfg()
+        a = cfg.ai_shorts
+        live = a.process_when == "live"
+        result: dict[str, Any] = {"enabled": a.enabled, "live": live, "now": [], "items": [],
+                                  "busy": False}
+        jobs = self._ai_jobs(create=False)
+        if jobs is None:
+            return result
+        try:
+            rows = jobs.list(limit)
+        finally:
+            jobs.close()
+        queue = UploadQueue(paths.queue_db())
+        try:
+            working = _json_state(queue.get_state(KEY_AI_WORKING))
+        finally:
+            queue.close()
+        now = self._clock()
+        if working and now - float(working.get("since", 0)) < MAKING_STALE_SECONDS:
+            verb = AI_STEP_VERBS.get(str(working.get("step")), "Working on")
+            result["now"].append({"text": f"{verb} {working.get('name', 'a replay')}",
+                                  "level": "busy"})
+            result["busy"] = True
+        result["items"] = [ai_job_view(row, now, live) for row in rows]
+        return result
+
+    def ai_action(self, action: str, job_id: int) -> dict[str, Any]:
+        """approve | retry | upload_again for one AI Short."""
+        jobs = self._ai_jobs(create=False)
+        if jobs is None or action not in ("approve", "retry", "upload_again"):
+            return {"ok": False, "message": "Nothing to do."}
+        try:
+            done = getattr(jobs, action)(int(job_id))
+        finally:
+            jobs.close()
+        worker = getattr(self._engine, "ai_worker", None)
+        if done and worker is not None:
+            worker.wake()
+        messages = {"approve": "Approved. It will be uploaded as private and scheduled.",
+                    "retry": "It will be tried again.",
+                    "upload_again": "It will be uploaded again."}
+        return {"ok": bool(done), "message": messages[action] if done else
+                "That Short has moved on already. The list is refreshed."}
+
+    def ai_open(self, job_id: int) -> dict[str, Any]:
+        """Open a made AI Short in the default video player (path read from the database)."""
+        jobs = self._ai_jobs(create=False)
+        job = None
+        if jobs is not None:
+            try:
+                job = jobs.get(int(job_id))
+            finally:
+                jobs.close()
+        output = Path(job["output_path"]) if job and job["output_path"] else None
+        if output is None or not output.is_file():
+            return {"ok": False, "message": "The video file is not there any more."}
+        try:
+            app_actions.open_path(output)
+        except OSError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True}
+
     def shutdown(self) -> None:
         if self._starting is not None:
             self._starting.set()
@@ -705,6 +793,58 @@ def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
     if privacy != "unlisted":
         return f"Uploaded ({privacy})", "good"
     return "Uploaded (unlisted) · title and time come with the next scheduling run", "info"
+
+
+AI_STEP_VERBS = {"transcribe": "Listening to", "plan": "Writing the edit for",
+                 "render": "Making the Short from", "upload": "Uploading the Short from",
+                 "schedule": "Setting the publish time for"}
+AI_WORKING = {"saved": "Listening…", "transcribed": "Writing the edit…",
+              "planned": "Making the video…", "rendered": "Uploading…",
+              "uploaded": "Setting the publish time…"}
+AI_WAITING = {"saved": "Waiting to be made", "transcribed": "Listened · edit comes next",
+              "planned": "Edit written · making the video next",
+              "rendered": "Made · upload comes next",
+              "uploaded": "Uploaded (private) · publish time comes next"}
+
+
+def ai_job_view(job: dict[str, Any], now: float, live: bool) -> dict[str, Any]:
+    """One AI Short for the window: where it has got to, in plain words, and what the
+    user can do with it."""
+    status, step, error = job["status"], job["step"], job.get("last_error") or ""
+    actions: list[str] = []
+    if status == "done":
+        if job.get("video_id"):
+            text, level = f"Scheduled · goes public {_when(job['publish_at'])}", "good"
+        else:
+            text, level = f"Dry run · would go public {_when(job['publish_at'])}", "info"
+    elif status == "working":
+        text, level = AI_WORKING.get(step, "Working…"), "busy"
+    elif status == "review":
+        text, level, actions = "Made · waiting for you to approve the upload", "warn", \
+            ["open", "approve"]
+    elif status == "held":
+        text, level, actions = f"Needs you: {_short_error(error)}", "bad", ["retry"]
+        if job.get("error_kind") == "unclear_upload":
+            actions = ["upload_again"]
+    elif status == "failed":
+        text, level, actions = f"Could not be made: {_short_error(error)}", "bad", ["retry"]
+    elif job.get("error_kind") == "paused" and error:
+        text, level = f"Waiting: {_short_error(error)}", "warn"
+    elif error and float(job.get("next_attempt_at") or 0) > now:
+        text, level = (f"Will try again {_when(job['next_attempt_at'])}: "
+                       f"{_short_error(error)}"), "warn"
+    else:
+        text, level = AI_WAITING.get(step, "Waiting"), "info"
+        if step == "saved" and not live:
+            text = "Saved · made after OBS stops streaming and recording"
+    if job.get("output_path") and status != "review" and step in (
+            "rendered", "uploaded", "scheduled"):
+        actions = ["open", *actions]
+    plan = _json_state(job.get("plan")) or {}
+    return {"id": job["id"], "name": Path(job["replay_path"]).name,
+            "when": _when(job["saved_at"]), "title": plan.get("title") or "",
+            "game": job.get("game") or "", "text": text, "level": level,
+            "actions": actions, "video_id": job.get("video_id") or ""}
 
 
 def plural(count: int, word: str) -> str:

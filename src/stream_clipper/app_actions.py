@@ -84,6 +84,17 @@ class SettingsForm:
     ai_model: str = ""
     ai_api_key: str = ""
     scheduler_oauth_path: str = ""
+    # AI Shorts. None = not on this form (the tray dashboard): keep the saved value.
+    ai_shorts_enabled: bool | None = None
+    ai_shorts_live: bool | None = None    # process during the stream instead of after it
+    ai_shorts_review: bool | None = None  # review each Short before it is uploaded
+    ai_shorts_gap_hours: str | None = None
+    ai_shorts_window_start: str | None = None
+    ai_shorts_window_end: str | None = None
+    ai_shorts_mic_track: str | None = None
+    ai_shorts_game_track: str | None = None
+    ai_shorts_captions: bool | None = None
+    ai_shorts_hook: bool | None = None
 
 
 def form_from_config(cfg: Config) -> SettingsForm:
@@ -105,6 +116,16 @@ def form_from_config(cfg: Config) -> SettingsForm:
         ai_provider=cfg.youtube.ai_provider,
         ai_model=cfg.youtube.ai_model,
         scheduler_oauth_path=cfg.youtube.scheduler_client_secret_file,
+        ai_shorts_enabled=cfg.ai_shorts.enabled,
+        ai_shorts_live=cfg.ai_shorts.process_when == "live",
+        ai_shorts_review=cfg.ai_shorts.review_before_upload,
+        ai_shorts_gap_hours=str(cfg.ai_shorts.gap_hours),
+        ai_shorts_window_start=cfg.ai_shorts.window_start,
+        ai_shorts_window_end=cfg.ai_shorts.window_end,
+        ai_shorts_mic_track=str(cfg.ai_shorts.mic_track),
+        ai_shorts_game_track=str(cfg.ai_shorts.game_track),
+        ai_shorts_captions=cfg.ai_shorts.captions,
+        ai_shorts_hook=cfg.ai_shorts.hook,
     )
 
 
@@ -137,10 +158,41 @@ def config_from_form(cfg: Config, form: SettingsForm) -> Config:
     cfg.youtube.scheduler_client_secret_file = form.scheduler_oauth_path.strip()
     if form.ai_api_key.strip():
         cfg.youtube.ai_api_key = form.ai_api_key.strip()
+    _apply_ai_shorts(cfg, form)
     problems = validate(cfg)
     if problems:
         raise ConfigError(problems)
     return cfg
+
+
+def _apply_ai_shorts(cfg: Config, form: SettingsForm) -> None:
+    a = cfg.ai_shorts
+    try:
+        if form.ai_shorts_gap_hours is not None:
+            a.gap_hours = float(str(form.ai_shorts_gap_hours).strip())
+    except ValueError:
+        raise ConfigError(["AI Shorts: hours between Shorts must be a number."]) from None
+    try:
+        if form.ai_shorts_mic_track is not None:
+            a.mic_track = int(str(form.ai_shorts_mic_track).strip())
+        if form.ai_shorts_game_track is not None:
+            a.game_track = int(str(form.ai_shorts_game_track).strip())
+    except ValueError:
+        raise ConfigError(["AI Shorts: audio tracks must be whole numbers."]) from None
+    if form.ai_shorts_enabled is not None:
+        a.enabled = bool(form.ai_shorts_enabled)
+    if form.ai_shorts_live is not None:
+        a.process_when = "live" if form.ai_shorts_live else "after_stream"
+    if form.ai_shorts_review is not None:
+        a.review_before_upload = bool(form.ai_shorts_review)
+    if form.ai_shorts_window_start is not None:
+        a.window_start = form.ai_shorts_window_start.strip()
+    if form.ai_shorts_window_end is not None:
+        a.window_end = form.ai_shorts_window_end.strip()
+    if form.ai_shorts_captions is not None:
+        a.captions = bool(form.ai_shorts_captions)
+    if form.ai_shorts_hook is not None:
+        a.hook = bool(form.ai_shorts_hook)
 
 
 def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool = False,
@@ -169,6 +221,8 @@ def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool =
         "STREAMCLIPPER_YOUTUBE_AI_PROVIDER": cfg.youtube.ai_provider,
         "STREAMCLIPPER_YOUTUBE_AI_MODEL": cfg.youtube.ai_model,
     }
+    if cfg.ai_shorts.enabled or _env_has_ai_shorts():
+        updates |= _ai_shorts_env(cfg)
     if oauth_override:
         updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
             str(paths.default_client_secret())
@@ -180,6 +234,34 @@ def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool =
     if form.ai_api_key.strip():
         updates["STREAMCLIPPER_YOUTUBE_AI_API_KEY"] = form.ai_api_key.strip()
     return updates
+
+
+AI_SHORTS_ENV = "STREAMCLIPPER_AI_SHORTS_"
+
+
+def _env_has_ai_shorts() -> bool:
+    """AI Shorts lines are only written once the feature is used, so a .env saved with it
+    off still works if the user goes back to v1.3.0 (which rejects unknown names)."""
+    from dotenv import dotenv_values
+
+    env = paths.env_file()
+    return env.is_file() and any(k.startswith(AI_SHORTS_ENV) for k in dotenv_values(env))
+
+
+def _ai_shorts_env(cfg: Config) -> dict[str, str]:
+    a = cfg.ai_shorts
+    return {
+        "STREAMCLIPPER_AI_SHORTS_ENABLED": str(a.enabled).lower(),
+        "STREAMCLIPPER_AI_SHORTS_PROCESS_WHEN": a.process_when,
+        "STREAMCLIPPER_AI_SHORTS_REVIEW_BEFORE_UPLOAD": str(a.review_before_upload).lower(),
+        "STREAMCLIPPER_AI_SHORTS_GAP_HOURS": str(a.gap_hours),
+        "STREAMCLIPPER_AI_SHORTS_WINDOW_START": a.window_start,
+        "STREAMCLIPPER_AI_SHORTS_WINDOW_END": a.window_end,
+        "STREAMCLIPPER_AI_SHORTS_MIC_TRACK": str(a.mic_track),
+        "STREAMCLIPPER_AI_SHORTS_GAME_TRACK": str(a.game_track),
+        "STREAMCLIPPER_AI_SHORTS_CAPTIONS": str(a.captions).lower(),
+        "STREAMCLIPPER_AI_SHORTS_HOOK": str(a.hook).lower(),
+    }
 
 
 # ----------------------------------------------------------------- checks and login
