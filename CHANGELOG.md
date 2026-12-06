@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-06
+
 ### Added
 - Scheduled Shorts get a short note at the end of the description: they were scheduled
   with Shortlark, a free tool for streamers, and viewers can reach Shadow7en on Insta or YT
