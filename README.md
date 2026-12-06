@@ -432,6 +432,61 @@ to the left), rotation, bounding boxes, groups and nested scenes. Boxes are trim
 canvas, snapped to even pixels, and rescaled if your recording resolution differs from
 the canvas.
 
+### AI Shorts (preview, off by default)
+
+Turn it on in **Settings > AI Shorts** (or `[ai_shorts] enabled = true`). Then each OBS
+replay becomes a finished, scheduled Short with no extra clicks:
+
+1. **Save Replay** in OBS. The replay is saved as a job at once, with the OBS scene and
+   facecam position, so nothing is lost if the PC restarts.
+2. By default the work waits until OBS stops streaming and recording (or is closed), so the
+   game keeps the GPU. **Make Shorts during the stream** works at once instead, on a few CPU
+   threads and at low priority.
+3. Speech is recognised on this PC (faster-whisper, `large-v3-turbo`, NVIDIA GPU if
+   available, otherwise CPU), with the time of every word.
+4. The AI (your provider and key from the scheduler settings) picks the best part, writes a
+   short hook, the title, description and hashtags. Hindi words are written in Roman letters
+   (Hinglish) for captions.
+5. Shortlark checks everything the AI sent back. Pauses are cut only where both your mic and
+   the game are quiet, so action is never cut. One render makes the tall video with
+   word-by-word captions above the facecam and the hook at the top.
+6. The Short is uploaded as **private** and given the next free publish time: inside the
+   window (default 10:00-22:00 India time), at least the gap apart from every other Short
+   (AI or scheduler; the larger gap wins), never sooner than 30 minutes ahead. A full day
+   carries over to the next day.
+
+**What goes to the AI:** only the transcript words, their timings, loudness numbers per
+second and the game name. Never the video, audio, your keys or file names. The transcript
+is treated as untrusted text: the AI only returns data, which is checked, and it can never
+run anything.
+
+**When something goes wrong:**
+
+| Situation | What happens |
+|---|---|
+| No speech | No captions and no speech-based cuts; a title from your title template; the AI is not asked. |
+| AI unavailable | Retried with growing waits; after 5 tries the Short waits for you (**Retry**). |
+| AI plan invalid or extreme | The whole clip is used instead. |
+| Publish time already passed | A new time is picked. A Short is never published straight away. |
+| YouTube quota or upload limit | The Short waits and continues after the limit resets. |
+| PC crash or power cut | It continues from the last finished step. An upload that was cut off is continued, or checked on your channel. If it is still unclear, it waits for you: check YouTube Studio, then press **Upload again** only if it is not there. |
+| Review before upload on | The Short waits for **Approve upload** on the Dashboard (**Watch** opens it). |
+
+The replay is kept until the Short is made (and deleted after that only if
+`clip.delete_source_after_clip` is on). The Shorts scheduler leaves AI Shorts alone and
+plans around their times. With AI Shorts off, Shortlark works exactly as in v1.3.0.
+
+Settings (`[ai_shorts]`): `enabled`, `process_when` (`after_stream` or `live`),
+`review_before_upload`, `gap_hours`, `window_start`, `window_end`, `min_lead_minutes`,
+`whisper_model`, `whisper_device` (`auto`, `cuda`, `cpu`), `language` (empty = detect),
+`mic_track` and `game_track` (OBS tracks; 0 = use `clip.audio_tracks` / none), `quiet_db`,
+`silence_seconds`, `captions`, `hook`, `max_attempts`.
+
+*Not in the .exe yet:* speech recognition is large (about 265 MB of libraries, plus about
+1.6 GB for the model, downloaded on first use, and about 0.74 GB of NVIDIA libraries for GPU
+speed). For now use the Python install with `pip install -e ".[gui,captions]"`. Without it,
+an AI Short waits with a plain message instead of failing.
+
 ---
 
 ## Extras

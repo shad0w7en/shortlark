@@ -162,6 +162,31 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
 
 ![The Dashboard in dark mode](images/dashboard-dark.png)
 
+## 7. AI Shorts (preview)
+
+AI Shorts turns each replay into a finished Short: it listens to what you said, lets your
+AI pick the best part and write the title, cuts the pauses, adds word-by-word captions and a
+hook, uploads it as private and gives it a publish time. It is off until you turn it on.
+
+1. Open **Settings > AI Shorts** and turn on **Make, upload and schedule each replay with
+   AI**. Your AI key from section 3 is used.
+2. Choose when Shorts may go public (default 10:00 to 22:00, one hour apart).
+3. If OBS records your mic and the game on separate tracks, pick them under **Microphone
+   track** and **Game audio track**. Then pauses are only cut when the game is quiet too.
+4. Optional: **Let me approve each Short before it is uploaded**.
+5. Press **Save**, then **Stop** and **Start** on the Dashboard's Clipper card.
+
+During the stream just press **Save Replay**. The **AI Shorts** card on the Dashboard shows
+each one: saved, being made, waiting for you, or scheduled with its time. Shorts are made
+after you stop streaming, unless you turn on **Make Shorts during the stream**.
+
+If a Short says **Needs you**, read the message. **Retry** tries again. **Upload again**
+appears only when Shortlark cannot tell whether an upload finished: first look in YouTube
+Studio, and press it only if the Short is not there.
+
+Only the words you said, their timings, loudness numbers and the game name are sent to your
+AI. Never the video or your keys.
+
 ## Troubleshooting
 
 ![Logs: plain sentences, a problems filter and Copy for help](images/logs.png)

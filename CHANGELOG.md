@@ -6,6 +6,15 @@ versions follow SemVer.
 ## [Unreleased]
 
 ### Added
+- **AI Shorts** (preview, off by default): each OBS replay is saved as a job at once, then
+  transcribed on this PC with word timings, edited by your AI (best part, hook, title,
+  description, hashtags), rendered once with word-by-word captions above the facecam,
+  uploaded as private and given the next free publish time. Waits until OBS stops streaming
+  and recording unless you choose live. Continues after a restart without uploading twice.
+  Settings card and live status with Approve, Retry and Upload again on the Dashboard.
+  Speech recognition is not in the .exe yet; see the README.
+- The Shorts scheduler and AI Shorts share publish times and keep the larger gap; the
+  scheduler leaves AI Shorts alone.
 - `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would
   have been sent is written to the log. Off for normal use.
 - `scripts/dev.ps1` runs an isolated development copy (own app folder, dry run, own test
