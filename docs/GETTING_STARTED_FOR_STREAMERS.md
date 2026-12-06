@@ -120,6 +120,11 @@ The default schedule spaces Shorts two hours apart between 10:00 and 22:00 India
 starting the next day. Change it in **Settings > When Shorts go public**. **Most Shorts per
 run** `0` means all of them.
 
+Each description ends with a short note saying the Short was scheduled with Shortlark, a
+free tool for streamers, and that viewers can reach Shadow7en on Insta or YT if they want
+to use it or need help. To leave it out, turn off **Settings > AI for titles and
+descriptions > Add a short "need help?" note to descriptions**.
+
 **If a Short needs review**, Windows shows a notification and the **Needs review** page
 explains what happened and what to do. Press **Retry**, **Retry all**, or **Skip** (for a
 Short you will title yourself). Common reasons:
