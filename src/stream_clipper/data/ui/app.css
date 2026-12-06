@@ -84,6 +84,7 @@ header.page p { margin-top: 4px; color: var(--muted); }
 .now { display: flex; flex-direction: column; gap: 6px; }
 .now-line { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .now-line.warn { background: var(--warn-bg); color: var(--warn-text); border-radius: 8px; padding: 8px 12px; }
+.now-line button { white-space: nowrap; }
 .step { color: var(--muted); margin-top: 2px; }
 .step.good { color: var(--good); } .step.bad { color: var(--bad); }
 .step.warn { color: var(--warn-text); } .step.busy { color: var(--accent-strong); }
