@@ -150,25 +150,32 @@ def clip_window(duration: float, cfg: ClipConfig) -> tuple[float, float]:
     return max(0.0, duration - want), want
 
 
-def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None) -> str:
+def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None,
+                 source: str = "0:v", ass: str | None = None) -> str:
+    """The layout filter graph ending in [v]. `source` is the picture to lay out (the
+    replay, or a cut-and-joined stream); `ass` burns in an ASS subtitle file."""
     fps = f",fps={cfg.fps}" if cfg.fps > 0 else ""
+    split = ""
+    top_in = bottom_in = f"[{source}]"
+    if source != "0:v":  # a filter output can only be used once
+        split, top_in, bottom_in = f"[{source}]split=2[gsrc][csrc];", "[gsrc]", "[csrc]"
     if plan.kind == "stacked":
         assert plan.gameplay and plan.facecam
-        graph = (
-            f"[0:v]{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
+        graph = split + (
+            f"{top_in}{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
             f"setsar=1[top];"
-            f"[0:v]{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
+            f"{bottom_in}{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
             f"setsar=1[bot];"
             f"[top][bot]vstack=inputs=2"
         )
     elif plan.kind == "single":
         assert plan.single
-        graph = (f"[0:v]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
+        graph = (f"[{source}]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
                  "flags=lanczos,setsar=1")
     elif plan.kind == "blur":
         background_h = round(270 * plan.output_h / plan.output_w)
         graph = (
-            f"[0:v]split=2[bgsrc][fgsrc];"
+            f"[{source}]split=2[bgsrc][fgsrc];"
             f"[bgsrc]scale=270:{background_h}:force_original_aspect_ratio=increase,"
             f"crop=270:{background_h},boxblur=10:2,"
             f"scale={plan.output_w}:{plan.output_h},setsar=1[bg];"
@@ -183,6 +190,8 @@ def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None
                  "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"
                  "Alignment=2,MarginV=70")
         graph += f",subtitles=filename={subtitles}:force_style='{style}'"
+    if ass:
+        graph += f",ass=filename={ass}"
     return graph + f"{fps},format=yuv420p[v]"
 
 

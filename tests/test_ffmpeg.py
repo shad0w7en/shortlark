@@ -197,3 +197,16 @@ def test_output_name():
         "Short 2026-11-30 22-15-03.mp4"
     assert output_name(Path("Replay.mkv"), datetime(2026, 1, 2, 3, 4, 5)) == \
         "Short 2026-01-02 03-04-05.mp4"
+
+
+def test_layout_can_take_a_joined_stream_and_an_ass_file():
+    from stream_clipper.ffmpeg import video_filter
+    from stream_clipper.geometry import IntBox
+    from stream_clipper.layout import LayoutPlan
+
+    stacked = LayoutPlan("stacked", "t", 1152, 768, IntBox(0, 0, 640, 682), IntBox(0, 0, 320, 228))
+    graph = video_filter(stacked, ClipConfig(), source="vc", ass="c.ass")
+    assert graph.startswith("[vc]split=2[gsrc][csrc];[gsrc]crop=") and "[csrc]crop=" in graph
+    assert "[0:v]" not in graph and graph.endswith(",ass=filename=c.ass,format=yuv420p[v]")
+    default = video_filter(stacked, ClipConfig())
+    assert default.startswith("[0:v]crop=") and "split" not in default
