@@ -423,6 +423,11 @@ def classify(exc: BaseException) -> YouTubeError:
     if name in ("HttpError", "ResumableUploadError"):
         status, reason, message = _http_reason(exc)
         msg = f"YouTube said {status} {reason}: {message}".strip()
+        if reason == "rateLimitExceeded" and "Video Uploads per day" in message:
+            # The project's daily videos.insert allowance; it only resets at midnight PT.
+            return YouTubeError(LIMIT, "quotaExceeded", (
+                "This Google project's uploads for today are used up. Uploads resume "
+                "automatically after midnight Pacific Time."))
         if reason in LIMIT_REASONS:
             if reason == "uploadLimitExceeded":
                 msg = ("YouTube's daily upload limit for this channel is reached. Uploads will "

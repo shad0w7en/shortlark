@@ -188,3 +188,17 @@ def test_upload_reports_progress_after_each_chunk(tmp_path):
     result = client.upload(clip, "t", "d", [], "unlisted", progress=seen.append)
 
     assert result.video_id == "vid1" and seen == [0.5, 1.0]
+
+
+def test_daily_upload_quota_sent_as_rate_limit_is_a_daily_limit():
+    # What YouTube sent on 2026-12-06 when a project's 100 uploads for the day were used.
+    message = ("Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per "
+               "day' of service 'youtube.googleapis.com' for consumer 'project_number:1'.")
+    err = classify(http_error(429, "rateLimitExceeded", message))
+    assert (err.kind, err.reason) == (LIMIT, "quotaExceeded")
+    assert "uploads for today" in str(err) and "midnight Pacific Time" in str(err)
+
+
+def test_per_minute_rate_limit_stays_temporary():
+    message = "Quota exceeded for quota metric 'Queries' and limit 'Queries per minute'."
+    assert classify(http_error(429, "rateLimitExceeded", message)).kind == TRANSIENT
