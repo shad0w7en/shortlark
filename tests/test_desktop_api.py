@@ -229,3 +229,12 @@ def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
     monkeypatch.setattr(ctypes, "windll", fake)
     gui.use_own_taskbar_button()
     assert seen == ["Shadow7en.Shortlark"]
+
+
+def test_help_line_switch_is_shown_and_saved():
+    api = make_api()
+    assert api.settings()["form"]["shorts_help_line"] is True      # on by default
+
+    assert api.save_settings({"shorts_help_line": False})["ok"] is True
+    assert 'STREAMCLIPPER_YOUTUBE_SHORTS_HELP_LINE="false"' in paths.env_file().read_text()
+    assert api.settings()["form"]["shorts_help_line"] is False

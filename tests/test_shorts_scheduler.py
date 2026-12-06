@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from stream_clipper.config import YouTubeConfig
+from stream_clipper.shorts_planning import HELP_LINE
 from stream_clipper.shorts_scheduler import (
     GeneratedMetadata,
     MetadataGenerator,
@@ -556,7 +557,7 @@ def test_ai_generated_metadata_is_sent_in_scheduled_video_update(monkeypatch):
     assert result.scheduled == 1
     update = client.updated[0]
     assert update["snippet"]["title"] == generated_title
-    assert update["snippet"]["description"] == generated_description
+    assert update["snippet"]["description"] == f"{generated_description}\n\n{HELP_LINE}"
     assert update["status"]["privacyStatus"] == "private"
     assert update["status"]["publishAt"]
     assert "ai-metadata transcript" in json.dumps(seen["body"])

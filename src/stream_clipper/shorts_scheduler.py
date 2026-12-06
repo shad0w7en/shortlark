@@ -49,6 +49,7 @@ from stream_clipper.shorts_planning import (
     eligible_shorts,
     parse_duration,
     plan_publish_times,
+    with_help_line,
 )
 from stream_clipper.shorts_scheduler_queue import (
     RETRY,
@@ -488,13 +489,16 @@ class _Run:
             self.queue.event(video_id, "previewed", local_time, self.clock())
             print(f"PREVIEW {video_id}: {local_time} Asia/Kolkata")
             print(f"  Title: {metadata.title}")
-            print(f"  Description: {metadata.description}")
+            description = (with_help_line(metadata.description) if cfg.shorts_help_line
+                           else metadata.description)
+            print(f"  Description: {description}")
             self.planned.append(publish_at)
             self.result.previewed += 1
             return
         if self.writes_blocked:
             return  # stays ready; scheduled on a later run
-        resource = build_video_update(self.videos_by_id[video_id], metadata, publish_at)
+        resource = build_video_update(self.videos_by_id[video_id], metadata, publish_at,
+                                      help_line=cfg.shorts_help_line)
         self.queue.event(video_id, "schedule_requested", local_time, self.clock())
         self._log(logging.INFO, job, "schedule", SOURCE_API,
                   "videos.update to private, publish at %s.", local_time)

@@ -104,6 +104,7 @@ class YouTubeConfig:
     shorts_cutoff_date: str = "2026-01-01"
     shorts_max_videos: int = 10
     shorts_window_enabled: bool = True
+    shorts_help_line: bool = True  # Shortlark help line at the end of descriptions
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
     shorts_gap_hours: float = 2.0

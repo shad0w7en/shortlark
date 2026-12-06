@@ -585,3 +585,40 @@ def test_manual_retry_log_does_not_show_an_attempt_past_the_limit(env, caplog):
     lines = [r.getMessage() for r in caplog.records if "video=stuck step=" in r.getMessage()]
     assert lines and all("attempt=manual retry (after 1 automatic)" in line for line in lines)
     assert not any("attempt=2/1" in line for line in lines)
+
+
+# --------------------------------------------------------------- help line
+def test_scheduled_descriptions_end_with_the_shortlark_help_line(env, capsys):
+    from stream_clipper.shorts_planning import HELP_LINE
+
+    client = FakeYouTube([video("v")])
+    env.ai.results = [GeneratedMetadata("Title", "Clutch moment #a #b #c")]
+    env.run(client)                                          # preview shows it too
+    assert HELP_LINE.splitlines()[0] in capsys.readouterr().out
+
+    env.run(client, apply=True)
+
+    description = client.updated[0]["snippet"]["description"]
+    assert description == "Clutch moment #a #b #c\n\n" + HELP_LINE
+    assert "Need help" in HELP_LINE or "need help" in HELP_LINE
+    assert "instagram.com/shadow7en" in HELP_LINE and "youtube.com/@Shadow7eN" in HELP_LINE
+    assert env.queue.get_job("v")["description"] == "Clutch moment #a #b #c"  # saved text
+
+
+def test_help_line_can_be_turned_off(env):
+    env.config.shorts_help_line = False
+    client = FakeYouTube([video("v")])
+    env.ai.results = [GeneratedMetadata("Title", "Clutch moment #a #b #c")]
+
+    env.run(client, apply=True)
+
+    assert client.updated[0]["snippet"]["description"] == "Clutch moment #a #b #c"
+
+
+def test_help_line_is_added_once_and_keeps_youtubes_length_limit():
+    from stream_clipper.shorts_planning import HELP_LINE, with_help_line
+
+    once = with_help_line("Desc #a")
+    assert with_help_line(once) == once
+    long = with_help_line("ह" * 3000)                       # 3 bytes per character
+    assert len(long.encode("utf-8")) <= 5000 and long.endswith(HELP_LINE)

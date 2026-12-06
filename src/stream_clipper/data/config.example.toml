@@ -73,6 +73,7 @@ shorts_window_enabled = true
 shorts_window_start = "10:00"
 shorts_window_end = "22:00"
 shorts_gap_hours = 2.0
+shorts_help_line = true    # Add a short "need help? reach out to Shadow7en" note to Shorts descriptions
 shorts_transcript_sources = ["yt-dlp", "youtube_api"]  # Order to try; remove one to turn it off
 shorts_max_attempts = 3    # Failed attempts before a Short goes to "needs manual review"
 shorts_caption_wait_hours = 48.0  # Stop waiting for YouTube captions this long after upload

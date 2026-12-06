@@ -130,17 +130,39 @@ def plan_publish_times(
     return result
 
 
+HELP_LINE = (
+    "Scheduled with Shortlark, a free tool for streamers.\n"
+    "Want to use it or need help? Reach out to Shadow7en:\n"
+    "Insta: https://www.instagram.com/shadow7en/\n"
+    "YT: https://www.youtube.com/@Shadow7eN"
+)
+MAX_DESCRIPTION_BYTES = 5000  # YouTube Data API: snippet.description is at most 5000 bytes
+
+
+def with_help_line(description: str) -> str:
+    """Add Shortlark's help line once at the end, keeping YouTube's length limit."""
+    if HELP_LINE in description:
+        return description
+    room = MAX_DESCRIPTION_BYTES - len(("\n\n" + HELP_LINE).encode("utf-8"))
+    text = description
+    while len(text.encode("utf-8")) > room:
+        text = text[:-1]
+    return f"{text.rstrip()}\n\n{HELP_LINE}"
+
+
 def build_video_update(
     video: dict[str, Any],
     metadata: GeneratedMetadata,
     publish_at: datetime,
+    help_line: bool = False,
 ) -> dict[str, Any]:
     """Build one videos.update body while retaining the existing writable settings."""
     snippet = video.get("snippet") or {}
     status = video.get("status") or {}
     new_snippet: dict[str, Any] = {
         "title": metadata.title,
-        "description": metadata.description,
+        "description": with_help_line(metadata.description) if help_line
+        else metadata.description,
         "categoryId": snippet.get("categoryId", "20"),
         "tags": snippet.get("tags", []),
         "defaultAudioLanguage": snippet.get("defaultAudioLanguage", "en-US"),

@@ -285,6 +285,7 @@ async function settings() {
   const autoToggle = h("input", { type: "checkbox", class: "toggle", checked: s.automation.enabled });
   const autoTime = h("input", { type: "time", value: s.automation.time });
   const windowToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_window_enabled });
+  const helpToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_help_line });
   const aiKey = h("input", { type: "password", placeholder: s.ai_key_saved ? "Saved (type to replace)" : "Paste your AI key", autocomplete: "off" });
   const obsPassword = h("input", { type: "password", placeholder: s.obs_password_saved ? "Saved (type to replace)" : "OBS WebSocket password", autocomplete: "off" });
   const aiMessage = h("span", { role: "status" });
@@ -301,6 +302,7 @@ async function settings() {
     const v = {};
     for (const [name, el] of Object.entries(inputs)) v[name] = el.value;
     v.shorts_window_enabled = windowToggle.checked;
+    v.shorts_help_line = helpToggle.checked;
     v.split = Number(inputs.split.value);
     if (aiKey.value.trim()) v.ai_api_key = aiKey.value.trim();
     if (obsPassword.value) v.password = obsPassword.value;
@@ -348,7 +350,9 @@ async function settings() {
         h("div", { class: "row" }, h("button", { onclick: async () => {
           aiMessage.className = ""; aiMessage.textContent = "Checking…";
           const r = await api.test_ai(inputs.ai_provider.value, inputs.ai_model.value, aiKey.value);
-          aiMessage.className = r.ok ? "good" : "bad"; aiMessage.textContent = r.message; } }, "Test key and model"), aiMessage)),
+          aiMessage.className = r.ok ? "good" : "bad"; aiMessage.textContent = r.message; } }, "Test key and model"), aiMessage),
+        h("label", { class: "switch" }, h("span", {}, "Add a short “need help?” note to descriptions"), helpToggle),
+        h("p", { class: "muted small" }, "It tells viewers this was scheduled with Shortlark, a free tool, and how to reach Shadow7en on Insta and YT for help. Turn it off to leave descriptions as they are.")),
       h("section", { class: "card" }, h("h2", {}, "YouTube"),
         h("p", {}, s.oauth_saved ? "Your Google client file is saved." : "No Google client file yet."),
         h("div", { class: "row" },
@@ -400,7 +404,7 @@ async function openWizard() {
   let step = 0;
   const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", provider: f.ai_provider,
     model: f.ai_model, key: "", automation: true, time: s.automation.time,
-    start: f.shorts_window_start, end: f.shorts_window_end, gap: f.shorts_gap_hours };
+    start: f.shorts_window_start, end: f.shorts_window_end, gap: f.shorts_gap_hours, help: f.shorts_help_line };
   const overlay = h("div", { class: "overlay" });
   const box = h("div", { class: "dialog wizard", role: "dialog", "aria-modal": "true", "aria-label": "Setup" });
   overlay.append(box);
@@ -455,14 +459,19 @@ async function openWizard() {
           field("Hours apart", bind("gap", { type: "number", min: "0.5", step: "0.5" }))),
         h("label", { class: "switch" }, h("span", {}, "Schedule new Shorts automatically every day"),
           h("input", { type: "checkbox", class: "toggle", checked: state.automation, onchange: (e) => { state.automation = e.target.checked; } })),
-        field("Daily run time", bind("time", { type: "time" })), msg];
+        field("Daily run time", bind("time", { type: "time" })),
+        h("label", { class: "switch" }, h("span", {}, "Add a short “need help?” note to descriptions"),
+          h("input", { type: "checkbox", class: "toggle", checked: state.help, onchange: (e) => { state.help = e.target.checked; } })),
+        h("p", { class: "muted small" }, "It says the Short was scheduled with Shortlark, a free tool, and how to reach Shadow7en for help. You can change this later in Settings."),
+        msg];
     }
     return [];
   }
 
   async function finish() {
     const values = { host: state.host, port: state.port, facecam: state.facecam, ai_provider: state.provider,
-      ai_model: state.model, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap };
+      ai_model: state.model, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap,
+      shorts_help_line: state.help };
     if (state.password) values.password = state.password;
     if (state.key) values.ai_api_key = state.key;
     const r = await api.save_settings(values);

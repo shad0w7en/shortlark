@@ -77,6 +77,7 @@ class SettingsForm:
     shorts_cutoff: str = ""
     shorts_max_videos: str = ""
     shorts_window_enabled: bool = True
+    shorts_help_line: bool = True
     shorts_window_start: str = ""
     shorts_window_end: str = ""
     shorts_gap_hours: str = ""
@@ -99,6 +100,7 @@ def form_from_config(cfg: Config) -> SettingsForm:
         shorts_cutoff=cfg.youtube.shorts_cutoff_date,
         shorts_max_videos=str(cfg.youtube.shorts_max_videos),
         shorts_window_enabled=cfg.youtube.shorts_window_enabled,
+        shorts_help_line=cfg.youtube.shorts_help_line,
         shorts_window_start=cfg.youtube.shorts_window_start,
         shorts_window_end=cfg.youtube.shorts_window_end,
         shorts_gap_hours=str(cfg.youtube.shorts_gap_hours),
@@ -130,6 +132,7 @@ def config_from_form(cfg: Config, form: SettingsForm) -> Config:
         raise ConfigError(["Maximum videos per run must be a whole number."]) from None
     cfg.youtube.shorts_cutoff_date = form.shorts_cutoff.strip()
     cfg.youtube.shorts_window_enabled = form.shorts_window_enabled
+    cfg.youtube.shorts_help_line = bool(form.shorts_help_line)
     cfg.youtube.shorts_window_start = form.shorts_window_start.strip()
     cfg.youtube.shorts_window_end = form.shorts_window_end.strip()
     cfg.youtube.ai_provider = form.ai_provider.strip()
@@ -160,6 +163,8 @@ def settings_env_updates(cfg: Config, form: SettingsForm, oauth_override: bool =
             str(cfg.youtube.shorts_max_videos),
         "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_ENABLED":
             str(cfg.youtube.shorts_window_enabled).lower(),
+        "STREAMCLIPPER_YOUTUBE_SHORTS_HELP_LINE":
+            str(cfg.youtube.shorts_help_line).lower(),
         "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_START":
             cfg.youtube.shorts_window_start,
         "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_END":
