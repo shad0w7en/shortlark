@@ -183,6 +183,10 @@ hook, uploads it as private and gives it a publish time. It is off until you tur
 4. Optional: **Let me approve each Short before it is uploaded**.
 5. Press **Save**, then **Stop** and **Start** on the Dashboard's Clipper card.
 
+The first AI Short takes longer: Shortlark downloads its speech model once (about 1.6 GB)
+and, if your PC has an NVIDIA graphics card, NVIDIA's GPU files (about 0.55 GB). After that
+each Short takes only seconds to understand.
+
 During the stream just press **Save Replay**. The **AI Shorts** card on the Dashboard shows
 each one: saved, being made, waiting for you, or scheduled with its time. Shorts are made
 after you stop streaming, unless you turn on **Make Shorts during the stream**.

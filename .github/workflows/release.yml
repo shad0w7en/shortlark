@@ -140,6 +140,30 @@ jobs:
           --hidden-import pystray._win32
           packaging/entry_tray.py
 
+      # AI Shorts speech recognition. Installed only now, after the three main programs are
+      # built, so its libraries (about 265 MB) never end up inside them. Folder-style, so it
+      # does not unpack itself on every start. NVIDIA's GPU files are not included: the
+      # helper downloads them once on PCs with an NVIDIA GPU (see gpu_pack.py).
+      - name: Install speech recognition
+        run: pip install ".[captions]"
+
+      - name: Build speech\ShortlarkSpeech.exe (AI Shorts speech recognition)
+        run: >
+          pyinstaller --noconfirm --clean --onedir --console --name ShortlarkSpeech
+          --icon src\stream_clipper\data\shortlark.ico
+          --collect-data stream_clipper
+          --collect-all faster_whisper
+          --collect-all ctranslate2
+          --collect-all onnxruntime
+          --collect-all tokenizers
+          --collect-binaries av
+          --hidden-import av
+          --exclude-module nvidia
+          --exclude-module tkinter
+          --exclude-module webview
+          --exclude-module googleapiclient
+          packaging/entry_speech.py
+
       - name: Smoke test frozen applications
         shell: pwsh
         run: |
@@ -153,6 +177,8 @@ jobs:
             # Exit 2 means the new window's files (pywebview, WebView2, pythonnet) are missing.
             $smoke = Start-Process .\dist\Shortlark.exe -ArgumentList "--smoke-test" -Wait -PassThru
             if ($smoke.ExitCode -ne 0) { throw "Shortlark.exe smoke test failed: $($smoke.ExitCode)" }
+            .\dist\ShortlarkSpeech\ShortlarkSpeech.exe --smoke-test
+            if ($LASTEXITCODE -ne 0) { throw "ShortlarkSpeech.exe smoke test failed" }
           } finally {
             $env:PATH = $pythonPath
           }
@@ -165,6 +191,7 @@ jobs:
           New-Item -ItemType Directory "$name\docs" | Out-Null
           New-Item -ItemType Directory "$name\licenses\ffmpeg" | Out-Null
           Copy-Item dist\ShortlarkCLI.exe, dist\Shortlark.exe, dist\ShortlarkTray.exe $name
+          Copy-Item dist\ShortlarkSpeech "$name\speech" -Recurse
           Copy-Item README.md, CHANGELOG.md, LICENSE, config.example.toml, `
             packaging\FFMPEG-THIRD-PARTY-NOTICE.txt $name
           Copy-Item docs\GETTING_STARTED_FOR_STREAMERS.md "$name\docs"

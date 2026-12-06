@@ -12,8 +12,9 @@ versions follow SemVer.
   uploaded as private and given the next free publish time. Waits until OBS stops streaming
   and recording unless you choose live. Continues after a restart without uploading twice.
   Settings card and live status with Approve, Retry and Upload again on the Dashboard.
-  Listens for Hindi + English (Hinglish captions in Roman letters). Speech recognition is
-  not in the .exe yet; see the README.
+  Listens for Hindi + English (Hinglish captions in Roman letters). Speech recognition is a
+  separate program in the install (`speech\ShortlarkSpeech.exe`); the speech model and,
+  with an NVIDIA GPU, NVIDIA's GPU files are downloaded once on first use.
 - The Shorts scheduler and AI Shorts share publish times and keep the larger gap; the
   scheduler leaves AI Shorts alone.
 - `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would

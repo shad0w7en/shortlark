@@ -484,10 +484,20 @@ Hinglish into English),
 `mic_track` and `game_track` (OBS tracks; 0 = use `clip.audio_tracks` / none), `quiet_db`,
 `silence_seconds`, `captions`, `hook`, `max_attempts`.
 
-*Not in the .exe yet:* speech recognition is large (about 265 MB of libraries, plus about
-1.6 GB for the model, downloaded on first use, and about 0.74 GB of NVIDIA libraries for GPU
-speed). For now use the Python install with `pip install -e ".[gui,captions]"`. Without it,
-an AI Short waits with a plain message instead of failing.
+*Speech recognition in the installed app:* it is a separate program,
+`speech\ShortlarkSpeech.exe` (about 285 MB, installed with Shortlark), started only while a
+Short is being made, so the main programs stay quick to start. Two things are downloaded
+once, on first use:
+
+| Download | Size | When |
+|---|---|---|
+| Speech model (`large-v3-turbo`, from Hugging Face) | about 1.6 GB | first AI Short |
+| NVIDIA GPU files (cuBLAS 12.9, NVIDIA's own wheel from PyPI, exact file and SHA-256 pinned) | about 553 MB download, 0.74 GB kept | first AI Short, only with an NVIDIA GPU |
+
+Without the GPU files (no NVIDIA GPU, or the download failed) the CPU is used; a failed
+download is tried again a day later. On an RTX 4070 Laptop GPU a 15-second replay took
+about 7 seconds, including loading the model. Running from source, install the libraries
+with `pip install -e ".[gui,captions]"` instead.
 
 ---
 

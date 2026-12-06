@@ -73,7 +73,18 @@ def test_installer_ships_what_the_release_builds_and_removes_old_names():
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     built = set(re.findall(r"--name (\w+)", workflow))
     shipped = set(re.findall(r'Source: "\.\.\\dist\\(\w+)\.exe"', script))
-    assert shipped == built == {"Shortlark", "ShortlarkCLI", "ShortlarkTray"}
+    assert shipped == {"Shortlark", "ShortlarkCLI", "ShortlarkTray"}
+    assert built == shipped | {"ShortlarkSpeech"}
+
+    # AI Shorts speech recognition: a folder-style helper in {app}\speech, built after the
+    # three main programs so its libraries never end up inside them
+    assert workflow.index("--name ShortlarkSpeech") > workflow.index("--name ShortlarkTray")
+    assert workflow.index('pip install ".[captions]"') > workflow.index("--name ShortlarkTray")
+    assert "--onedir --console --name ShortlarkSpeech" in workflow
+    assert "ShortlarkSpeech.exe --smoke-test" in workflow
+    assert r'Source: "..\dist\ShortlarkSpeech\*"; DestDir: "{app}\speech"' in script
+    assert r'Type: filesandordirs; Name: "{app}\speech"' in script   # no mixed old files
+    assert r'Copy-Item dist\ShortlarkSpeech "$name\speech" -Recurse' in workflow
     assert "AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}" in script  # upgrades in place
     for old in ("StreamClipperGUI.exe", "StreamClipper.exe", "StreamClipperTray.exe",
                 "Stream Clipper.lnk"):
@@ -123,7 +134,7 @@ def test_the_logo_is_used_by_the_app_the_exes_and_the_installer():
     assert r == g == b                                  # grey while not watching
 
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert workflow.count(r"--icon src\stream_clipper\data\shortlark.ico") == 3
+    assert workflow.count(r"--icon src\stream_clipper\data\shortlark.ico") == 4  # every exe
     script = (ROOT / "packaging" / "Shortlark.iss").read_text()
     assert r"SetupIconFile=..\src\stream_clipper\data\shortlark.ico" in script
 

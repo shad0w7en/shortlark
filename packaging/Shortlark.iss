@@ -34,11 +34,14 @@ Type: files; Name: "{app}\StreamClipper.exe"
 Type: files; Name: "{app}\StreamClipperTray.exe"
 Type: files; Name: "{autoprograms}\Stream Clipper.lnk"
 Type: files; Name: "{autodesktop}\Stream Clipper.lnk"
+; AI Shorts speech helper: replaced as a whole so old library files never mix with new ones.
+Type: filesandordirs; Name: "{app}\speech"
 
 [Files]
 Source: "..\dist\Shortlark.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\ShortlarkCLI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\ShortlarkTray.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\ShortlarkSpeech\*"; DestDir: "{app}\speech"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config.example.toml"; DestDir: "{app}"; Flags: ignoreversion
