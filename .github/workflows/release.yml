@@ -1,12 +1,14 @@
 name: Release
 
-# Push a tag like v1.2.0 to build the Windows apps and publish a GitHub Release whose notes
-# are that version's section of CHANGELOG.md. A push of packaging changes to any branch
+# This is the 'free' branch: Shortlark Free, the public edition with Shortlark's own Google
+# sign-in and AI titles from shortlark.in. Push a tag like free-v1.5.0 to build the Windows
+# apps and publish a GitHub Release whose notes are that version's section of CHANGELOG.md.
+# (The 'shortlark' branch is a separate line with plain v* tags; don't mix them.) A push of packaging changes to any branch
 # other than main runs the same build as a test: nothing is published, and the packages are
 # kept as workflow artifacts for 7 days. (GitHub does not apply `paths` to tag pushes.)
 on:
   push:
-    tags: ["v*"]
+    tags: ["free-v*"]
     branches-ignore: [main]
     paths:
       - "packaging/**"
@@ -56,8 +58,8 @@ jobs:
         run: |
           $version = python -c "import stream_clipper; print(stream_clipper.__version__)"
           if ("${{ github.ref_type }}" -eq "tag") {
-            if ("${{ github.ref_name }}" -ne "v$version") {
-              throw "Tag ${{ github.ref_name }} does not match the app version $version. Bump pyproject.toml and src/stream_clipper/__init__.py first."
+            if ("${{ github.ref_name }}" -ne "free-v$version") {
+              throw "Tag ${{ github.ref_name }} does not match free-v$version. Bump pyproject.toml and src/stream_clipper/__init__.py first."
             }
             $label = "v$version"
           } else {
@@ -214,7 +216,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
-          name: Shortlark ${{ github.ref_name }}
+          name: Shortlark Free ${{ env.APP_VERSION }}
           body_path: release-notes.md
           files: |
             Shortlark-*-windows-portable.zip

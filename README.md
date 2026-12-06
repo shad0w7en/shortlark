@@ -98,7 +98,9 @@ a menu.
 
 ## Windows release (maintainers)
 
-The [release workflow](.github/workflows/release.yml) runs when a `v*` version tag is pushed
+This `free` branch is **Shortlark Free**, the public edition. The
+[release workflow](.github/workflows/release.yml) runs when a `free-v*` tag (like
+`free-v1.5.0`) is pushed
 (an ordinary branch push does not publish a release). It builds the dashboard, CLI, and tray
 executables, bundles Python dependencies and FFmpeg 9.1, then publishes a portable ZIP and a
 Windows installer. Releases target Windows 10/11 x64. OBS, sign-ins and AI keys are not
