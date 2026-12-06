@@ -171,7 +171,7 @@ function aiCard(a) {
     h("div", { class: "row between" }, h("h2", {}, "AI Shorts"),
       h("span", { class: "muted small" }, a.enabled ? (a.live ? "Made during the stream" : "Made after the stream ends") : "Turned off in Settings")),
     a.now.length ? h("div", { class: "now" }, a.now.map((n) => h("div", { class: `now-line ${n.level}` },
-      h("span", { class: "spinner" }), h("span", { class: "grow" }, n.text)))) : null,
+      h("span", { class: "spinner" }), h("span", { class: "grow" }, n.text)))) : "",
     a.items.length ? h("div", { class: "list" }, a.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),
         h("span", { class: "grow" }, h("div", { class: "strong" }, i.title || i.name),
