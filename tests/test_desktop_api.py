@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -240,3 +241,36 @@ def test_help_line_cannot_be_turned_off_from_the_window():
     assert "HELP_LINE" not in paths.env_file().read_text()
     ui = (Path(paths.__file__).parent / "data" / "ui" / "app.js").read_text(encoding="utf-8")
     assert "shorts_help_line" not in ui
+
+
+# ------------------------------------------------------------------ clipper
+class FakeEngine:
+    def __init__(self, replay_dir: Path):
+        self.replay_dir = replay_dir
+        self.output_dir = replay_dir / "shorts"
+        self.started = self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_watching_status_is_short_and_the_folder_is_separate(monkeypatch, tmp_path):
+    import threading
+
+    from stream_clipper import engine
+
+    folder = tmp_path / "A very long folder name that would not fit" / "OBS" / "Replays"
+    monkeypatch.setattr(engine, "wait_for_engine",
+                        lambda cfg, stop, on_wait=None: FakeEngine(folder))
+    api = make_api()
+    api._starting = threading.Event()
+    api._start_watching()
+
+    watching = api.dashboard()["watching"]
+    assert watching["active"] is True
+    assert watching["status"] == "Watching for replays"
+    assert watching["folder"] == str(folder)
+    assert watching["folder_short"] == f"…{os.sep}Replays"

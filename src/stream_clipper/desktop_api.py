@@ -9,6 +9,7 @@ returns secrets: the page only learns whether a key or file is saved.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -258,7 +259,7 @@ class DesktopApi:
         return {
             "headline": headline,
             "automation": {"enabled": enabled, "time": run_time or "09:00"},
-            "watching": {"active": self._engine is not None, "status": self._watch_status},
+            "watching": self._watching(),
             "youtube": self._sign_in_status(now),
             "scheduled": {"count": len(upcoming),
                           "until": upcoming[-1]["when"] if upcoming else ""},
@@ -268,6 +269,13 @@ class DesktopApi:
             "recent": self.activity(limit=8),
             "last_activity": _when(events[0]["occurred_at"]) if events else "",
         }
+
+    def _watching(self) -> dict[str, Any]:
+        """Short status for the Clipper tile; the folder is separate so it never overflows."""
+        folder = str(self._engine.replay_dir) if self._engine is not None else ""
+        return {"active": self._engine is not None, "status": self._watch_status,
+                "folder": folder,
+                "folder_short": f"…{os.sep}{Path(folder).name}" if folder else ""}
 
     def _sign_in_status(self, now: float) -> dict[str, Any]:
         from stream_clipper.youtube import token_meta
@@ -578,7 +586,7 @@ class DesktopApi:
                 return
             engine.start()
             self._engine = engine
-            self._watch_status = f"Watching OBS replays in {engine.replay_dir}"
+            self._watch_status = "Watching for replays"
         except (ConfigError, ClipError, OSError) as exc:
             self._engine = None
             self._watch_status = f"Could not start: {exc}"
