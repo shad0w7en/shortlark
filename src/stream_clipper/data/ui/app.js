@@ -153,6 +153,21 @@ function clipsCard(c) {
   return card;
 }
 
+// Today's numbers. "Uploads left" is Shortlark's own count: YouTube doesn't tell apps.
+function todayCard(t) {
+  const stat = (label, value, note, href) => h(href ? "a" : "div", href ? { class: "tile", href } : { class: "tile" },
+    h("div", { class: "label" }, label), h("div", { class: "value" }, value),
+    note ? h("div", { class: "muted small" }, note) : null);
+  return h("section", { class: "card", "aria-label": "Today" }, h("h2", {}, "Today"),
+    h("div", { class: "grid" },
+      stat("Uploads left today", t.uploads_left === null ? "Sign in to see" : `${t.uploads_left} of ${t.uploads_limit}`,
+        `Counted by Shortlark on this PC. Resets ${t.resets}.`),
+      stat("Clips waiting to upload", plural(t.waiting_upload, "clip")),
+      stat("Unlisted, not scheduled yet", plural(t.unlisted, "Short"),
+        t.review ? `${plural(t.review, "Short")} need${t.review === 1 ? "s" : ""} review` : "", t.review ? "#review" : null),
+      stat("Scheduled", plural(t.scheduled, "Short"), "", "#upcoming")));
+}
+
 async function dashboard() {
   const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
   const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
@@ -208,11 +223,9 @@ async function dashboard() {
           `in ${d.watching.folder_short}`) : null),
       h("a", { class: "tile", href: "#settings" }, h("div", { class: "label" }, "YouTube"),
         h("div", { class: "value" }, h("span", { class: `dot ${d.youtube.ok ? "on" : "off"}` }), d.youtube.text)),
-      h("a", { class: "tile", href: "#upcoming" }, h("div", { class: "label" }, "Scheduled"),
-        h("div", { class: "value" }, d.scheduled.count
-          ? `${plural(d.scheduled.count, "Short")}, through ${d.scheduled.until}` : "Nothing yet")),
       h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
         h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
+    todayCard(d.today),
     clipsCard(c),
     outputBox,
     h("div", { class: "cols" },
@@ -221,8 +234,7 @@ async function dashboard() {
           h("a", { href: "#upcoming" }, "See all")),
         d.upcoming.length ? h("div", { class: "list" }, d.upcoming.map((u) =>
           h("div", {}, h("span", { class: "when" }, u.when), h("span", { class: "grow" }, u.title))))
-          : h("p", { class: "empty" }, "Nothing scheduled yet."),
-        d.waiting ? h("p", { class: "muted small" }, `${plural(d.waiting, "more Short")} waiting for titles and a time.`) : null),
+          : h("p", { class: "empty" }, "Nothing scheduled yet.")),
       h("section", { class: "card" },
         h("div", { class: "row between" }, h("h2", {}, "Recent activity"),
           h("a", { href: "#logs" }, "Open logs")),

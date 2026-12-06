@@ -228,16 +228,36 @@ class UploadResult:
     privacy: str | None
 
 
+def project_key(client_id: str) -> str:
+    """How the local quota meter tells Google projects apart (no secret is stored)."""
+    return sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
+
+
+def quota_usage_today(token_path: Path, now: float) -> YouTubeQuotaUsage | None:
+    """This app's own count of today's YouTube use for the signed-in project, or None
+    before sign-in. YouTube does not tell apps how much quota is left."""
+    try:
+        client_id = json.loads(token_path.read_text(encoding="utf-8")).get("client_id")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not client_id:
+        return None
+    from stream_clipper.youtube_quota import PACIFIC
+
+    meter = YouTubeQuotaMeter(queue_db(), project_key(client_id),
+                              clock=lambda: datetime.fromtimestamp(now, PACIFIC))
+    return meter.snapshot()
+
+
 class YouTubeClient:
     def __init__(self, creds: Any):
         from googleapiclient.discovery import build
 
         self._yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
-        client_id = getattr(creds, "client_id", "") or ""
-        project_key = sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
         self._project_quota_exceeded = False
         try:
-            self._quota_meter = YouTubeQuotaMeter(queue_db(), project_key)
+            self._quota_meter = YouTubeQuotaMeter(
+                queue_db(), project_key(getattr(creds, "client_id", "") or ""))
         except (OSError, sqlite3.Error) as exc:
             self._quota_meter = None
             log.warning("Could not initialize YouTube API quota tracking: %s", exc)

@@ -28,6 +28,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     home = tmp_path / "apphome"
     monkeypatch.setenv("STREAMCLIPPER_HOME", str(home))
     monkeypatch.setitem(sys.modules, "winotify", None)  # never show real toasts in tests
+    monkeypatch.setattr("stream_clipper.run_lock._sleep", lambda _seconds: None)  # no real waits
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)

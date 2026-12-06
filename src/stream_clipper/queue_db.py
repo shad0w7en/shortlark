@@ -115,6 +115,13 @@ class UploadQueue:
                 "SELECT * FROM uploads ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
 
+    def title_for(self, video_id: str) -> str | None:
+        """The title a clip was uploaded with, by its YouTube video ID."""
+        with self._lock:
+            row = self._db.execute("SELECT title FROM uploads WHERE video_id=? "
+                                   "ORDER BY id DESC LIMIT 1", (video_id,)).fetchone()
+        return row["title"] if row else None
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             rows = self._db.execute(
