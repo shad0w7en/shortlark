@@ -8,8 +8,8 @@ versions follow SemVer.
 ### Added
 - Scheduled Shorts get a short note at the end of the description: they were scheduled
   with Shortlark, a free tool for streamers, and viewers can reach Shadow7en on Insta or YT
-  if they want to use it or need help. It is on by default; turn it off in Settings or in
-  the setup wizard. It is added once, and never pushes a description past YouTube's limit.
+  if they want to use it or need help. It is added once, and never pushes a description
+  past YouTube's limit.
 
 ### Changed
 - The GitHub repository is now `shad0w7en/shortlark`. Old `stream-clipper` links

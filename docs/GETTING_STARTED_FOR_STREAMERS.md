@@ -122,8 +122,7 @@ run** `0` means all of them.
 
 Each description ends with a short note saying the Short was scheduled with Shortlark, a
 free tool for streamers, and that viewers can reach Shadow7en on Insta or YT if they want
-to use it or need help. To leave it out, turn off **Settings > AI for titles and
-descriptions > Add a short "need help?" note to descriptions**.
+to use it or need help.
 
 **If a Short needs review**, Windows shows a notification and the **Needs review** page
 explains what happened and what to do. Press **Retry**, **Retry all**, or **Skip** (for a

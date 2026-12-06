@@ -305,7 +305,11 @@ happen at a time (app, command line or daily task); a second one stops with a me
 
 The transcript is sent to the configured AI provider to generate a title (under 90 characters)
 and a short, transcript-grounded description with hashtags. The prompt treats transcript text
-as data, not instructions. Preview is the default:
+as data, not instructions. Every description sent to YouTube ends with a short note: it was
+scheduled with Shortlark, a free tool for streamers, and viewers who want to use it or need
+help can reach Shadow7en on [Insta](https://www.instagram.com/shadow7en/) or
+[YT](https://www.youtube.com/@Shadow7eN). The note is added once and the AI text is
+shortened if needed to stay within YouTube's 5000-byte limit. Preview is the default:
 
 ```powershell
 shortlark schedule-shorts
@@ -335,7 +339,6 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | `youtube.shorts_window_enabled` | `true` | Set `false` to remove the daily time window |
 | `youtube.shorts_window_start` / `shorts_window_end` | `10:00` / `22:00` | Asia/Kolkata scheduling window |
 | `youtube.shorts_gap_hours` | `2.0` | Minimum gap between scheduled Shorts |
-| `youtube.shorts_help_line` | `true` | Adds a short note to the end of each scheduled Short's description: it was scheduled with Shortlark, a free tool, and how to reach Shadow7en (Insta, YT) for help. Turn off in Settings > AI for titles and descriptions |
 | `youtube.shorts_transcript_sources` | `["yt-dlp", "youtube_api"]` | Transcript sources, in the order to try them; leave one out to turn it off |
 | `youtube.shorts_max_attempts` | `3` | Failed attempts (limits and missing captions not counted) before manual review |
 | `youtube.shorts_caption_wait_hours` | `48` | Send a Short to manual review if captions are still missing this long after upload |
