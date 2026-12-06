@@ -5,6 +5,13 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Fixed
+- When YouTube's quota runs out while scheduling Shorts, the run now ends straight away
+  instead of fetching captions and titles for every other Short first. **Run now** used to
+  say "already running" for many minutes, even after switching to another Google client;
+  now it can start again within about a minute. The "already running" message also says
+  what to do.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

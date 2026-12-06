@@ -26,7 +26,8 @@ def single_instance(path: Path) -> Iterator[None]:
         except OSError:
             raise AlreadyRunning(
                 "The Shorts scheduler is already running (in the app or the daily task). "
-                "Nothing was changed; try again when it has finished."
+                "Nothing was changed. Wait for it to finish, then press Run now again. If "
+                "YouTube's quota ran out, it ends on its own within about a minute."
             ) from None
         try:
             yield

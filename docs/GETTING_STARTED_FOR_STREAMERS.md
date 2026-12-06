@@ -108,7 +108,9 @@ description, and schedules them to go public at good times.
 
 - **Dashboard > Preview next run** shows what it would do without changing anything on
   YouTube. The preview sends caption text to your AI provider.
-- **Dashboard > Run now** does it for real. It asks you first.
+- **Dashboard > Run now** does it for real. It asks you first. If YouTube's daily quota
+  runs out, the run stops by itself and the rest wait for the next run. To carry on the
+  same day, choose another Google client for scheduling and press **Run now** again.
 - **Automatic scheduling** (the switch on the Dashboard, or in Settings) does it every day
   at the time you chose, or as soon as your PC is on if it was off then. No window opens.
 - **Upcoming schedule** lists when each Short goes public, with a link to it in YouTube

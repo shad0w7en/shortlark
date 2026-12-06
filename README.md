@@ -327,8 +327,10 @@ Each run discovers all eligible videos and processes up to 10 due jobs by defaul
 in later runs until the queue is complete. One failed item is logged and does not stop the
 rest. `--max-videos N` or `youtube.shorts_max_videos` changes the per-run cap; `0` means
 unlimited. Each Short is scheduled as soon as its text is ready, so a stopped run loses
-nothing. If YouTube's API quota or rate limit is reached, remaining API writes are deferred
-to a later run. If the AI key, model or account is wrong (for example no credits left), the
+nothing. If YouTube's API quota or rate limit is reached while scheduling, the run ends
+straight away; Shorts whose text is ready stay ready, and the next run schedules them. To carry
+on the same day, choose another Google client for scheduling and press **Run now** again.
+If the AI key, model or account is wrong (for example no credits left), the
 run stops before touching any Short and tells you what to fix; the configured model is
 checked once per run. The regular uploader/clip hotkey path remains separate.
 
@@ -466,6 +468,7 @@ the canvas.
 | *invalid_grant ... 'Testing' mode* | Publish the OAuth app (step 6 of YouTube setup), then `shortlark youtube-login`. |
 | Uploaded to the wrong channel | `shortlark youtube-login` and pick the brand account on the second screen. |
 | *daily upload limit* / *quota is used up* | Nothing to do: uploads resume automatically. `queue list` shows what's waiting. Phone-verify the channel for a higher limit. |
+| *The Shorts scheduler is already running* | A run (in the app or the 9:00 daily task) is still going. Wait for it to finish, then press **Run now** again. A run that hits YouTube's quota ends by itself within about a minute. |
 | Upload failed for good | `shortlark queue list` shows the reason. Fix it, then `queue retry`. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
 | Captions stopped downloading for every Short | YouTube changed something. **Settings > Caption downloader > Check for update** downloads the newest yt-dlp from PyPI (hash-checked) into `%APPDATA%\StreamClipper\yt-dlp`, used from the next run. **Use built-in version** undoes it; a download that will not load is dropped automatically. |
