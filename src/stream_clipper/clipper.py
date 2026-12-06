@@ -114,7 +114,9 @@ class Clipper:
             if cfg.clip.captions:
                 subs = captions.make_captions(self.ffmpeg, replay, start, length, workdir,
                                               cfg.clip.captions_model,
-                                              cfg.clip.captions_language)
+                                              cfg.clip.captions_language,
+                                              tracks=cfg.clip.audio_tracks,
+                                              audio_streams=info.audio_streams)
             encode(self.ffmpeg, replay, dst, plan, cfg.clip, info, subs)
         except FfmpegError as exc:
             raise ClipError(f"Encoding {replay.name} failed: {exc}") from None

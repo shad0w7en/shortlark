@@ -12,6 +12,8 @@ versions follow SemVer.
   replay folder) that never changes the "Shortlark Shorts" Windows task.
 
 ### Fixed
+- Burned-in captions (`clip.captions`) now listen to the OBS tracks chosen in
+  `clip.audio_tracks` (mixed if several), not always track 1.
 - A copy of Shortlark run from source no longer takes over a daily task that runs the
   installed `Shortlark.exe`.
 

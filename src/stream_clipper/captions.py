@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from stream_clipper.ffmpeg import run
+from stream_clipper.ffmpeg import chosen_tracks, run
 from stream_clipper.log import get_logger
 
 log = get_logger("captions")
@@ -65,14 +65,30 @@ def write_srt(segments: list[Segment], path: Path) -> Path:
     return path
 
 
+def audio_command(ffmpeg: Path, src: Path, start: float, length: float, tracks: list[int],
+                  audio_streams: int, wav: Path) -> list[str]:
+    """FFmpeg command writing the chosen OBS audio tracks (clip.audio_tracks, mixed if
+    several) as 16 kHz mono WAV for speech recognition."""
+    chosen = chosen_tracks(tracks, max(audio_streams, 1))
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+           "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}"]
+    if len(chosen) > 1:
+        ins = "".join(f"[0:a:{t - 1}]" for t in chosen)
+        cmd += ["-filter_complex", f"{ins}amix=inputs={len(chosen)}:normalize=0[a]",
+                "-map", "[a]"]
+    else:
+        cmd += ["-map", f"0:a:{chosen[0] - 1}"]
+    return [*cmd, "-ac", "1", "-ar", "16000", str(wav)]
+
+
 def transcribe(ffmpeg: Path, src: Path, start: float, length: float, workdir: Path,
-               model_name: str = "small", language: str = "") -> list[Segment]:
+               model_name: str = "small", language: str = "", tracks: list[int] | None = None,
+               audio_streams: int = 1) -> list[Segment]:
     from faster_whisper import WhisperModel
 
     wav = workdir / "captions_audio.wav"
-    run([str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-         "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}",
-         "-map", "0:a:0", "-ac", "1", "-ar", "16000", str(wav)], timeout=600)
+    run(audio_command(ffmpeg, src, start, length, [1] if tracks is None else tracks,
+                      audio_streams, wav), timeout=600)
     model = WhisperModel(model_name, device="auto", compute_type="int8")
     segs, _info = model.transcribe(str(wav), language=language or None, vad_filter=True)
     result = [Segment(s.start, s.end, s.text) for s in segs]
@@ -84,13 +100,15 @@ def transcribe(ffmpeg: Path, src: Path, start: float, length: float, workdir: Pa
 
 
 def make_captions(ffmpeg: Path, src: Path, start: float, length: float, workdir: Path,
-                  model_name: str, language: str) -> Path | None:
+                  model_name: str, language: str, tracks: list[int] | None = None,
+                  audio_streams: int = 1) -> Path | None:
     if not available():
         log.warning("Captions are on but faster-whisper is not installed: "
                     'pip install "stream-clipper[captions]". Continuing without captions.')
         return None
     try:
-        segments = transcribe(ffmpeg, src, start, length, workdir, model_name, language)
+        segments = transcribe(ffmpeg, src, start, length, workdir, model_name, language,
+                              tracks=tracks, audio_streams=audio_streams)
     except Exception as exc:
         log.warning("Captions failed (%s). Continuing without captions.", exc)
         return None
