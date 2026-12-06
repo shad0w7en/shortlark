@@ -2,6 +2,8 @@
 client_secret*.json
 token.json
 *.token.json
+# Shortlark's Desktop OAuth client, written by the release build from a GitHub secret
+src/stream_clipper/data/google_client.json
 .env
 .env.*
 !.env.example

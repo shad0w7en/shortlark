@@ -31,15 +31,17 @@ for download, setup, and your first clip.
 **Windows release (no Python or FFmpeg install needed).** From the
 [Releases page](https://github.com/shad0w7en/shortlark/releases), either download the
 portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
-wizard connects OBS, your Google project, your YouTube channel and your AI key. The window has
+wizard connects OBS and your YouTube channel. The window has
 a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. The
 Dashboard's **Today** card shows uploads left today, clips waiting to upload, unlisted
 Shorts not scheduled yet and how many are scheduled; **Your Shorts** shows live progress
 (making a Short, upload percentage, which Short scheduling is on, paused uploads with
 **Try uploads now**) and each recent Short's step, from upload to scheduled. One Google
 sign-in is used for uploads and scheduling. OBS Studio
-is still required for replay capture; each user also needs their own Google Desktop OAuth
-client and AI provider key for AI metadata.
+is still required for replay capture. From 1.5, release builds sign in through Shortlark's
+own Google app and get AI titles from shortlark.in (free, 10 Shorts per channel a day), so
+there is no Google project or AI key to set up. Running from source without that client
+file still uses your own Google client (YouTube setup below).
 
 The window uses Microsoft Edge WebView2, which comes with Windows 11 and almost every
 Windows 10 PC. If it is missing, the installer offers Microsoft's download page, and
@@ -474,8 +476,7 @@ the canvas.
 Give them the release zip (or this repo), **not** your files from
 `%APPDATA%\StreamClipper`. Each person must:
 
-1. create **their own** Google Cloud project and **Desktop app** OAuth client (YouTube
-   setup above). Never share your `client_secret.json` or `token.json`: anyone with them can
+1. sign in with their own YouTube channel. Never share your `token.json`: anyone with it can
    upload to your channel,
 2. install FFmpeg (the wizard does it). It isn't bundled because FFmpeg is GPL,
 3. run `ShortlarkCLI.exe setup`, then `doctor`.

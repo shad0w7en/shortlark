@@ -198,8 +198,20 @@ class DesktopApi:
             cfg = self._cfg()
         except ConfigError:
             return True
-        return not (cfg.client_secret_path().is_file() and cfg.token_path().is_file()
-                    and cfg.youtube.ai_api_key)
+        return not self._signed_in(cfg)
+
+    @staticmethod
+    def _signed_in(cfg: Config) -> bool:
+        """Signed in to YouTube through the Google client this build uses. A sign-in from
+        1.4 (the user's own Google project) doesn't count: shortlark.in only accepts
+        tokens issued to Shortlark's client, so those users sign in once more."""
+        from stream_clipper.shortlark_service import client_id_of
+
+        client, token = cfg.client_secret_path(), cfg.token_path()
+        if not (client.is_file() and token.is_file()):
+            return False
+        expected = client_id_of(client)
+        return not expected or client_id_of(token) == expected
 
     def _prefs(self) -> dict[str, Any]:
         try:
@@ -539,13 +551,14 @@ class DesktopApi:
         except ConfigError as exc:
             cfg, problem = Config(), str(exc)
         form = asdict(app_actions.form_from_config(cfg))
-        form.pop("password"), form.pop("ai_api_key")
+        for private in ("password", "ai_api_key", "ai_provider", "ai_model"):
+            form.pop(private, None)
         enabled = bool(self._automation("is_enabled"))
         return {
             "form": form, "problem": problem,
-            "ai_key_saved": bool(cfg.youtube.ai_api_key),
             "obs_password_saved": bool(cfg.obs.password),
-            "oauth_saved": cfg.client_secret_path().is_file(),
+            "google_ready": cfg.client_secret_path().is_file(),
+            "signed_in": self._signed_in(cfg),
             "automation": {"enabled": enabled,
                            "time": (self._automation("start_time") if enabled else None)
                            or "09:00"},
@@ -575,27 +588,6 @@ class DesktopApi:
             return self._cfg()
         except ConfigError:
             return Config()
-
-    def choose_google_file(self) -> dict[str, Any]:
-        """Let the user pick their Google Desktop OAuth JSON, check it and keep a copy."""
-        from stream_clipper.setup_wizard import write_env
-        from stream_clipper.youtube import ClientSecretError
-
-        if self._window is None:
-            return {"ok": False, "message": "File picker is not available."}
-        import webview
-
-        picked = self._window.create_file_dialog(
-            webview.FileDialog.OPEN, file_types=("Google client file (*.json)",))
-        if not picked:
-            return {"ok": False, "message": ""}
-        target = paths.default_client_secret()
-        try:
-            app_actions.import_client_secret(Path(picked[0]), target)
-            write_env({"STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE": str(target)})
-        except (ClientSecretError, OSError) as exc:
-            return {"ok": False, "message": str(exc)}
-        return {"ok": True, "message": "Google client file saved on this PC."}
 
     def choose_replay_folder(self, current: str = "") -> dict[str, Any]:
         """Windows folder picker for the replay folder. Saved only when the user presses Save."""
@@ -630,17 +622,6 @@ class DesktopApi:
             self.resume_uploads()
             return f"Signed in. Using channel: {channel['title']}"
         return self._background("sign_in", work)
-
-    def test_ai(self, provider: str, model: str, key: str = "") -> dict[str, Any]:
-        from stream_clipper.shorts_metadata import MetadataGenerator
-        from stream_clipper.shorts_scheduler import AIConfigError
-
-        saved = self._safe_cfg().youtube.ai_api_key
-        try:
-            MetadataGenerator(provider, model, key.strip() or saved).check_model()
-        except AIConfigError as exc:
-            return {"ok": False, "message": str(exc)}
-        return {"ok": True, "message": "Model found. Key works."}
 
     def test_obs(self, values: dict[str, Any]) -> dict[str, Any]:
         from stream_clipper.obs import ObsError, ObsSession

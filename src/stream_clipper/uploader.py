@@ -157,8 +157,20 @@ class UploadWorker:
         self.queue.set_state(KEY_UPLOAD_PROGRESS,
                              json.dumps({"job_id": job_id, "percent": percent}))
 
+    def _report_upload(self) -> None:
+        """Count the upload on shortlark.in, in the background so it never delays the
+        queue. Only builds whose client can give an access token report."""
+        token_provider = getattr(self._client, "access_token", None)
+        if not callable(token_provider):
+            return
+        from stream_clipper import shortlark_service
+
+        threading.Thread(target=shortlark_service.report_upload, args=(token_provider,),
+                         name="upload-report", daemon=True).start()
+
     def _handle_success(self, job: Job, res: UploadResult) -> str:
         self.queue.mark_done(job.id, res.video_id, res.privacy)
+        self._report_upload()
         url = f"https://youtu.be/{res.video_id}"
         log.info("Uploaded #%d '%s' -> %s (%s)", job.id, job.title, url, res.privacy)
         note = ""

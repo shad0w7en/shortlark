@@ -27,6 +27,25 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Shortlark's Desktop OAuth client, from the GOOGLE_DESKTOP_CLIENT_JSON secret. Written
+      # before the install so it is packaged; it is git-ignored and never printed. Google
+      # treats a desktop client secret as not confidential, but keeping it out of the public
+      # source stops casual reuse of Shortlark's quota. Required for tags.
+      - name: Add Shortlark's Google client
+        shell: pwsh
+        env:
+          CLIENT_JSON: ${{ secrets.GOOGLE_DESKTOP_CLIENT_JSON }}
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          if (-not $env:CLIENT_JSON) {
+            if ($env:IS_TAG -eq "true") { throw "The GOOGLE_DESKTOP_CLIENT_JSON secret is not set." }
+            "::warning::GOOGLE_DESKTOP_CLIENT_JSON is not set; this test build can't sign in."
+            exit 0
+          }
+          $target = "src\stream_clipper\data\google_client.json"
+          [IO.File]::WriteAllText($target, $env:CLIENT_JSON, [Text.UTF8Encoding]::new($false))
+          python scripts/check_google_client.py $target
+
       - name: Install
         run: |
           python -m pip install --upgrade pip

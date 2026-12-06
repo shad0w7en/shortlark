@@ -40,7 +40,7 @@ Leave OBS open while Shortlark is watching.
 
 ## 3. Run the setup wizard
 
-The first time you open Shortlark, a setup wizard opens by itself. It takes about 10
+The first time you open Shortlark, a setup wizard opens by itself. It takes about 3
 minutes. You can close it and come back with **Settings > Run setup again**.
 
 ![The setup wizard's welcome step](images/wizard-1-welcome.png)
@@ -50,52 +50,37 @@ minutes. You can close it and come back with **Settings > Run setup again**.
 
    ![Wizard step: connect OBS](images/wizard-2-obs.png)
 
-2. **Your Google project:** follow the four steps on screen (details in section 4), then
-   press **Choose the downloaded file** and pick the JSON file Google gave you.
-
-   ![Wizard step: your Google project](images/wizard-3-google.png)
-
-3. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
-   and then the channel your Shorts are on. If Google says the app is not verified, press
-   **Advanced > Go to (unsafe)**: it is your own project.
+2. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
+   and then the channel your Shorts are on, and allow Shortlark to upload and manage your
+   Shorts.
 
    ![Wizard step: sign in to YouTube](images/wizard-4-youtube.png)
 
-4. **Your AI key:** pick a provider (Gemini has a free tier; get a key at
-   aistudio.google.com), paste your key and press **Test key**.
-
-   ![Wizard step: your AI key](images/wizard-5-ai.png)
-
-5. **When Shorts go public:** the times of day and hours between Shorts, and whether to
+3. **When Shorts go public:** the times of day and hours between Shorts, and whether to
    schedule new Shorts automatically every day.
 
    ![Wizard step: when Shorts go public](images/wizard-6-schedule.png)
 
-6. Press **Finish**.
+4. Press **Finish**.
 
-Your keys, password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
+Your OBS password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
 outside the app folder. They are never shown again in the app (you see "Saved"). Never send
 these files to anyone.
 
-## 4. Your own Google project (details)
+## 4. Signing in and AI titles
 
-You must create and use your own Google OAuth **Desktop app** client. Shortlark does not
-ship with anyone else's client secret, token, or Google login.
+From version 1.5 you don't need a Google Cloud project or an AI key.
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable
-   **YouTube Data API v3**.
-2. In **Google Auth Platform**, complete the app details and add your Google account as a
-   test user.
-3. Under **Clients**, create an OAuth client of type **Desktop app**, then download its JSON
-   file. A correct file has an `"installed"` section; a `"web"` section is the wrong type.
-4. Choose the file in Shortlark and sign in (wizard steps 2 and 3, or **Settings > YouTube**).
-   The sign-in asks for upload, read-only and `youtube.force-ssl` access. Google uses the
-   last one for reading captions and changing your Shorts' titles and schedules; see
-   [YouTube setup](../README.md#youtube-setup).
-
-**Signing in again every 7 days.** While your Google project is in Testing mode, Google ends
-the sign-in after 7 days. Shortlark tells you when this happens; press **Sign in to YouTube**
-in Settings. Publishing your project to Production avoids this (see the README).
+- **Sign-in.** Shortlark signs in to YouTube through its own Google app. It asks for upload,
+  read-only and `youtube.force-ssl` access; Google uses the last one for reading captions
+  and changing your Shorts' titles and schedules. Your sign-in stays on this PC. If you used
+  an earlier version, sign in once more: the setup wizard opens by itself.
+- **AI titles.** Shortlark writes titles and descriptions for you, free, up to 10 Shorts per
+  channel a day. Past that, the next Shorts wait until the next day. To write them, the app
+  sends each Short's captions to shortlark.in, which uses Google's Gemini and doesn't keep
+  them. See the [privacy policy](https://shortlark.in/legal/privacy).
+- **What shortlark.in keeps.** Your channel's ID and name, and how many AI titles and uploads
+  it had each day, for 90 days after your last use. Never your videos, captions or sign-in.
 
 For more detail, see [YouTube setup in the README](../README.md#youtube-setup).
 
@@ -136,8 +121,8 @@ Short you will title yourself). Common reasons:
 - *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has
   no speech. Set a title yourself in YouTube Studio, then press **Skip**.
 - *All automatic attempts used*: something kept failing (network, AI reply). Press **Retry**.
-- *The AI key, model or credits need fixing*: no video was changed. Fix it in **Settings >
-  AI for titles and descriptions**, press **Test key and model**, then **Retry all**.
+- *Sign in to YouTube again*: Shortlark couldn't confirm your sign-in for AI titles. No
+  video was changed. Press **Sign in to YouTube** in **Settings**, then **Retry all**.
 
 ## 6. Make clips while you stream
 

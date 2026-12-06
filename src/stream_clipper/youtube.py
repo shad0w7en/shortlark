@@ -254,6 +254,7 @@ class YouTubeClient:
         from googleapiclient.discovery import build
 
         self._yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+        self._creds = creds
         self._project_quota_exceeded = False
         try:
             self._quota_meter = YouTubeQuotaMeter(
@@ -261,6 +262,24 @@ class YouTubeClient:
         except (OSError, sqlite3.Error) as exc:
             self._quota_meter = None
             log.warning("Could not initialize YouTube API quota tracking: %s", exc)
+
+    def access_token(self) -> str:
+        """A current access token, refreshed when needed, for requests to shortlark.in.
+        It is sent only as an Authorization header and never logged."""
+        from google.auth.exceptions import RefreshError, TransportError
+        from google.auth.transport.requests import Request
+
+        creds = self._creds
+        if not creds.valid:
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                raise YouTubeError(AUTH, "refresh", "YouTube login could not be refreshed. "
+                                   f"Run:  {LOGIN_COMMAND}") from None
+            except TransportError as exc:
+                raise YouTubeError(TRANSIENT, "network",
+                                   f"No connection to Google: {exc}") from None
+        return str(creds.token)
 
     def _record_quota(self, method: str, units: int) -> None:
         meter = getattr(self, "_quota_meter", None)

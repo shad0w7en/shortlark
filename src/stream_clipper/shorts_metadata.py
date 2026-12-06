@@ -7,6 +7,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -65,7 +66,10 @@ def _retry_delay(error: urllib.error.HTTPError, attempt: int, body: bytes) -> fl
     return min(60.0, 2.0 ** attempt)
 
 
-PROVIDER_NAMES = {"gemini": "Gemini", "claude": "Claude", "gpt": "OpenAI"}
+PROVIDER_NAMES = {"gemini": "Gemini", "claude": "Claude", "gpt": "OpenAI",
+                  "shortlark": "Shortlark"}
+# What shortlark.in accepts (packages/api-types, MAX_TRANSCRIPT_CHARS).
+SHORTLARK_MAX_TRANSCRIPT = 12_000
 BILLING_HINTS = ("insufficient_quota", "credit", "billing")
 
 
@@ -78,8 +82,11 @@ class MetadataGenerator:
         min_interval_seconds: float = 4.0,
         sleep: Any = time.sleep,
         clock: Any = time.monotonic,
+        token_provider: Callable[[], str] | None = None,
     ):
         self.provider = provider
+        # For provider "shortlark": returns the user's YouTube access token.
+        self.token_provider = token_provider
         self.model = model
         self.api_key = api_key.strip()
         self.min_interval_seconds = min_interval_seconds
@@ -126,6 +133,9 @@ class MetadataGenerator:
         a network problem or rate limit only logs a warning."""
         from urllib.parse import quote
 
+        if self.provider == "shortlark":
+            return  # shortlark.in chooses the model
+
         model = quote(self.model, safe="")
         url = {
             "gemini": f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
@@ -152,7 +162,60 @@ class MetadataGenerator:
             log.warning("step=ai_model_check source=%s Could not confirm the model (%s); "
                         "continuing.", self.provider, exc)
 
+    def _request_shortlark(self, transcript: str, transcript_language: str) -> dict[str, Any]:
+        """Ask shortlark.in to write the metadata. The server holds the AI key and applies
+        the daily limit per channel; this app sends only the transcript and the caption
+        language, with the YouTube access token that proves who is asking."""
+        from stream_clipper import shortlark_service as service
+
+        if self.token_provider is None:
+            raise AIConfigError("Sign in to YouTube to use Shortlark's AI titles.")
+        body = {
+            "transcript": transcript.strip()[:SHORTLARK_MAX_TRANSCRIPT],
+            "language": re.sub(r"[^A-Za-z0-9-]", "", transcript_language)[:35],
+        }
+        for attempt in range(AI_RETRIES):
+            if self._last_request is not None:
+                delay = self.min_interval_seconds - (self.clock() - self._last_request)
+                if delay > 0:
+                    self.sleep(delay)
+            self._last_request = self.clock()
+            try:
+                token = self.token_provider()
+            except Exception as exc:
+                raise AIConfigError(f"Shortlark couldn't use your YouTube sign-in: {exc}") from None
+            try:
+                response = service.post("/api/v1/ai/metadata", token, body, timeout=60)
+            except service.ServiceUnreachable as exc:
+                if attempt == AI_RETRIES - 1:
+                    raise SchedulerError(f"Could not reach Shortlark ({exc}).") from None
+                self.sleep(min(60.0, 2.0 ** (attempt + 1)))
+                continue
+            if response.status == 200:
+                return response.body
+            message = response.error_message or f"HTTP {response.status}"
+            if response.status in {401, 403}:
+                raise AIConfigError(
+                    f"Shortlark couldn't confirm your YouTube sign-in for AI titles: {message} "
+                    "Sign in to YouTube again in Settings.")
+            if response.status == 400:
+                raise SchedulerError(f"Shortlark couldn't use this transcript: {message}")
+            long_wait = (response.retry_after or 0) > 300
+            if response.error_code == "quota_exceeded" or long_wait:
+                # The channel's daily AI titles are used up, or the service is paused.
+                raise LimitedError(message, retry_after=response.retry_after or 3600)
+            if response.status in {408, 429, 500, 502, 503, 504} and attempt < AI_RETRIES - 1:
+                wait = response.retry_after
+                self.sleep(wait if wait is not None else min(60.0, 2.0 ** (attempt + 1)))
+                continue
+            if response.status == 429:
+                raise LimitedError(message, retry_after=response.retry_after or 60)
+            raise SchedulerError(f"Shortlark couldn't write a title: {message}")
+        raise SchedulerError("Shortlark's AI titles failed after retries.")
+
     def _request(self, transcript: str, transcript_language: str) -> dict[str, Any]:
+        if self.provider == "shortlark":
+            return self._request_shortlark(transcript, transcript_language)
         headers = self._auth_headers()
         system = (
             "Create accurate YouTube Shorts metadata using only the supplied transcript. "
@@ -238,7 +301,11 @@ class MetadataGenerator:
 
     def generate(self, transcript: str, transcript_language: str = "") -> GeneratedMetadata:
         response = self._request(transcript, transcript_language)
-        raw = _extract_provider_text(self.provider, response).strip()
+        if self.provider == "shortlark":
+            raw = json.dumps({"title": response.get("title"),
+                              "description": response.get("description")})
+        else:
+            raw = _extract_provider_text(self.provider, response).strip()
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
         try:
             data = json.loads(raw)

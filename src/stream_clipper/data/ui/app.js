@@ -333,9 +333,7 @@ async function settings() {
   const autoToggle = h("input", { type: "checkbox", class: "toggle", checked: s.automation.enabled });
   const autoTime = h("input", { type: "time", value: s.automation.time });
   const windowToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_window_enabled });
-  const aiKey = h("input", { type: "password", placeholder: s.ai_key_saved ? "Saved (type to replace)" : "Paste your AI key", autocomplete: "off" });
   const obsPassword = h("input", { type: "password", placeholder: s.obs_password_saved ? "Saved (type to replace)" : "OBS WebSocket password", autocomplete: "off" });
-  const aiMessage = h("span", { role: "status" });
   const obsMessage = h("span", { role: "status" });
   const signInMessage = h("span", { role: "status", class: "muted" });
   const ytdlpMessage = h("span", { role: "status" });
@@ -350,7 +348,6 @@ async function settings() {
     for (const [name, el] of Object.entries(inputs)) v[name] = el.value;
     v.shorts_window_enabled = windowToggle.checked;
     v.split = Number(inputs.split.value);
-    if (aiKey.value.trim()) v.ai_api_key = aiKey.value.trim();
     if (obsPassword.value) v.password = obsPassword.value;
     return v;
   }
@@ -360,7 +357,7 @@ async function settings() {
     if (result.ok) {
       const auto = await api.set_automation(autoToggle.checked, autoTime.value || "09:00");
       if (!auto.ok) { message.className = "message bad"; message.textContent = auto.message; return; }
-      aiKey.value = ""; obsPassword.value = "";
+      obsPassword.value = "";
     }
     message.className = `message ${result.ok ? "good" : "bad"}`;
     message.textContent = result.message;
@@ -372,7 +369,7 @@ async function settings() {
     { system: "Match Windows", light: "Light", dark: "Dark" }[value]));
 
   return [
-    pageHeader("Settings", "Changes are saved when you press Save. Keys stay on this PC.",
+    pageHeader("Settings", "Changes are saved when you press Save.",
       h("button", { onclick: () => openWizard() }, "Run setup again"),
       h("button", { class: "primary", onclick: save }, "Save")),
     s.problem ? h("div", { class: "note" }, s.problem) : null,
@@ -389,20 +386,13 @@ async function settings() {
           field("Hours apart", text("shorts_gap_hours", { type: "number", min: "0.5", step: "0.5" }))),
         field("Only Shorts uploaded after", text("shorts_cutoff", { type: "date" })),
         field("Most Shorts per run", text("shorts_max_videos", { type: "number", min: "0" }), "0 means all of them.")),
-      h("section", { class: "card" }, h("h2", {}, "AI for titles and descriptions"),
-        field("Provider", select("ai_provider", [["gemini", "Gemini (free tier)"], ["claude", "Claude"], ["gpt", "OpenAI GPT"]])),
-        field("Model", text("ai_model")),
-        field("Your AI key", aiKey),
-        h("div", { class: "row" }, h("button", { onclick: async () => {
-          aiMessage.className = ""; aiMessage.textContent = "Checking…";
-          const r = await api.test_ai(inputs.ai_provider.value, inputs.ai_model.value, aiKey.value);
-          aiMessage.className = r.ok ? "good" : "bad"; aiMessage.textContent = r.message; } }, "Test key and model"), aiMessage),
+      h("section", { class: "card" }, h("h2", {}, "AI titles and descriptions"),
+        h("p", {}, "Shortlark writes them for you, free, up to 10 Shorts per channel a day. Past that, the next Shorts wait until the next day."),
+        h("p", { class: "muted small" }, "To write them, Shortlark sends the Short's captions to shortlark.in, which uses Google's Gemini and doesn't keep them. Details: shortlark.in/legal/privacy."),
         h("p", { class: "muted small" }, "Each description ends with a short note: scheduled with Shortlark, a free tool for streamers, and how to reach Shadow7en on Insta or YT for help.")),
       h("section", { class: "card" }, h("h2", {}, "YouTube"),
-        h("p", {}, s.oauth_saved ? "Your Google client file is saved." : "No Google client file yet."),
-        h("div", { class: "row" },
-          h("button", { onclick: async () => { const r = await api.choose_google_file(); if (r.message) toast(r.message); } }, "Choose Google client file"),
-          signInButton),
+        h("p", {}, s.signed_in ? "Signed in to YouTube." : "Not signed in. Sign in to upload and schedule Shorts."),
+        h("div", { class: "row" }, signInButton),
         h("p", { class: "muted small" }, "One sign-in is used for both uploads and scheduling."),
         signInMessage),
       h("section", { class: "card" }, h("h2", {}, "OBS and clips"),
@@ -450,10 +440,9 @@ async function settings() {
 async function openWizard() {
   const s = await api.settings();
   const f = s.form;
-  const steps = ["Welcome", "OBS", "Google", "YouTube", "AI", "Schedule"];
+  const steps = ["Welcome", "OBS", "YouTube", "Schedule"];
   let step = 0;
-  const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", provider: f.ai_provider,
-    model: f.ai_model, key: "", automation: true, time: s.automation.time,
+  const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", automation: true, time: s.automation.time,
     start: f.shorts_window_start, end: f.shorts_window_end, gap: f.shorts_gap_hours };
   const overlay = h("div", { class: "overlay" });
   const box = h("div", { class: "dialog wizard", role: "dialog", "aria-modal": "true", "aria-label": "Setup" });
@@ -469,8 +458,8 @@ async function openWizard() {
     const say = (r) => { msg.className = `message ${r.ok ? "good" : "bad"}`; msg.textContent = r.message || r.output || ""; };
     switch (steps[step]) {
       case "Welcome": return [h("h1", {}, "Welcome to Shortlark"),
-        h("p", {}, "This takes about 10 minutes. You will connect OBS, your own Google project, your YouTube channel and your own AI key."),
-        h("p", { class: "muted" }, "Everything stays on this PC. Nothing is shared with the app's makers.")];
+        h("p", {}, "This takes about 3 minutes. You will connect OBS, sign in to YouTube and choose when your Shorts go public."),
+        h("p", { class: "muted" }, "Your clips and your sign-in stay on this PC. AI titles are written by shortlark.in from each Short's captions.")];
       case "OBS": return [h("h1", {}, "Connect OBS"),
         h("p", { class: "muted" }, "In OBS: Tools → WebSocket Server Settings → Enable. Copy the port and password here."),
         h("div", { class: "row" }, field("Host", bind("host")), field("Port", bind("port", { type: "number" }))),
@@ -478,32 +467,13 @@ async function openWizard() {
         field("Facecam source name", bind("facecam"), "The exact name of your camera source in OBS."),
         h("div", { class: "row" }, h("button", { onclick: async () => { msg.textContent = "Connecting…";
           say(await api.test_obs({ host: state.host, port: state.port, password: state.password })); } }, "Test connection")), msg];
-      case "Google": return [h("h1", {}, "Your Google project"),
-        h("p", {}, "Shortlark uses your own free Google Cloud project, so your quota and sign-in are yours alone."),
-        h("ol", { class: "muted" },
-          h("li", {}, "Open console.cloud.google.com and create a project."),
-          h("li", {}, "APIs & Services → Library → enable YouTube Data API v3."),
-          h("li", {}, "OAuth consent screen → External; add yourself as a test user."),
-          h("li", {}, "Credentials → Create credentials → OAuth client ID → Desktop app → Download JSON.")),
-        h("p", {}, s.oauth_saved ? "A Google client file is already saved. You can choose a new one." : ""),
-        h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => say(await api.choose_google_file()) }, "Choose the downloaded file")), msg];
       case "YouTube": return [h("h1", {}, "Sign in to YouTube"),
         h("p", {}, "Your browser opens. Pick your Google account, then the channel your Shorts are on."),
-        h("p", { class: "muted" }, "If Google says the app is not verified, press Advanced → Go to (unsafe). It is your own project."),
+        h("p", { class: "muted" }, "Google asks you to allow Shortlark to upload and manage your Shorts. If you signed in with an earlier version, sign in once more."),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
           const r = await api.sign_in(); if (!r.started) { say({ ok: false, message: r.message }); return; }
           msg.textContent = "Waiting for you to finish in the browser…";
           say(await follow("sign_in", () => {})); } }, "Sign in")), msg];
-      case "AI": return [h("h1", {}, "Your AI key"),
-        h("p", {}, "Titles and descriptions are written by AI. Gemini has a free tier: get a key at aistudio.google.com."),
-        h("div", { class: "row" },
-          field("Provider", (() => { const el = h("select", { onchange: (e) => { state.provider = e.target.value; } },
-            [["gemini", "Gemini (free tier)"], ["claude", "Claude"], ["gpt", "OpenAI GPT"]].map(([v, l]) =>
-              h("option", { value: v, selected: state.provider === v }, l))); return el; })()),
-          field("Model", bind("model"))),
-        field("Key", bind("key", { type: "password", placeholder: s.ai_key_saved ? "Saved" : "Paste your key" })),
-        h("div", { class: "row" }, h("button", { onclick: async () => { msg.textContent = "Checking…";
-          say(await api.test_ai(state.provider, state.model, state.key)); } }, "Test key")), msg];
       case "Schedule": return [h("h1", {}, "When should Shorts go public?"),
         h("div", { class: "row" }, field("From", bind("start", { type: "time" })), field("Until", bind("end", { type: "time" })),
           field("Hours apart", bind("gap", { type: "number", min: "0.5", step: "0.5" }))),
@@ -517,10 +487,8 @@ async function openWizard() {
   }
 
   async function finish() {
-    const values = { host: state.host, port: state.port, facecam: state.facecam, ai_provider: state.provider,
-      ai_model: state.model, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap };
+    const values = { host: state.host, port: state.port, facecam: state.facecam, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap };
     if (state.password) values.password = state.password;
-    if (state.key) values.ai_api_key = state.key;
     const r = await api.save_settings(values);
     if (!r.ok) { toast(r.message); return; }
     const a = await api.set_automation(state.automation, state.time || "09:00");

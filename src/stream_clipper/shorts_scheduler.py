@@ -444,7 +444,7 @@ class _Run:
     # ------------------------------------------------------------- metadata
     def _metadata(self, job: dict[str, Any]) -> GeneratedMetadata | None:
         transcript, language = job["transcript"], job["transcript_language"] or ""
-        source = self.config.ai_provider
+        source = getattr(self.generator, "provider", "") or self.config.ai_provider
         if not self.ai_checked:
             check = getattr(self.generator, "check_model", None)
             if check is not None:
@@ -661,9 +661,11 @@ def run_schedule_job(
     if clock is None:
         clock = (lambda: _as_datetime(now).timestamp()) if now is not None \
             else (lambda: time.time())
+    # From 1.5 the AI titles always come from shortlark.in, which holds the AI key; the
+    # old provider/model/key settings are ignored.
     generator = generator or MetadataGenerator(
-        config.ai_provider, config.ai_model, config.ai_api_key,
-        config.ai_min_interval_seconds,
+        "shortlark", "", "", config.ai_min_interval_seconds,
+        token_provider=getattr(client, "access_token", None),
     )
     args = (config, client)
     kwargs = dict(apply=apply, limit=limit, generator=generator, clock=clock,

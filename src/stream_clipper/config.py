@@ -152,6 +152,13 @@ class Config:
         return ZoneInfo(self.general.timezone)
 
     def client_secret_path(self) -> Path:
+        """Shortlark's built-in Google client in release builds (1.5+). A client file of
+        your own is used only when running from source without one."""
+        from stream_clipper.shortlark_service import builtin_client
+
+        builtin = builtin_client()
+        if builtin is not None:
+            return builtin
         return Path(self.youtube.client_secret_file or paths.default_client_secret())
 
     def token_path(self) -> Path:

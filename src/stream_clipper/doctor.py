@@ -141,8 +141,14 @@ def run_checks(cfg: Config, obs: ObsSession | None = None, check_youtube_online:
             add(Check("client_secret.json", FAIL, str(exc)))
         tp = cfg.token_path()
         meta = token_meta(tp)
+        from stream_clipper.shortlark_service import client_id_of
+
+        expected_client = client_id_of(cfg.client_secret_path())
         if not tp.is_file():
             add(Check("YouTube login", FAIL, "not logged in. Run: shortlark youtube-login"))
+        elif expected_client and client_id_of(tp) != expected_client:
+            add(Check("YouTube login", FAIL, "made with a different Google app (an earlier "
+                      "version). Run: shortlark youtube-login"))
         elif check_youtube_online:
             try:
                 ch = YouTubeClient(load_credentials(tp)).channel()

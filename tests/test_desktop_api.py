@@ -145,7 +145,7 @@ def test_settings_never_return_secrets_and_save_validates(monkeypatch):
     api = make_api()
     data = api.settings()
 
-    assert data["ai_key_saved"] is True
+    assert "ai_key_saved" not in data and "ai_api_key" not in data["form"]
     assert "secret-value" not in str(data)
     assert api.save_settings({"port": "not a number"})["ok"] is False
     result = api.save_settings({"port": "4470", "shorts_max_videos": "0"})

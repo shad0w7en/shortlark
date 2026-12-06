@@ -288,7 +288,6 @@ class DashboardApp:
         self.facecam = tk.StringVar()
         self.replay_dir = tk.StringVar()
         self.ffmpeg = tk.StringVar()
-        self.oauth_path = tk.StringVar()
         self.aspect = tk.StringVar(value="9:16")
         self.split = tk.DoubleVar(value=60)
         self.shorts_cutoff = tk.StringVar()
@@ -299,8 +298,7 @@ class DashboardApp:
         self.shorts_gap_hours = tk.StringVar()
         self.ai_provider = tk.StringVar()
         self.ai_model = tk.StringVar()
-        self.ai_api_key = tk.StringVar()
-        self.ai_key_status = tk.StringVar()
+        self.ai_api_key = tk.StringVar()  # kept blank: 1.5 has no AI key setting
         self.scheduler_status = tk.StringVar(value="Ready to preview.")
         self._scheduler_running = False
         self._build()
@@ -354,8 +352,6 @@ class DashboardApp:
                   "Browse…", self._browse_replay)
         entry_row(5, "FFmpeg executable (blank searches common locations)", self.ffmpeg,
                   "Browse…", self._browse_ffmpeg)
-        entry_row(6, "Google Desktop OAuth JSON", self.oauth_path, "Choose file…",
-                  self._browse_oauth, state="readonly")
 
         layout = ttk.LabelFrame(outer, text="Video layout", padding=10)
         layout.pack(fill="x", pady=(10, 0))
@@ -433,7 +429,7 @@ class DashboardApp:
             wraplength=820,
         ).pack(anchor="w", pady=(4, 12))
 
-        settings = ttk.LabelFrame(parent, text="Schedule and AI settings", padding=12)
+        settings = ttk.LabelFrame(parent, text="Schedule settings", padding=12)
         settings.pack(fill="x")
         settings.columnconfigure(1, weight=1)
 
@@ -445,23 +441,13 @@ class DashboardApp:
             )
 
         entry_row(0, "Only videos uploaded after (YYYY-MM-DD)", self.shorts_cutoff)
-        ttk.Label(settings, text="AI provider").grid(row=1, column=0, sticky="w",
-                                                    padx=(0, 10), pady=5)
-        ttk.Combobox(settings, textvariable=self.ai_provider, state="readonly",
-                     values=("gemini", "claude", "gpt"), width=18).grid(
-            row=1, column=1, sticky="w", pady=5
-        )
-        entry_row(2, "AI model", self.ai_model)
-        entry_row(3, "AI API key (blank keeps the saved key)", self.ai_api_key, show="*")
-        ttk.Label(settings, textvariable=self.ai_key_status).grid(
-            row=4, column=1, sticky="w", pady=(0, 6)
-        )
         ttk.Label(
             settings,
-            text=("This is your AI provider key, not your YouTube login. Keys are saved only "
-                  "in your Windows user settings."),
+            text=("Shortlark writes the AI titles and descriptions for you, free, up to 10 "
+                  "Shorts per channel a day. It sends each Short's captions to shortlark.in, "
+                  "which uses Google's Gemini and doesn't keep them."),
             wraplength=760,
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 8))
 
         ttk.Checkbutton(
             settings, text="Use a daily publishing window",
@@ -526,11 +512,6 @@ class DashboardApp:
                      "shorts_window_start", "shorts_window_end", "shorts_gap_hours",
                      "ai_provider", "ai_model"):
             getattr(self, name).set(getattr(form, name))
-        self.ai_key_status.set(
-            "An AI key is saved on this PC." if cfg.youtube.ai_api_key else "No AI key saved yet."
-        )
-        secret = cfg.client_secret_path()
-        self.oauth_path.set(str(secret) if secret.is_file() else "")
 
     def _draw_preview(self) -> None:
         canvas = self.preview
@@ -578,10 +559,6 @@ class DashboardApp:
             updates = app_actions.settings_env_updates(cfg, form, self._oauth_override)
             write_env(updates)
             self.password.set("")
-            self.ai_api_key.set("")
-            self.ai_key_status.set(
-                "An AI key is saved on this PC." if cfg.youtube.ai_api_key else "No AI key saved."
-            )
             if show_message:
                 self._show_info("Settings saved",
                                 f"Your settings were saved in {paths.app_dir()}.")
@@ -667,28 +644,6 @@ class DashboardApp:
                                                      ("All files", "*.*")])
         if path:
             self.ffmpeg.set(path)
-
-    def _browse_oauth(self) -> None:
-        from tkinter import filedialog
-
-        from stream_clipper.youtube import ClientSecretError
-
-        path = filedialog.askopenfilename(
-            parent=self.root, title="Choose your Google Desktop OAuth JSON",
-            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
-        )
-        if not path:
-            return
-        source = Path(path)
-        target = paths.default_client_secret()
-        try:
-            app_actions.import_client_secret(source, target)
-            self.oauth_path.set(str(target))
-            self._oauth_override = True
-            self._show_info("OAuth client ready", "A private copy was saved to your Windows "
-                            "app-data folder. It is not included in the release ZIP.")
-        except (ClientSecretError, OSError) as exc:
-            self._show_error("Could not use that OAuth file", str(exc))
 
     def _show_info(self, title: str, text: str) -> None:
         from tkinter import messagebox

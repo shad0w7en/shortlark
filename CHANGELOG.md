@@ -5,6 +5,25 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-07
+
+### Changed
+- **No Google project or AI key to set up.** Shortlark now signs in to YouTube through its
+  own Google app, and writes AI titles and descriptions through shortlark.in, free, up to 10
+  Shorts per channel a day. Past that, the next Shorts wait until the next day.
+- The setup wizard has four steps: welcome, OBS, YouTube and when Shorts go public.
+- **Settings** no longer has AI provider, model and key fields, or the Google client file
+  button. Old AI settings are kept on your PC but not used.
+- If you signed in with an earlier version, Shortlark asks you to sign in once more.
+
+### Privacy
+- To write an AI title, the app sends the Short's captions and caption language to
+  shortlark.in, which passes them to Google's Gemini and doesn't keep them.
+- After each upload the app tells shortlark.in, so the daily counts per channel can be
+  shown. It doesn't send the video, its title or its ID. Every request carries your
+  short-lived YouTube access token, which shortlark.in checks with Google and never stores.
+  See https://shortlark.in/legal/privacy.
+
 ## [1.4.0] - 2026-12-06
 
 ### Added
