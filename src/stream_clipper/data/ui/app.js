@@ -120,8 +120,39 @@ function pageHeader(title, subtitle, ...actions) {
 // ------------------------------------------------------------------ dashboard
 let schedulerOutput = "";
 
+// What the clipper is doing now and where each recent Short has got to. Refreshes itself:
+// every 2 seconds while something is happening, every 10 seconds otherwise.
+function clipsCard(c) {
+  const card = h("section", { class: "card", "aria-label": "Your Shorts" });
+  const fill = (c) => card.replaceChildren(
+    h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
+      h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
+    h("div", { class: "now" }, c.now.length
+      ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
+          n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text)))
+      : h("p", { class: "muted" }, "Nothing happening right now. Press your OBS Save Replay hotkey to make a Short.")),
+    c.items.length ? h("div", { class: "list" }, c.items.map((i) =>
+      h("div", {}, h("span", { class: "when" }, i.when),
+        h("span", { class: "grow" }, h("div", { class: "strong" }, i.title),
+          h("div", { class: `small step ${i.level}` }, i.step)),
+        i.video_id ? h("a", { onclick: () => api.open("studio", i.video_id) }, "Studio") : null)))
+      : h("p", { class: "empty" }, "No Shorts made yet."));
+  fill(c);
+  const poll = async (wait) => {
+    await new Promise((done) => setTimeout(done, wait));
+    if (!card.isConnected) return;               // the page moved on
+    let next;
+    try { next = await api.clips(); } catch { poll(10000); return; }
+    if (!card.isConnected) return;
+    fill(next);
+    poll(next.busy ? 2000 : 10000);
+  };
+  poll(c.busy ? 2000 : 10000);
+  return card;
+}
+
 async function dashboard() {
-  const d = await api.dashboard();
+  const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
   const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
   const runStatus = h("span", { class: "muted small" });
 
@@ -180,6 +211,7 @@ async function dashboard() {
           ? `${plural(d.scheduled.count, "Short")}, through ${d.scheduled.until}` : "Nothing yet")),
       h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
         h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
+    clipsCard(c),
     outputBox,
     h("div", { class: "cols" },
       h("section", { class: "card" },

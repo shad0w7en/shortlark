@@ -277,6 +277,59 @@ class DesktopApi:
                 "folder": folder,
                 "folder_short": f"…{os.sep}{Path(folder).name}" if folder else ""}
 
+    def clips(self, limit: int = 8) -> dict[str, Any]:
+        """What the clipper is doing right now, and where each recent Short has got to:
+        made -> uploaded -> title written -> scheduled. Read from the databases, so it also
+        shows what the tray app is doing."""
+        from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
+        from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+
+        now = self._clock()
+        uploads = UploadQueue(paths.queue_db())
+        try:
+            jobs = uploads.recent(limit)
+            making = _json_state(uploads.get_state(KEY_MAKING))
+            progress = _json_state(uploads.get_state(KEY_UPLOAD_PROGRESS))
+            auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
+            limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
+        finally:
+            uploads.close()
+        scheduled: dict[str, dict[str, Any]] = {}
+        if any(job.video_id for job in jobs):
+            with self._queue() as store:
+                for job in jobs:
+                    found = store.get_job(job.video_id) if job.video_id else None
+                    if found:
+                        scheduled[job.video_id] = found
+
+        live: list[dict[str, str]] = []
+        if making and now - float(making.get("since", 0)) < MAKING_STALE_SECONDS:
+            live.append({"text": f"Making a Short from {making.get('name', 'a replay')}",
+                         "level": "busy"})
+        percent = None
+        for job in jobs:
+            if job.status == "uploading" and progress and progress.get("job_id") == job.id:
+                percent = int(progress.get("percent", 0))
+                live.append({"text": f"Uploading “{job.title}”: {percent}%", "level": "busy"})
+        if auth_paused:
+            live.append({"text": "Uploads are paused until you sign in again: Settings > "
+                                 "Sign in for uploads.", "level": "warn"})
+        elif limit_until > now:
+            live.append({"text": f"Uploads are paused by a YouTube limit until "
+                                 f"{_when(limit_until)}. They resume by themselves.",
+                         "level": "warn"})
+
+        items = []
+        for job in jobs:
+            found = scheduled.get(job.video_id or "")
+            step, level = _clip_step(job, found, percent, now)
+            items.append({"title": (found or {}).get("title") or job.title,
+                          "when": _when(job.created_at), "step": step, "level": level,
+                          "video_id": job.video_id or ""})
+        busy = any(n["level"] == "busy" for n in live) or \
+            any(i["level"] == "busy" for i in items)
+        return {"busy": busy, "now": live, "items": items}
+
     def _sign_in_status(self, now: float) -> dict[str, Any]:
         from stream_clipper.youtube import token_meta
 
@@ -609,6 +662,49 @@ class DesktopApi:
         if self._engine is not None:
             self._engine.stop()
 
+
+
+MAKING_STALE_SECONDS = 3600   # a "making" note older than this was left by a crash
+
+
+def _json_state(value: str | None) -> dict[str, Any] | None:
+    try:
+        data = json.loads(value) if value else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _short_error(error: str | None) -> str:
+    text = (error or "unknown error").strip().splitlines()[0]
+    return text if len(text) <= 120 else text[:117] + "…"
+
+
+def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
+               now: float) -> tuple[str, str]:
+    """(where this Short has got to, level) in plain words."""
+    if job.status == "uploading":
+        return (f"Uploading {percent}%" if percent is not None else "Uploading…"), "busy"
+    if job.status == "failed":
+        return f"Upload failed: {_short_error(job.last_error)}", "bad"
+    if job.status == "pending":
+        if job.last_error and job.next_attempt_at > now:
+            return (f"Will try uploading again {_when(job.next_attempt_at)}: "
+                    f"{_short_error(job.last_error)}"), "warn"
+        return "Waiting to upload", "info"
+    privacy = job.final_privacy or job.privacy
+    status = (scheduled or {}).get("status")
+    if status == "scheduled":
+        return f"Scheduled · goes public {_when(scheduled['publish_at'])}", "good"
+    if status == "ready":
+        return "Title written · waiting for a time", "info"
+    if status == "manual_review":
+        return f"Needs review: {review_reason(scheduled.get('last_error') or '')[0]}", "bad"
+    if status == "skipped":
+        return "Skipped by you", "info"
+    if privacy != "unlisted":
+        return f"Uploaded ({privacy})", "good"
+    return "Uploaded (unlisted) · title and time come with the next scheduling run", "info"
 
 
 def plural(count: int, word: str) -> str:

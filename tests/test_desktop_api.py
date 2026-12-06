@@ -300,3 +300,62 @@ def test_browse_for_the_replay_folder_returns_the_picked_folder(tmp_path):
     window.picked = None                                      # cancelled
     assert api.choose_replay_folder("Z:/missing") == {"ok": False, "path": ""}
     assert window.calls[-1][1] == ""                          # missing folder is not offered
+
+
+def test_clips_show_what_is_happening_and_where_each_short_is():
+    import json
+
+    from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
+
+    fill_queue()
+    q = UploadQueue(paths.queue_db())
+    for video_id, title in (("sched1", "Gameplay | 1"), ("new", "Gameplay | 2"),
+                            ("rev", "Gameplay | 3")):
+        q.mark_done(q.add(f"{video_id}.mp4", title, privacy="unlisted"), video_id, "unlisted")
+    q.mark_failed(q.add("d.mp4", "Gameplay | 4"), "Clip file is gone: d.mp4", "permanent")
+    q.mark_retry(q.add("e.mp4", "Gameplay | 5"), NOW + 1800, "backendError: try later",
+                 "transient")
+    uploading = q.add("f.mp4", "Gameplay | 6")
+    assert q.claim_next(NOW).id == uploading
+    q.set_state(KEY_UPLOAD_PROGRESS, json.dumps({"job_id": uploading, "percent": 45}))
+    q.set_state(KEY_MAKING, json.dumps({"name": "Replay 9.mkv", "since": NOW - 30}))
+    q.close()
+
+    c = make_api().clips()
+
+    assert c["busy"] is True
+    assert [n["text"] for n in c["now"]] == ["Making a Short from Replay 9.mkv",
+                                              "Uploading “Gameplay | 6”: 45%"]
+    steps = {i["title"]: (i["step"], i["level"]) for i in c["items"]}
+    assert steps["Title one"][0].startswith("Scheduled · goes public ")
+    assert steps["Title one"][1] == "good"
+    assert steps["Gameplay | 2"] == (
+        "Uploaded (unlisted) · title and time come with the next scheduling run", "info")
+    assert steps["Gameplay | 3"] == ("Needs review: No captions 48 hours after upload", "bad")
+    assert steps["Gameplay | 4"] == ("Upload failed: Clip file is gone: d.mp4", "bad")
+    assert steps["Gameplay | 5"][0].startswith("Will try uploading again ")
+    assert "backendError" in steps["Gameplay | 5"][0] and steps["Gameplay | 5"][1] == "warn"
+    assert steps["Gameplay | 6"] == ("Uploading 45%", "busy")
+    assert [i["video_id"] for i in c["items"] if i["title"] == "Title one"] == ["sched1"]
+
+
+def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
+    import json
+
+    from stream_clipper.queue_db import KEY_MAKING, UploadQueue
+    from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+
+    assert make_api().clips() == {"busy": False, "now": [], "items": []}
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_MAKING, json.dumps({"name": "Old.mkv", "since": NOW - 7200}))  # stale
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.close()
+    now = make_api().clips()["now"]
+    assert len(now) == 1 and now[0]["level"] == "warn"
+    assert now[0]["text"].startswith("Uploads are paused by a YouTube limit until ")
+
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_AUTH_PAUSED, "1")
+    q.close()
+    assert "Sign in for uploads" in make_api().clips()["now"][0]["text"]
