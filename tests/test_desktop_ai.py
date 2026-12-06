@@ -155,3 +155,14 @@ def test_a_form_without_ai_shorts_fields_keeps_the_saved_ai_shorts_settings():
         "shorts_window_end", "shorts_gap_hours", "ai_provider", "ai_model")})
     out = app_actions.config_from_form(cfg, old_style)
     assert out.ai_shorts.enabled is True and out.ai_shorts.gap_hours == 2.5
+
+
+def test_ai_shorts_folder_is_saved_and_shown(tmp_path):
+    api = make_api()
+    assert api.settings()["ai_shorts_default_dir"].endswith("AI Shorts")
+    assert api.save_settings({"ai_shorts_enabled": True,
+                              "ai_shorts_output_dir": str(tmp_path / "AI")})["ok"]
+    assert load_config().ai_shorts.output_dir == str(tmp_path / "AI")
+    assert api.settings()["form"]["ai_shorts_output_dir"] == str(tmp_path / "AI")
+    assert api.save_settings({"ai_shorts_output_dir": ""})["ok"]   # back to the default
+    assert load_config().ai_shorts.output_dir == ""

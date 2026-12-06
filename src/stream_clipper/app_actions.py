@@ -95,6 +95,7 @@ class SettingsForm:
     ai_shorts_game_track: str | None = None
     ai_shorts_captions: bool | None = None
     ai_shorts_hook: bool | None = None
+    ai_shorts_output_dir: str | None = None   # "" = the default folder on the Desktop
 
 
 def form_from_config(cfg: Config) -> SettingsForm:
@@ -126,6 +127,7 @@ def form_from_config(cfg: Config) -> SettingsForm:
         ai_shorts_game_track=str(cfg.ai_shorts.game_track),
         ai_shorts_captions=cfg.ai_shorts.captions,
         ai_shorts_hook=cfg.ai_shorts.hook,
+        ai_shorts_output_dir=cfg.ai_shorts.output_dir,
     )
 
 
@@ -181,6 +183,8 @@ def _apply_ai_shorts(cfg: Config, form: SettingsForm) -> None:
         raise ConfigError(["AI Shorts: audio tracks must be whole numbers."]) from None
     if form.ai_shorts_enabled is not None:
         a.enabled = bool(form.ai_shorts_enabled)
+    if form.ai_shorts_output_dir is not None:
+        a.output_dir = str(form.ai_shorts_output_dir).strip()
     if form.ai_shorts_live is not None:
         a.process_when = "live" if form.ai_shorts_live else "after_stream"
     if form.ai_shorts_review is not None:
@@ -261,6 +265,7 @@ def _ai_shorts_env(cfg: Config) -> dict[str, str]:
         "STREAMCLIPPER_AI_SHORTS_GAME_TRACK": str(a.game_track),
         "STREAMCLIPPER_AI_SHORTS_CAPTIONS": str(a.captions).lower(),
         "STREAMCLIPPER_AI_SHORTS_HOOK": str(a.hook).lower(),
+        "STREAMCLIPPER_AI_SHORTS_OUTPUT_DIR": a.output_dir,
     }
 
 

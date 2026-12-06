@@ -105,3 +105,16 @@ def test_obs_closed_counts_as_not_busy(monkeypatch):
 def test_obs_open_but_not_answering_counts_as_busy(monkeypatch):
     obs = FakeObs(fail=RuntimeError("timed out"))
     assert _session(monkeypatch, lambda: obs).busy() and obs.disconnected
+
+
+@needs_ffmpeg
+def test_ai_shorts_go_to_their_own_folder_not_the_clipper_one(tmp_path, isolated):
+    from stream_clipper.engine import Engine
+
+    cfg = _cfg(tmp_path, ai=True)
+    cfg.ai_shorts.output_dir = str(tmp_path / "AI Shorts here")
+    eng = Engine(cfg)
+    assert eng.ai_worker.output_dir == tmp_path / "AI Shorts here"
+    assert eng.output_dir == tmp_path / "out"                     # clipper folder unchanged
+    eng.ai_worker.jobs.close()
+    eng.queue.close()

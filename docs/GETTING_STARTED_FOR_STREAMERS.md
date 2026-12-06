@@ -180,7 +180,9 @@ hook, uploads it as private and gives it a publish time. It is off until you tur
    on track 3 (keep both on track 1). Shortlark tells you if the two tracks still sound
    the same.
    Shortlark listens for Hindi and English and writes captions in Roman letters.
-4. Optional: **Let me approve each Short before it is uploaded**.
+4. Optional: **Let me approve each Short before it is uploaded**. AI Shorts are saved in
+   their own folder, **Shortlark AI Shorts** on your Desktop; press **Browse…** under
+   **Save AI Shorts in** to pick another folder.
 5. Press **Save**, then **Stop** and **Start** on the Dashboard's Clipper card.
 
 The first AI Short takes longer: Shortlark downloads its speech model once (about 1.6 GB)

@@ -478,6 +478,13 @@ async function settings() {
         h("div", { class: "row" },
           field("Microphone track", select("ai_shorts_mic_track", tracks)),
           field("Game audio track", select("ai_shorts_game_track", tracks))),
+        field("Save AI Shorts in", text("ai_shorts_output_dir", { placeholder: s.ai_shorts_default_dir }),
+          "Their own folder, apart from your normal clips. Leave empty for the folder shown."),
+        h("div", { class: "row" },
+          h("button", { onclick: async () => {
+            const r = await api.choose_replay_folder(inputs.ai_shorts_output_dir.value);
+            if (r.ok) inputs.ai_shorts_output_dir.value = r.path; else if (r.message) toast(r.message); } }, "Browse…"),
+          h("button", { onclick: () => { inputs.ai_shorts_output_dir.value = ""; } }, "Use the Desktop folder")),
         h("p", { class: "muted small" }, "India time. Shorts never go public sooner than 30 minutes ahead. " +
           "The tracks are the OBS audio tracks in your replay; with separate tracks, silence is only cut when the game is quiet too.")),
       h("section", { class: "card" }, h("h2", {}, "Caption downloader (yt-dlp)"),

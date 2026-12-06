@@ -19,6 +19,19 @@ HOME_ENV = "STREAMCLIPPER_HOME"
 DEV_ENV = "STREAMCLIPPER_DEV"
 
 
+def desktop_dir() -> Path:
+    """The user's Desktop folder (it may have been moved, e.g. into OneDrive)."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+        # CSIDL_DESKTOPDIRECTORY = 0x10: the real folder, wherever Windows keeps it
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0 and buf.value:
+            return Path(buf.value)
+    return Path.home() / "Desktop"
+
+
 def dev_mode() -> bool:
     """True for a development copy: dry-run uploads by default, its own replay folder, and
     no changes to the Windows task."""

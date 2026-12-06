@@ -482,7 +482,8 @@ Settings (`[ai_shorts]`): `enabled`, `process_when` (`after_stream` or `live`),
 Hindi + English speech; `en` if you only speak English; empty = detect, which can translate
 Hinglish into English),
 `mic_track` and `game_track` (OBS tracks; 0 = use `clip.audio_tracks` / none), `quiet_db`,
-`silence_seconds`, `captions`, `hook`, `max_attempts`.
+`silence_seconds`, `captions`, `hook`, `max_attempts`, `output_dir` (empty = a
+`Shortlark AI Shorts` folder on your Desktop, apart from the clipper's Shorts folder).
 
 *Speech recognition in the installed app:* it is a separate program,
 `speech\ShortlarkSpeech.exe` (about 285 MB, installed with Shortlark), started only while a

@@ -214,3 +214,24 @@ def test_mic_and_game_must_be_different_tracks():
     cfg = Config()
     cfg.ai_shorts.mic_track = cfg.ai_shorts.game_track = 2
     assert any("different" in p for p in validate(cfg))
+
+
+def test_ai_shorts_have_their_own_folder_on_the_desktop(monkeypatch, tmp_path):
+    """Kept apart from the clipper's Shorts folder; the user can choose another folder."""
+    from stream_clipper import paths
+
+    monkeypatch.setattr(paths, "desktop_dir", lambda: tmp_path / "Desktop")
+    monkeypatch.delenv("STREAMCLIPPER_HOME")
+    monkeypatch.setattr(paths, "app_dir", lambda create=True: tmp_path / "app")
+    from stream_clipper.config import Config
+
+    cfg = Config()
+    assert cfg.ai_shorts_dir() == tmp_path / "Desktop" / "Shortlark AI Shorts"
+    cfg.ai_shorts.output_dir = str(tmp_path / "Mine")
+    assert cfg.ai_shorts_dir() == tmp_path / "Mine"
+
+
+def test_a_dev_copy_keeps_ai_shorts_in_its_own_folder(isolated):
+    from stream_clipper.config import Config
+
+    assert Config().ai_shorts_dir() == isolated / "AI Shorts"   # never the real Desktop

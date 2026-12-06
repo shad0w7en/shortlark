@@ -502,6 +502,7 @@ class DesktopApi:
                            or "09:00"},
             "theme": self._prefs().get("theme", "system"),
             "ytdlp": ytdlp_update.status(),
+            "ai_shorts_default_dir": str(Config().ai_shorts_dir()),
         }
 
     def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:

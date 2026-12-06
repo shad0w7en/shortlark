@@ -156,7 +156,7 @@ class Engine:
                                      self.notifier, cfg.token_path(),
                                      dry_run=dry_run_active(cfg.youtube))
         self.ai_worker = (ai_shorts_worker(cfg, self.queue, self.clipper.ffmpeg,
-                                           self.clipper.ffprobe, self.output_dir, self.obs,
+                                           self.clipper.ffprobe, cfg.ai_shorts_dir(), self.obs,
                                            self.notifier, self.uploader)
                           if cfg.ai_shorts.enabled else None)
         self._jobs: _queue.Queue[tuple[Path, ObsSnapshot | None] | None] = _queue.Queue()
@@ -215,6 +215,9 @@ class Engine:
             self.ai_worker.start()
         self.running = True
         log.info("Clips go to %s", self.output_dir)
+        if self.ai_worker is not None:
+            self.ai_worker.output_dir.mkdir(parents=True, exist_ok=True)
+            log.info("AI Shorts go to %s", self.ai_worker.output_dir)
         log.info("Press the OBS 'Save Replay' hotkey to make a Short. Ctrl+C to stop.")
 
     def stop(self) -> None:

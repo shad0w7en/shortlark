@@ -111,3 +111,4 @@ silence_seconds = 1.5          # shortest pause that is cut (only when mic AND g
 captions = true
 hook = true
 max_attempts = 5
+output_dir = ""                # empty = DesktopShortlark AI Shorts (apart from your clips)

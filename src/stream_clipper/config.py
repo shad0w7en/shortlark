@@ -125,6 +125,9 @@ class GeneralConfig:
     log_level: str = "INFO"
 
 
+AI_SHORTS_FOLDER = "Shortlark AI Shorts"
+
+
 @dataclass
 class AiShortsConfig:
     """AI Shorts: transcribe locally, AI edit plan, one render, private upload with a
@@ -146,6 +149,7 @@ class AiShortsConfig:
     captions: bool = True
     hook: bool = True
     max_attempts: int = 5
+    output_dir: str = ""  # empty = Desktop\Shortlark AI Shorts (apart from the clipper's)
 
 
 SECTIONS: dict[str, type] = {
@@ -202,6 +206,15 @@ class Config:
 
     def output_dir_for(self, replay_dir: Path) -> Path:
         return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
+
+    def ai_shorts_dir(self) -> Path:
+        """Where finished AI Shorts go: their own folder, never mixed with the clipper's.
+        A copy with its own app folder (development, tests) keeps them inside it."""
+        if self.ai_shorts.output_dir:
+            return Path(self.ai_shorts.output_dir)
+        if paths.home_overridden():
+            return paths.app_dir() / "AI Shorts"
+        return paths.desktop_dir() / AI_SHORTS_FOLDER
 
 
 def dry_run_active(youtube: YouTubeConfig) -> bool:

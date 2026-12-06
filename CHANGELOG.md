@@ -14,7 +14,8 @@ versions follow SemVer.
   Settings card and live status with Approve, Retry and Upload again on the Dashboard.
   Listens for Hindi + English (Hinglish captions in Roman letters). Speech recognition is a
   separate program in the install (`speech\ShortlarkSpeech.exe`); the speech model and,
-  with an NVIDIA GPU, NVIDIA's GPU files are downloaded once on first use.
+  with an NVIDIA GPU, NVIDIA's GPU files are downloaded once on first use. AI Shorts are
+  saved in their own folder (Desktop\Shortlark AI Shorts by default, changeable in Settings).
 - The Shorts scheduler and AI Shorts share publish times and keep the larger gap; the
   scheduler leaves AI Shorts alone.
 - `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would
