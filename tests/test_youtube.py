@@ -166,3 +166,25 @@ def test_client_tracks_server_reported_project_quota_exhaustion(reason):
 
     assert error.reason == reason
     assert client.project_quota_exceeded
+
+
+def test_upload_reports_progress_after_each_chunk(tmp_path):
+    clip = tmp_path / "Short.mp4"
+    clip.write_bytes(b"x" * 100)
+
+    class Request:
+        def __init__(self):
+            self.chunks = [(SimpleNamespace(progress=lambda: 0.5), None),
+                           (None, {"id": "vid1", "status": {"privacyStatus": "unlisted"}})]
+
+        def next_chunk(self, num_retries=0):
+            return self.chunks.pop(0)
+
+    videos = SimpleNamespace(insert=lambda **kw: Request())
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._yt = SimpleNamespace(videos=lambda: videos)
+    seen = []
+
+    result = client.upload(clip, "t", "d", [], "unlisted", progress=seen.append)
+
+    assert result.video_id == "vid1" and seen == [0.5, 1.0]

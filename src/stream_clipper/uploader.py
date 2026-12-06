@@ -13,6 +13,7 @@ Error handling:
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from typing import Any, Protocol
 from stream_clipper.config import YouTubeConfig
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
-from stream_clipper.queue_db import Job, UploadQueue
+from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS, Job, UploadQueue
 from stream_clipper.youtube import (
     AUTH,
     LIMIT,
@@ -47,7 +48,8 @@ KEY_AUTH_TOKEN_MTIME = "youtube.auth_token_mtime"
 class Uploader(Protocol):
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = ..., made_for_kids: bool = ...,
-               notify_subscribers: bool = ...) -> UploadResult: ...
+               notify_subscribers: bool = ...,
+               progress: Callable[[float], None] | None = ...) -> UploadResult: ...
 
 
 def backoff_seconds(attempt: int) -> float:
@@ -116,16 +118,27 @@ class UploadWorker:
         job = self.queue.claim_next(self.clock())
         if job is None:
             return "idle"
+        log.info("Uploading #%d '%s' (attempt %d of %d)", job.id, job.title,
+                 job.attempts + 1, self.cfg.max_attempts)
+        self._show_progress(job.id, 0.0)
         try:
             if self._client is None:
                 self._client = self.client_factory()
             res = self._client.upload(
                 Path(job.clip_path), job.title, job.description, job.tags, job.privacy,
                 category_id=self.cfg.category_id, made_for_kids=self.cfg.made_for_kids,
-                notify_subscribers=self.cfg.notify_subscribers)
+                notify_subscribers=self.cfg.notify_subscribers,
+                progress=lambda done: self._show_progress(job.id, done))
         except Exception as exc:
             return self._handle_error(job, classify(exc))
+        finally:
+            self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
         return self._handle_success(job, res)
+
+    def _show_progress(self, job_id: int, done: float) -> None:
+        percent = max(0, min(100, int(done * 100)))
+        self.queue.set_state(KEY_UPLOAD_PROGRESS,
+                             json.dumps({"job_id": job_id, "percent": percent}))
 
     def _handle_success(self, job: Job, res: UploadResult) -> str:
         self.queue.mark_done(job.id, res.video_id, res.privacy)
@@ -181,6 +194,7 @@ class UploadWorker:
 
     # ---- thread ---------------------------------------------------------------
     def start(self) -> None:
+        self.queue.set_state(KEY_UPLOAD_PROGRESS, None)   # left over if closed mid-upload
         n = self.queue.recover()
         if n:
             log.info("Recovered %d upload(s) interrupted last time.", n)

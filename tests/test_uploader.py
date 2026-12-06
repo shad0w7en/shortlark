@@ -182,3 +182,30 @@ def test_worker_thread_drains_queue(tmp_path):
     finally:
         w.stop()
     assert q.get(jid).status == DONE
+
+
+def test_upload_progress_is_shared_while_uploading_and_cleared_after(tmp_path):
+    from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS
+
+    w, q, jid, fake, _c, _clip, _t = setup(tmp_path, [UploadResult("vid1", "unlisted")])
+    seen = []
+
+    def upload(path, title, description, tags, privacy, progress=None, **kw):
+        seen.append(json.loads(q.get_state(KEY_UPLOAD_PROGRESS)))     # 0% at the start
+        progress(0.456)
+        seen.append(json.loads(q.get_state(KEY_UPLOAD_PROGRESS)))
+        return UploadResult("vid1", "unlisted")
+
+    fake.upload = upload
+    assert w.process_one() == "done"
+
+    assert seen == [{"job_id": jid, "percent": 0}, {"job_id": jid, "percent": 45}]
+    assert q.get_state(KEY_UPLOAD_PROGRESS) is None
+
+
+def test_upload_progress_is_cleared_when_the_upload_fails(tmp_path):
+    from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS
+
+    w, q, *_ = setup(tmp_path, [http_error(500, "backendError")])
+    assert w.process_one() == "retry"
+    assert q.get_state(KEY_UPLOAD_PROGRESS) is None

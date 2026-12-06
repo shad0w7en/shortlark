@@ -101,3 +101,36 @@ def test_upload_client_factory_keeps_using_upload_token_with_scheduler_project(m
 
     assert engine.youtube_client_factory(cfg)()
     assert used == [cfg.token_path()]
+
+
+def test_clip_loop_shares_which_replay_is_being_made(tmp_path):
+    import json
+    import queue as stdqueue
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from stream_clipper import paths
+    from stream_clipper.clipper import ClipError
+    from stream_clipper.engine import Engine
+    from stream_clipper.queue_db import KEY_MAKING, UploadQueue
+
+    q = UploadQueue(paths.queue_db())
+    seen = []
+
+    def process(path, snap, out):
+        seen.append(json.loads(q.get_state(KEY_MAKING)))
+        raise ClipError("broken")
+
+    eng = Engine.__new__(Engine)
+    eng.queue, eng.output_dir = q, tmp_path
+    eng.notifier = Notifier(False)
+    eng.clipper = SimpleNamespace(process=process)
+    eng._jobs = stdqueue.Queue()
+    for item in ((Path("Replay 1.mkv"), None), (Path("Replay 2.mkv"), None), None):
+        eng._jobs.put(item)
+
+    eng._clip_loop()
+
+    assert [s["name"] for s in seen] == ["Replay 1.mkv", "Replay 2.mkv"]
+    assert "since" in seen[0]
+    assert q.get_state(KEY_MAKING) is None

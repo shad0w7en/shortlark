@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -360,7 +361,9 @@ class YouTubeClient:
 
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = "20", made_for_kids: bool = False,
-               notify_subscribers: bool = False) -> UploadResult:
+               notify_subscribers: bool = False,
+               progress: Callable[[float], None] | None = None) -> UploadResult:
+        """Resumable upload in 8 MB chunks; `progress` gets 0.0-1.0 after each chunk."""
         from googleapiclient.http import MediaFileUpload
 
         if not path.is_file():
@@ -378,7 +381,9 @@ class YouTubeClient:
                                            notifySubscribers=notify_subscribers)
             resp = None
             while resp is None:
-                _status, resp = req.next_chunk(num_retries=3)
+                status, resp = req.next_chunk(num_retries=3)
+                if progress is not None:
+                    progress(1.0 if resp is not None else status.progress() if status else 0.0)
         except Exception as exc:
             raise self._classify_api_error(exc) from None
         return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"))

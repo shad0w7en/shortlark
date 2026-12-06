@@ -5,8 +5,10 @@ Used by `shortlark run` and the tray app.
 
 from __future__ import annotations
 
+import json
 import queue as _queue
 import threading
+import time
 from pathlib import Path
 
 from stream_clipper import paths
@@ -15,7 +17,7 @@ from stream_clipper.config import Config
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.obs import ObsError, ObsSession, ObsSnapshot
-from stream_clipper.queue_db import UploadQueue
+from stream_clipper.queue_db import KEY_MAKING, UploadQueue
 from stream_clipper.uploader import UploadWorker
 from stream_clipper.watcher import ReplayWatcher
 from stream_clipper.youtube import YouTubeClient, load_credentials
@@ -91,6 +93,7 @@ class Engine:
             if item is None:
                 return
             path, snap = item
+            self.queue.set_state(KEY_MAKING, json.dumps({"name": path.name, "since": time.time()}))
             try:
                 res = self.clipper.process(path, snap, self.output_dir)
                 self.last_clip = res.output
@@ -104,8 +107,11 @@ class Engine:
             except Exception as exc:  # pragma: no cover - defensive
                 log.exception("Unexpected error clipping %s: %s", path.name, exc)
                 self.notifier.notify("Clip failed", f"{path.name}: {exc}")
+            finally:
+                self.queue.set_state(KEY_MAKING, None)
 
     def start(self) -> None:
+        self.queue.set_state(KEY_MAKING, None)   # left over if the app was closed mid-clip
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._clip_thread = threading.Thread(target=self._clip_loop, name="clipper", daemon=True)
         self._clip_thread.start()

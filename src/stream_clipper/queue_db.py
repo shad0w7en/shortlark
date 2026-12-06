@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PENDING, UPLOADING, DONE, FAILED = "pending", "uploading", "done", "failed"
+# Live progress in the state table, so the window sees what the tray app is doing.
+KEY_MAKING = "clipper.making"            # {"name": replay file, "since": time}
+KEY_UPLOAD_PROGRESS = "upload.progress"  # {"job_id": id, "percent": 0-100}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS uploads (
@@ -103,6 +106,13 @@ class UploadQueue:
                     "SELECT * FROM uploads WHERE status=? ORDER BY id", (status,)).fetchall()
             else:
                 rows = self._db.execute("SELECT * FROM uploads ORDER BY id").fetchall()
+        return [self._row(r) for r in rows]
+
+    def recent(self, limit: int = 8) -> list[Job]:
+        """Newest jobs first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM uploads ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
 
     def counts(self) -> dict[str, int]:
