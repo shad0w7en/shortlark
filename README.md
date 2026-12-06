@@ -33,8 +33,11 @@ for download, setup, and your first clip.
 portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
 wizard connects OBS, your Google project, your YouTube channel and your AI key. The window has
 a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dark. The
-Dashboard's **Your Shorts** card shows live progress (making a Short, upload percentage,
-paused uploads) and each recent Short's step, from upload to scheduled. OBS Studio
+Dashboard's **Today** card shows uploads left today, clips waiting to upload, unlisted
+Shorts not scheduled yet and how many are scheduled; **Your Shorts** shows live progress
+(making a Short, upload percentage, which Short scheduling is on, paused uploads with
+**Try uploads now**) and each recent Short's step, from upload to scheduled. One Google
+sign-in is used for uploads and scheduling. OBS Studio
 is still required for replay capture; each user also needs their own Google Desktop OAuth
 client and AI provider key for AI metadata.
 
@@ -148,8 +151,8 @@ user. Secrets never go in the project folder.
 
 | Limit | What it is | What Shortlark does |
 |---|---|---|
-| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler handles every due Shorts job each run unless you set a cap. YouTube's API quota and yt-dlp throttling still apply. |
-| **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. |
+| **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket. `captions.list` costs 50 units, caption download 200, `videos.update` 50; quota resets at midnight Pacific Time. | Discovery checks all eligible videos; the scheduler handles every due Shorts job each run unless you set a cap. When the upload bucket is used up (YouTube reports `quotaExceeded`, or 429 `rateLimitExceeded` for "Video Uploads per day"), uploads pause until midnight Pacific Time without using up attempts. The Dashboard's **Today** card shows uploads left by this app's own count; YouTube has no API for remaining quota. For more, use Google's YouTube API quota extension form; the developer policies allow one API project per app, so don't spread uploads over extra projects. |
+| **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. **Try uploads now** on the Dashboard (or signing in again, or `queue retry --now`) tries at once. |
 | **API compliance audit** | Google's current upload guide says uploads from unverified API projects are not restricted to private and an API Compliance Audit is not required to upload public or unlisted videos. Channel/account restrictions can still affect publishing. | Uploads use your `youtube.privacy` setting (default `unlisted`); the uploader warns if YouTube reports another privacy. |
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
 | **Shorts length** | Vertical or square videos up to **3 minutes** count as Shorts. | Clips longer than `max_seconds` (180) keep the last 3 minutes. |
@@ -455,7 +458,7 @@ the canvas.
 | *...is for a 'Web application' OAuth client* | Create a **Desktop app** client and download that JSON. |
 | *invalid_grant ... 'Testing' mode* | Publish the OAuth app (step 6 of YouTube setup), then `shortlark youtube-login`. |
 | Uploaded to the wrong channel | `shortlark youtube-login` and pick the brand account on the second screen. |
-| *daily upload limit* / *quota is used up* | Nothing to do: uploads resume automatically. `queue list` shows what's waiting. Phone-verify the channel for a higher limit. |
+| *daily upload limit* / *uploads for today are used up* | Nothing to do: uploads resume automatically, and each waiting Short says until when. Phone-verify the channel for a higher limit, then press **Try uploads now**. |
 | *The Shorts scheduler is already running* | A run (in the app or the 9:00 daily task) is still going. Wait for it to finish, then press **Run now** again. A run that hits YouTube's quota ends by itself within about a minute. |
 | Upload failed for good | `shortlark queue list` shows the reason. Fix it, then `queue retry`. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |

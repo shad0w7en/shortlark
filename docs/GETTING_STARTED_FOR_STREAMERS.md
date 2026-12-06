@@ -109,8 +109,8 @@ description, and schedules them to go public at good times.
 - **Dashboard > Preview next run** shows what it would do without changing anything on
   YouTube. The preview sends caption text to your AI provider.
 - **Dashboard > Run now** does it for real. It asks you first. If YouTube's daily quota
-  runs out, the run stops by itself and the rest wait for the next run. To carry on the
-  same day, choose another Google client for scheduling and press **Run now** again.
+  runs out, the run stops by itself and the rest wait for the next run (the quota resets
+  at midnight Pacific Time, about 1:30 PM in India).
 - **Automatic scheduling** (the switch on the Dashboard, or in Settings) does it every day
   at the time you chose, or as soon as your PC is on if it was off then. No window opens.
 - **Upcoming schedule** lists when each Short goes public, with a link to it in YouTube
@@ -151,10 +151,15 @@ Short you will title yourself). Common reasons:
    (`ShortlarkTray.exe`) can also watch OBS while the window is closed.
 3. During your stream, press the OBS **Save Replay** hotkey. A notification appears when the
    Short is made, and another when it is uploaded (unlisted by default).
-4. The **Your Shorts** card on the Dashboard shows what is happening right now (making a
-   Short, uploading with a percentage, or uploads paused and why) and where each recent
-   Short has got to: uploading, trying again later, uploaded, title written, scheduled (with
-   when it goes public) or needs review. **Studio** opens a Short in YouTube Studio.
+4. The **Today** card on the Dashboard shows how many uploads are left today, clips
+   waiting to upload, unlisted Shorts not scheduled yet (and any that need review) and how
+   many are scheduled. "Uploads left" is Shortlark's own count on this PC, because YouTube
+   doesn't tell apps how much is left.
+5. The **Your Shorts** card shows what is happening right now (making a Short, uploading
+   with a percentage, which Short scheduling is working on, or uploads paused, until when
+   and why) and where each recent Short has got to: uploading, trying again later,
+   uploaded, title written, scheduled (with when it goes public) or needs review.
+   **Studio** opens a Short in YouTube Studio.
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
 square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay
@@ -182,6 +187,13 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
   ![Settings: Caption downloader (yt-dlp)](images/settings-caption-downloader.png)
 
 - **YouTube sign-in expired:** press **Sign in to YouTube** in Settings (see section 4).
+  One sign-in is used for both uploads and scheduling.
+- **Uploads are paused:** YouTube allows each Google project 100 uploads a day, and each
+  channel has its own daily upload limit. Uploads start again by themselves. After
+  phone-verifying your channel in YouTube Studio (which raises the channel limit), press
+  **Try uploads now** on the Dashboard. To upload more than 100 a day, ask Google for more
+  quota with its YouTube API quota extension form; don't use extra Google projects, which
+  YouTube's rules forbid.
 - **The app opens a plain, older-looking window:** Microsoft Edge WebView2 is missing (rare
   on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from
   Microsoft's [WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/),
