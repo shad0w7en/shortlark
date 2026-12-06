@@ -46,7 +46,7 @@ stream-clipper-gui = "stream_clipper.gui:gui_main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-stream_clipper = ["data/*", "data/ui/*"]
+stream_clipper = ["data/*", "data/ui/*", "data/models/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -500,6 +500,10 @@ download is tried again a day later. On an RTX 4070 Laptop GPU a 15-second repla
 about 7 seconds, including loading the model. Running from source, install the libraries
 with `pip install -e ".[gui,captions]"` instead.
 
+The same helper also looks for faces (twice a second, about 1 second per replay on the CPU)
+with the YuNet face model from OpenCV's model zoo (227 KB, MIT licence, shipped in
+`data/models` with its licence). Only positions are kept; no picture leaves the PC.
+
 ---
 
 ## Extras

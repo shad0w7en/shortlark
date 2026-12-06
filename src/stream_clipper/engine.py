@@ -15,6 +15,7 @@ import queue as _queue
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from stream_clipper import paths
 from stream_clipper.clipper import ClipError, Clipper
@@ -89,7 +90,7 @@ def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Pat
     from stream_clipper.ai_jobs import AiJobs
     from stream_clipper.ai_pipeline import AiShortsWorker
     from stream_clipper.shorts_metadata import MetadataGenerator
-    from stream_clipper.speech_helper import HelperTranscriber, helper_path
+    from stream_clipper.speech_helper import HelperTranscriber, helper_faces, helper_path
     from stream_clipper.transcribe import Transcriber
 
     a, y = cfg.ai_shorts, cfg.youtube
@@ -102,6 +103,15 @@ def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Pat
             return HelperTranscriber(helper, a.whisper_model, device, a.language, threads)
         return Transcriber(a.whisper_model, device, a.language, cpu_threads=threads)
 
+    found: dict[str, Any] = {}
+
+    def faces_here(replay: Path, info: Any) -> Any:   # running from source: in this process
+        from stream_clipper import faces
+
+        if "finder" not in found:
+            found["finder"] = faces.FaceFinder()
+        return faces.find_faces(ffmpeg, replay, info.width, info.height, found["finder"])
+
     def paused() -> str | None:
         if not y.enabled:
             return "YouTube uploads are turned off. Turn them on in Settings."
@@ -111,6 +121,7 @@ def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Pat
         cfg, AiJobs(paths.queue_db()), queue, paths.shorts_scheduler_db(), ffmpeg, ffprobe,
         output_dir,
         transcriber_factory=transcriber,
+        face_finder=helper_faces(helper, ffmpeg) if helper is not None else faces_here,
         ai_factory=lambda: MetadataGenerator(y.ai_provider, y.ai_model, y.ai_api_key,
                                              y.ai_min_interval_seconds),
         youtube_factory=youtube_client_factory(cfg), paused=paused, obs_busy=obs.busy,

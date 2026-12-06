@@ -38,7 +38,8 @@ PATTERNS = {
 }
 SKIP_DIRS = {".git", ".venv", "venv", "build", "dist", "__pycache__", ".pytest_cache",
              ".ruff_cache", "node_modules"}
-SKIP_SUFFIXES = {".png", ".jpg", ".ico", ".mp4", ".mkv", ".zip", ".exe", ".pyc", ".sqlite3"}
+SKIP_SUFFIXES = {".png", ".jpg", ".ico", ".mp4", ".mkv", ".zip", ".exe", ".pyc", ".sqlite3",
+                 ".onnx"}
 
 
 def candidate_files(args: list[str]) -> list[Path]:

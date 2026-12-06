@@ -131,6 +131,7 @@ class AiShortsWorker:
         youtube_factory: Callable[[], Any],
         paused: Callable[[], str | None],
         obs_busy: Callable[[], bool],
+        face_finder: Callable[[Path, Any], Any] | None = None,
         notifier: Notifier | None = None,
         dry_run: bool = False,
         token_path: Path | None = None,
@@ -143,6 +144,7 @@ class AiShortsWorker:
         self.transcriber_factory = transcriber_factory
         self.ai_factory, self.youtube_factory = ai_factory, youtube_factory
         self.paused, self.obs_busy = paused, obs_busy
+        self.face_finder = face_finder
         self.notifier = notifier or Notifier(False)
         self.dry_run, self.token_path = dry_run, token_path
         self.clock = clock
@@ -296,11 +298,25 @@ class AiShortsWorker:
             self._transcriber = self.transcriber_factory(self.live)
         text = transcribe.transcribe_file(self._transcriber, self.ffmpeg, replay, voice,
                                           info.audio_streams)
+        faces = self._faces(job, replay, info)
         self._done_step(job, "transcribed",
                         f"{len(text.words)} words, language {text.language or '-'}, "
                         f"{text.device or '-'} in {text.seconds:.1f} s",
                         transcript=json.dumps(text.to_json(), ensure_ascii=False),
-                        levels=json.dumps(levels.to_json()))
+                        levels=json.dumps(levels.to_json()), faces=faces)
+
+    def _faces(self, job: dict, replay: Path, info: Any) -> str | None:
+        """Where the faces are, to follow the cam. Optional: any problem means the Short is
+        laid out from the OBS snapshot alone."""
+        if self.face_finder is None:
+            return None
+        try:
+            track = self.face_finder(replay, info)
+        except Exception as exc:
+            self._log("warning", job, "transcribe", "faces",
+                      f"Could not look for faces ({exc}); using the OBS layout only.")
+            return None
+        return None if track is None else json.dumps(track.to_json())
 
     def _ask(self, system: str, user: str) -> dict[str, Any]:
         if self._ai is None:

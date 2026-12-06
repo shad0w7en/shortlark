@@ -173,5 +173,51 @@ def test_the_engine_uses_the_helper_in_the_installed_app(tmp_path, monkeypatch):
     assert after.helper == tmp_path / "speech" / "ShortlarkSpeech.exe"
     assert (after.device, after.cpu_threads, after.language) == ("auto", 0, "hi")
     assert (live.device, live.cpu_threads) == ("cpu", 2)
+    assert worker.face_finder.__qualname__.startswith("helper_faces")
     worker.jobs.close()
     queue.close()
+
+
+def test_the_helper_finds_faces_too(helper, tmp_path):
+    from stream_clipper.faces import Face, FaceTrack
+
+    track = FaceTrack(2.0, [[Face(0.1, 0.2, 0.3, 0.4, 0.9)]])
+    seen = []
+    run = fake_program({"ok": True, "faces": track.to_json()}, seen=seen)
+    got = speech_helper.helper_faces(helper, run=run)(tmp_path / "r.mkv",
+                                                      SimpleNamespace(width=1920, height=1080))
+    assert got == track
+    assert seen[0][1] == {"task": "faces", "ffmpeg": seen[0][1]["ffmpeg"],
+                          "src": str(tmp_path / "r.mkv"), "width": 1920, "height": 1080}
+
+
+def test_helper_program_faces_task(tmp_path, monkeypatch):
+    from stream_clipper import faces
+
+    track = faces.FaceTrack(2.0, [[]])
+    monkeypatch.setattr(faces, "find_faces", lambda ff, src, w, h: track)
+    req, out = tmp_path / "request.json", tmp_path / "result.json"
+    req.write_text(json.dumps({"task": "faces", "ffmpeg": "ffmpeg.exe", "src": "r.mkv",
+                               "width": 1920, "height": 1080}), encoding="utf-8")
+    assert speech_helper.main([str(req), str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8")) == {"ok": True,
+                                                           "faces": track.to_json()}
+
+
+def test_an_old_jobs_table_gets_the_faces_column(tmp_path):
+    import sqlite3
+
+    from stream_clipper.ai_jobs import AiJobs
+
+    db = tmp_path / "q.sqlite3"
+    jobs = AiJobs(db)
+    jobs.close()
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE ai_jobs DROP COLUMN faces")    # as made by the first version
+    con.commit()
+    con.close()
+    jobs = AiJobs(db)
+    job_id = jobs.add(tmp_path / "Replay.mkv", None, "")
+    jobs.update(job_id, faces="{}")
+    assert jobs.get(job_id)["faces"] == "{}"
+    jobs.close()

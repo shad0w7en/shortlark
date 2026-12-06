@@ -522,3 +522,30 @@ def test_mic_and_game_tracks_with_the_same_sound_get_a_plain_note(rig, monkeypat
                    and "Advanced Audio Properties" in n for n in notes)
     told = [m for m in rig.notifier.sent if m[0] == "Check your OBS audio tracks"]
     assert len(told) == 1                          # once per run, not once per Short
+
+
+@needs_ffmpeg
+def test_faces_are_found_once_and_saved_with_the_job(rig):
+    from stream_clipper.faces import Face, FaceTrack
+
+    calls = []
+
+    def finder(replay, info):
+        calls.append((replay.name, info.width))
+        return FaceTrack(2.0, [[Face(0.4, 0.2, 0.2, 0.35, 0.9)], []])
+    job_id, _ = rig.add_replay()
+    rig.build(face_finder=finder).process_one()
+    job = rig.jobs.get(job_id)
+    assert job["step"] == "transcribed" and len(calls) == 1
+    assert FaceTrack.from_json(json.loads(job["faces"])).samples[0][0].score == 0.9
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("problem", [ImportError("no onnxruntime"), RuntimeError("bad frame")])
+def test_face_finding_problems_never_stop_the_short(rig, problem):
+    def finder(replay, info):
+        raise problem
+    job_id, _ = rig.add_replay()
+    run_all(rig.build(face_finder=finder), rig.clock)
+    job = rig.jobs.get(job_id)
+    assert job["status"] == ai_jobs.DONE and job["faces"] is None

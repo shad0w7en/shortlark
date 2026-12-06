@@ -38,6 +38,54 @@ def helper_path() -> Path | None:
     return Path(sys.executable).parent / "speech" / HELPER_NAME
 
 
+def call_helper(helper: Path, request: dict[str, Any], want: str,
+                run: Callable[..., Any] = subprocess.run,
+                timeout: float = TIMEOUT_SECONDS) -> dict[str, Any]:
+    """Run the helper on one request; the result holds `want`, or TranscribeError."""
+    if not helper.is_file():
+        raise ImportError(f"{HELPER_NAME} is missing")   # shown as "not installed"
+    with tempfile.TemporaryDirectory(prefix="shortlark-speech-") as tmp:
+        request_file, result_file = Path(tmp) / "request.json", Path(tmp) / "result.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        log.info("step=%s source=speech-helper Starting %s for %s.",
+                 request.get("task", "transcribe"), HELPER_NAME, Path(request["src"]).name)
+        try:
+            proc = run([str(helper), str(request_file), str(result_file)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise TranscribeError("Speech recognition took too long and was stopped. "
+                                  "It will be tried again.") from None
+        except OSError as exc:
+            raise TranscribeError(f"Speech recognition could not start: {exc}") from None
+        for line in (proc.stderr or "").splitlines()[-100:]:
+            if line.strip():
+                log.info("step=transcribe source=speech-helper %s", line.strip())
+        try:
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            result = {}
+    if not isinstance(result, dict) or not result.get("ok") or \
+            not isinstance(result.get(want), dict):
+        message = result.get("message") if isinstance(result, dict) else None
+        raise TranscribeError(message or "Speech recognition stopped unexpectedly "
+                              f"(code {proc.returncode}). It will be tried again.")
+    return result
+
+
+def helper_faces(helper: Path, ffmpeg: Path = Path("ffmpeg"),
+                 run: Callable[..., Any] = subprocess.run) -> Callable[[Path, Any], Any]:
+    """A face finder (replay, probe info) -> FaceTrack that runs in the helper program."""
+    from stream_clipper.faces import FaceTrack
+
+    def find(src: Path, info: Any) -> FaceTrack:
+        result = call_helper(helper, {"task": "faces", "ffmpeg": str(ffmpeg), "src": str(src),
+                                      "width": info.width, "height": info.height}, "faces",
+                             run, 600)
+        return FaceTrack.from_json(result["faces"])
+    return find
+
+
 class HelperTranscriber:
     """Same use as transcribe.Transcriber, but each replay is done by the helper program."""
 
@@ -50,37 +98,11 @@ class HelperTranscriber:
 
     def run_file(self, ffmpeg: Path, src: Path, tracks: list[int],
                  audio_streams: int) -> Transcript:
-        if not self.helper.is_file():
-            raise ImportError(f"{HELPER_NAME} is missing")   # shown as "not installed"
-        with tempfile.TemporaryDirectory(prefix="shortlark-speech-") as tmp:
-            request, result_file = Path(tmp) / "request.json", Path(tmp) / "result.json"
-            request.write_text(json.dumps({
-                "model": self.model_name, "device": self.device, "language": self.language,
-                "cpu_threads": self.cpu_threads, "ffmpeg": str(ffmpeg), "src": str(src),
-                "tracks": list(tracks), "audio_streams": audio_streams}), encoding="utf-8")
-            log.info("step=transcribe source=speech-helper Starting %s for %s.", HELPER_NAME,
-                     src.name)
-            try:
-                proc = self.run([str(self.helper), str(request), str(result_file)],
-                                capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", timeout=self.timeout, creationflags=NO_WINDOW)
-            except subprocess.TimeoutExpired:
-                raise TranscribeError("Speech recognition took too long and was stopped. "
-                                      "It will be tried again.") from None
-            except OSError as exc:
-                raise TranscribeError(f"Speech recognition could not start: {exc}") from None
-            for line in (proc.stderr or "").splitlines()[-100:]:
-                if line.strip():
-                    log.info("step=transcribe source=speech-helper %s", line.strip())
-            try:
-                result = json.loads(result_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                result = {}
-        if not isinstance(result, dict) or not result.get("ok") or \
-                not isinstance(result.get("transcript"), dict):
-            message = result.get("message") if isinstance(result, dict) else None
-            raise TranscribeError(message or "Speech recognition stopped unexpectedly "
-                                  f"(code {proc.returncode}). It will be tried again.")
+        result = call_helper(self.helper, {
+            "model": self.model_name, "device": self.device, "language": self.language,
+            "cpu_threads": self.cpu_threads, "ffmpeg": str(ffmpeg), "src": str(src),
+            "tracks": list(tracks), "audio_streams": audio_streams}, "transcript", self.run,
+            self.timeout)
         return Transcript.from_json(result["transcript"])
 
     def transcribe(self, samples: Any) -> Transcript:  # pragma: no cover - not used
@@ -110,8 +132,10 @@ def smoke_test() -> int:
     except Exception as exc:
         print(f"Speech helper is incomplete: {exc}", file=sys.stderr)
         return 1
-    if not vad:
-        print("Speech helper is incomplete: the voice-detection model is missing.",
+    from stream_clipper.faces import MODEL
+
+    if not vad or not MODEL.is_file():
+        print("Speech helper is incomplete: the voice or face detection model is missing.",
               file=sys.stderr)
         return 1
     print(f"ShortlarkSpeech ok: faster-whisper {faster_whisper.__version__}, "
@@ -135,6 +159,14 @@ def main(argv: list[str] | None = None) -> int:
     result_file = Path(args[1])
     try:
         req = json.loads(Path(args[0]).read_text(encoding="utf-8"))
+        if req.get("task") == "faces":
+            from stream_clipper import faces
+
+            track = faces.find_faces(Path(req["ffmpeg"]), Path(req["src"]), int(req["width"]),
+                                     int(req["height"]))
+            result_file.write_text(json.dumps({"ok": True, "faces": track.to_json()}),
+                                   encoding="utf-8")
+            return 0
         if req["device"] != "cpu" and _gpus():
             gpu_pack.ensure()   # once; without it the CPU is used
         transcriber = transcribe.Transcriber(req["model"], req["device"], req["language"],

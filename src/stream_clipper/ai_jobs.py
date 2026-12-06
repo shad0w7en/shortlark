@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS ai_jobs (
     error_kind TEXT,
     transcript TEXT,
     levels TEXT,
+    faces TEXT,
     plan TEXT,
     output_path TEXT,
     upload_started_at REAL,
@@ -73,8 +74,9 @@ CREATE TABLE IF NOT EXISTS ai_job_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_job_events_job ON ai_job_events(job_id, id);
 """
+ADDED_COLUMNS = ("faces",)   # columns added after the first version, all TEXT
 FIELDS = {"snapshot", "scene", "game", "step", "status", "attempts", "next_attempt_at",
-          "last_error", "error_kind", "transcript", "levels", "plan", "output_path",
+          "last_error", "error_kind", "transcript", "levels", "faces", "plan", "output_path",
           "upload_started_at", "upload_session", "upload_status", "video_id", "publish_at"}
 
 
@@ -104,6 +106,10 @@ class AiJobs:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)  # new tables only; the uploads table is untouched
+            columns = {r[1] for r in self._db.execute("PRAGMA table_info(ai_jobs)")}
+            for name in ADDED_COLUMNS:          # tables made by an earlier version
+                if name not in columns:
+                    self._db.execute(f"ALTER TABLE ai_jobs ADD COLUMN {name} TEXT")
             self._db.commit()
 
     def close(self) -> None:
