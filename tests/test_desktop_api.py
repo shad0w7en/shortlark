@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 
 from stream_clipper import paths
 from stream_clipper.desktop_api import DesktopApi, parse_log_lines, review_reason
@@ -231,10 +232,11 @@ def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
     assert seen == ["Shadow7en.Shortlark"]
 
 
-def test_help_line_switch_is_shown_and_saved():
+def test_help_line_cannot_be_turned_off_from_the_window():
     api = make_api()
-    assert api.settings()["form"]["shorts_help_line"] is True      # on by default
+    assert "shorts_help_line" not in api.settings()["form"]
 
-    assert api.save_settings({"shorts_help_line": False})["ok"] is True
-    assert 'STREAMCLIPPER_YOUTUBE_SHORTS_HELP_LINE="false"' in paths.env_file().read_text()
-    assert api.settings()["form"]["shorts_help_line"] is False
+    assert api.save_settings({"shorts_help_line": False})["ok"] is True   # ignored
+    assert "HELP_LINE" not in paths.env_file().read_text()
+    ui = (Path(paths.__file__).parent / "data" / "ui" / "app.js").read_text(encoding="utf-8")
+    assert "shorts_help_line" not in ui

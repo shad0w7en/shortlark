@@ -595,14 +595,7 @@ class DashboardApp:
             ai_provider=self.ai_provider.get(), ai_model=self.ai_model.get(),
             ai_api_key=self.ai_api_key.get(),
             scheduler_oauth_path=self.scheduler_oauth_path.get(),
-            shorts_help_line=self._saved_help_line(),  # set in the new window only
         )
-
-    def _saved_help_line(self) -> bool:
-        try:
-            return self._cfg().youtube.shorts_help_line
-        except ConfigError:
-            return True
 
     def save_settings(self, show_message: bool = True) -> Config | None:
         from stream_clipper.setup_wizard import write_env

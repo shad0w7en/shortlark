@@ -105,7 +105,6 @@ def test_scheduler_errors_become_text_not_crashes(monkeypatch):
 
 
 def test_dashboard_loads_and_saves_settings_through_the_actions(monkeypatch):
-    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SHORTS_HELP_LINE", "false")  # set elsewhere
     tk = pytest.importorskip("tkinter")
     try:
         root = tk.Tk()
@@ -123,8 +122,6 @@ def test_dashboard_loads_and_saves_settings_through_the_actions(monkeypatch):
 
         assert cfg is not None and cfg.obs.port == 4471
         assert cfg.youtube.shorts_max_videos == 0
-        # the classic window has no switch for it, so it keeps the saved choice
-        assert 'STREAMCLIPPER_YOUTUBE_SHORTS_HELP_LINE="false"' in paths.env_file().read_text()
         assert 'STREAMCLIPPER_OBS_PORT="4471"' in paths.env_file().read_text()
         app._load_settings()
         assert app.port.get() == "4471"

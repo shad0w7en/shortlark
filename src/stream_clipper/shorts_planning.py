@@ -154,15 +154,13 @@ def build_video_update(
     video: dict[str, Any],
     metadata: GeneratedMetadata,
     publish_at: datetime,
-    help_line: bool = False,
 ) -> dict[str, Any]:
     """Build one videos.update body while retaining the existing writable settings."""
     snippet = video.get("snippet") or {}
     status = video.get("status") or {}
     new_snippet: dict[str, Any] = {
         "title": metadata.title,
-        "description": with_help_line(metadata.description) if help_line
-        else metadata.description,
+        "description": with_help_line(metadata.description),
         "categoryId": snippet.get("categoryId", "20"),
         "tags": snippet.get("tags", []),
         "defaultAudioLanguage": snippet.get("defaultAudioLanguage", "en-US"),

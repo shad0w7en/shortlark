@@ -127,7 +127,7 @@ def test_update_body_preserves_existing_video_settings():
 
     assert result["snippet"] == {
         "title": "New",
-        "description": "Desc #tag",
+        "description": f"Desc #tag\n\n{HELP_LINE}",
         "categoryId": "20",
         "tags": ["existing"],
         "defaultAudioLanguage": "hi",

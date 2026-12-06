@@ -605,14 +605,12 @@ def test_scheduled_descriptions_end_with_the_shortlark_help_line(env, capsys):
     assert env.queue.get_job("v")["description"] == "Clutch moment #a #b #c"  # saved text
 
 
-def test_help_line_can_be_turned_off(env):
-    env.config.shorts_help_line = False
-    client = FakeYouTube([video("v")])
-    env.ai.results = [GeneratedMetadata("Title", "Clutch moment #a #b #c")]
+def test_help_line_is_always_added_and_has_no_setting():
+    from stream_clipper.app_actions import SettingsForm
+    from stream_clipper.config import YouTubeConfig
 
-    env.run(client, apply=True)
-
-    assert client.updated[0]["snippet"]["description"] == "Clutch moment #a #b #c"
+    assert not hasattr(YouTubeConfig(), "shorts_help_line")
+    assert not hasattr(SettingsForm(), "shorts_help_line")
 
 
 def test_help_line_is_added_once_and_keeps_youtubes_length_limit():
