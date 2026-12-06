@@ -100,7 +100,8 @@ def classify(exc: BaseException, step: str) -> _Outcome:
         return _Outcome("temporary", f"AI problem: {exc}", None, "ai")
     if isinstance(exc, YouTubeError):
         if exc.kind == LIMIT:
-            return _Outcome("limit", str(exc), None, "youtube_limit")
+            quota = exc.reason in {"quotaExceeded", "dailyLimitExceeded"}
+            return _Outcome("limit", str(exc), None, "youtube_quota" if quota else "youtube_limit")
         if exc.kind == AUTH:
             return _Outcome("limit", str(exc), None, "youtube_auth")
         if exc.kind == PERMANENT:
@@ -285,7 +286,7 @@ class AiShortsWorker:
             self._youtube = None
             self.notifier.notify("YouTube login needed", str(out))
             return PAUSED_RECHECK
-        quota = "quota" in str(out).lower()
+        quota = out.error_kind == "youtube_quota"   # the project's daily allowance
         until = next_pacific_midnight(now) if quota else \
             now + self.cfg.youtube.limit_pause_hours * 3600
         self.queue.set_state(KEY_LIMIT_UNTIL, str(until))

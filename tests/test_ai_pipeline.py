@@ -354,6 +354,36 @@ def test_quota_pauses_uploads_without_counting_an_attempt(rig):
 
 
 @needs_ffmpeg
+def test_project_upload_quota_pauses_until_midnight_whatever_youtube_wrote(rig):
+    # Since 1.4.0 YouTube's "Video Uploads per day" reply becomes quotaExceeded with a
+    # message that doesn't say "quota"; the reason code decides, not the words.
+    from stream_clipper.uploader import KEY_LIMIT_REASON
+    from stream_clipper.youtube import next_pacific_midnight
+
+    rig.yt.fail_upload = YouTubeError(LIMIT, "quotaExceeded", "This Google project's uploads "
+                                      "for today are used up.")
+    rig.add_replay()
+    worker = rig.build()
+    for _ in range(4):
+        worker.process_one()
+    assert rig.queue.get_state(KEY_LIMIT_REASON) == "quotaExceeded"
+    assert float(rig.queue.get_state(KEY_LIMIT_UNTIL)) == next_pacific_midnight(worker.clock())
+
+
+@needs_ffmpeg
+def test_channel_upload_limit_pauses_for_the_set_hours(rig):
+    from stream_clipper.uploader import KEY_LIMIT_REASON
+
+    rig.yt.fail_upload = YouTubeError(LIMIT, "uploadLimitExceeded", "Channel limit reached.")
+    rig.add_replay()
+    worker = rig.build()
+    for _ in range(4):
+        worker.process_one()
+    assert rig.queue.get_state(KEY_LIMIT_REASON) == "uploadLimitExceeded"
+    assert float(rig.queue.get_state(KEY_LIMIT_UNTIL)) == worker.clock() + 6 * 3600
+
+
+@needs_ffmpeg
 def test_paused_uploads_leave_the_short_waiting(rig):
     job_id, _ = rig.add_replay()
     worker = rig.build()
