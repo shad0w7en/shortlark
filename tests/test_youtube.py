@@ -188,3 +188,103 @@ def test_upload_reports_progress_after_each_chunk(tmp_path):
     result = client.upload(clip, "t", "d", [], "unlisted", progress=seen.append)
 
     assert result.video_id == "vid1" and seen == [0.5, 1.0]
+
+
+def test_upload_shares_its_session_and_can_continue_one(tmp_path):
+    clip = tmp_path / "Short.mp4"
+    clip.write_bytes(b"x" * 100)
+    made = []
+
+    class Request:
+        def __init__(self):
+            self.resumable_uri = None
+            self.resumable_progress = 0
+            self.calls = 0
+            made.append(self)
+
+        def next_chunk(self, num_retries=0):
+            self.calls += 1
+            self.resumable_uri = self.resumable_uri or "https://upload/session-1"
+            if self.calls == 1:
+                return SimpleNamespace(progress=lambda: 0.5), None
+            return None, {"id": "vid1", "status": {"privacyStatus": "private",
+                                                   "license": "youtube"}}
+
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._yt = SimpleNamespace(videos=lambda: SimpleNamespace(insert=lambda **kw: Request()))
+    sessions = []
+    first = client.upload(clip, "t", "d", [], "private", on_session=sessions.append)
+    assert sessions == ["https://upload/session-1"]
+    assert first.status == {"privacyStatus": "private", "license": "youtube"}
+
+    client.upload(clip, "t", "d", [], "private", session_uri="https://upload/old",
+                  start_offset=40, on_session=sessions.append)
+    assert made[1].resumable_uri == "https://upload/old" and made[1].resumable_progress == 40
+    assert sessions == ["https://upload/session-1"]  # a continued session is not re-reported
+
+
+@pytest.mark.parametrize(("code", "headers", "body", "expected"), [
+    (200, {}, {"id": "v9"}, ("done", {"id": "v9"})),
+    (308, {"Range": "bytes=0-1023"}, None, ("partial", 1024)),
+    (308, {}, None, ("partial", 0)),
+    (404, {}, None, ("gone", None)),
+])
+def test_upload_status_reads_the_session(monkeypatch, code, headers, body, expected):
+    import google.auth.transport.requests as gtr
+
+    sent = {}
+
+    class Session:
+        def __init__(self, creds):
+            pass
+
+        def put(self, uri, data, timeout, headers):
+            sent.update(uri=uri, headers=headers)
+            return SimpleNamespace(status_code=code, headers=reply_headers, json=lambda: body)
+
+    reply_headers = headers
+    monkeypatch.setattr(gtr, "AuthorizedSession", Session)
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._creds = object()
+    assert client.upload_status("https://upload/s", 2048) == expected
+    assert sent["headers"]["Content-Range"] == "bytes */2048"
+
+
+def test_upload_status_server_trouble_is_temporary(monkeypatch):
+    import google.auth.transport.requests as gtr
+
+    class Session:
+        def __init__(self, creds):
+            pass
+
+        def put(self, *a, **kw):
+            return SimpleNamespace(status_code=503, headers={}, json=dict)
+
+    monkeypatch.setattr(gtr, "AuthorizedSession", Session)
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._creds = object()
+    with pytest.raises(yt.YouTubeError) as err:
+        client.upload_status("https://upload/s", 1)
+    assert err.value.kind == yt.TRANSIENT
+
+
+def test_set_publish_time_sends_private_status_and_keeps_settings():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    sent = {}
+
+    class Videos:
+        def update(self, part, body):
+            sent.update(part=part, body=body)
+            return SimpleNamespace(execute=lambda: body)
+
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._yt = SimpleNamespace(videos=Videos)
+    when = datetime(2026, 12, 6, 18, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    client.set_publish_time("vid1", {"privacyStatus": "private", "license": "youtube",
+                                     "embeddable": True, "uploadStatus": "uploaded"}, when)
+    assert sent["part"] == "status"
+    assert sent["body"] == {"id": "vid1", "status": {
+        "license": "youtube", "embeddable": True, "privacyStatus": "private",
+        "publishAt": "2026-12-06T13:00:00Z"}}

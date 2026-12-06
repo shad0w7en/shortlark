@@ -231,6 +231,7 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
 class UploadResult:
     video_id: str
     privacy: str | None
+    status: dict[str, Any] | None = None  # the video's status as YouTube returned it
 
 
 class YouTubeClient:
@@ -238,6 +239,7 @@ class YouTubeClient:
         from googleapiclient.discovery import build
 
         self._yt = build("youtube", "v3", credentials=creds, cache_discovery=False)
+        self._creds = creds
         client_id = getattr(creds, "client_id", "") or ""
         project_key = sha256(client_id.encode("utf-8")).hexdigest() if client_id else "unknown"
         self._project_quota_exceeded = False
@@ -362,8 +364,14 @@ class YouTubeClient:
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = "20", made_for_kids: bool = False,
                notify_subscribers: bool = False,
-               progress: Callable[[float], None] | None = None) -> UploadResult:
-        """Resumable upload in 8 MB chunks; `progress` gets 0.0-1.0 after each chunk."""
+               progress: Callable[[float], None] | None = None,
+               session_uri: str | None = None, start_offset: int = 0,
+               on_session: Callable[[str], None] | None = None) -> UploadResult:
+        """Resumable upload in 8 MB chunks; `progress` gets 0.0-1.0 after each chunk.
+
+        `on_session` receives the upload session's address once YouTube has created it, so
+        it can be saved; passing it back as `session_uri` (with `start_offset` from
+        upload_status) continues that upload instead of starting a second video."""
         from googleapiclient.http import MediaFileUpload
 
         if not path.is_file():
@@ -379,14 +387,63 @@ class YouTubeClient:
             self._record_quota("videos.insert", 0)
             req = self._yt.videos().insert(part="snippet,status", body=body, media_body=media,
                                            notifySubscribers=notify_subscribers)
+            if session_uri:
+                req.resumable_uri = session_uri
+                req.resumable_progress = start_offset
+            told = bool(session_uri)
             resp = None
             while resp is None:
                 status, resp = req.next_chunk(num_retries=3)
+                uri = getattr(req, "resumable_uri", None)
+                if on_session is not None and uri and not told:
+                    on_session(uri)
+                    told = True
                 if progress is not None:
                     progress(1.0 if resp is not None else status.progress() if status else 0.0)
         except Exception as exc:
             raise self._classify_api_error(exc) from None
-        return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"))
+        return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"),
+                            resp.get("status"))
+
+    def upload_status(self, session_uri: str, size: int) -> tuple[str, Any]:
+        """Ask an upload session how far it got: ("done", video resource),
+        ("partial", next byte to send) or ("gone", None) if YouTube no longer knows it."""
+        from google.auth.transport.requests import AuthorizedSession
+
+        try:
+            reply = AuthorizedSession(self._creds).put(
+                session_uri, data=b"", timeout=60,
+                headers={"Content-Range": f"bytes */{size}", "Content-Length": "0"})
+        except Exception as exc:
+            raise self._classify_api_error(exc) from None
+        if reply.status_code in (200, 201):
+            return "done", reply.json()
+        if reply.status_code == 308:
+            got = reply.headers.get("Range", "")
+            return "partial", int(got.rsplit("-", 1)[1]) + 1 if "-" in got else 0
+        if reply.status_code in (404, 410):
+            return "gone", None
+        kind = TRANSIENT if reply.status_code in (429, 500, 502, 503, 504) else PERMANENT
+        raise YouTubeError(kind, str(reply.status_code),
+                           f"YouTube did not say how far the upload got (HTTP "
+                           f"{reply.status_code}).")
+
+    def set_publish_time(self, video_id: str, status: dict[str, Any] | None,
+                         publish_at: datetime) -> dict[str, Any]:
+        """Make an uploaded video private with a scheduled publish time. Only the status
+        part is sent; its other writable settings are kept from `status`."""
+        keep = ("license", "embeddable", "publicStatsViewable", "selfDeclaredMadeForKids",
+                "containsSyntheticMedia")
+        new_status = {k: v for k, v in (status or {}).items() if k in keep}
+        new_status["privacyStatus"] = "private"
+        new_status["publishAt"] = publish_at.astimezone(ZoneInfo("UTC")).isoformat().replace(
+            "+00:00", "Z")
+        try:
+            self._record_quota("videos.update", 50)
+            return self._yt.videos().update(
+                part="status", body={"id": video_id, "status": new_status}).execute()
+        except Exception as exc:
+            raise self._classify_api_error(exc) from None
 
 
 # ---------------------------------------------------------------------------
