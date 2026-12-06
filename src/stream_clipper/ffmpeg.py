@@ -151,49 +151,59 @@ def clip_window(duration: float, cfg: ClipConfig) -> tuple[float, float]:
     return max(0.0, duration - want), want
 
 
+def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
+    """The layout part of the filter graph: [source] in, the laid-out picture out (no output
+    label, so the caller adds what follows). `tag` keeps inner labels unique when several
+    layouts share one graph."""
+    split = ""
+    top_in = bottom_in = f"[{source}]"
+    if source != "0:v":  # a filter output can only be used once
+        split = f"[{source}]split=2[{tag}gsrc][{tag}csrc];"
+        top_in, bottom_in = f"[{tag}gsrc]", f"[{tag}csrc]"
+    if plan.kind == "stacked":
+        assert plan.gameplay and plan.facecam
+        return split + (
+            f"{top_in}{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
+            f"setsar=1[{tag}top];"
+            f"{bottom_in}{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
+            f"setsar=1[{tag}bot];"
+            f"[{tag}top][{tag}bot]vstack=inputs=2"
+        )
+    if plan.kind == "single":
+        assert plan.single
+        return (f"[{source}]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
+                "flags=lanczos,setsar=1")
+    if plan.kind == "blur":
+        background_h = round(270 * plan.output_h / plan.output_w)
+        return (
+            f"[{source}]split=2[{tag}bgsrc][{tag}fgsrc];"
+            f"[{tag}bgsrc]scale=270:{background_h}:force_original_aspect_ratio=increase,"
+            f"crop=270:{background_h},boxblur=10:2,"
+            f"scale={plan.output_w}:{plan.output_h},setsar=1[{tag}bg];"
+            f"[{tag}fgsrc]scale={plan.output_w}:{plan.output_h}:force_original_aspect_ratio=decrease,"
+            f"setsar=1[{tag}fg];"
+            f"[{tag}bg][{tag}fg]overlay=(W-w)/2:(H-h)/2"
+        )
+    raise ValueError(plan.kind)  # pragma: no cover
+
+
 def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None,
                  source: str = "0:v", ass: str | None = None) -> str:
     """The layout filter graph ending in [v]. `source` is the picture to lay out (the
     replay, or a cut-and-joined stream); `ass` burns in an ASS subtitle file."""
-    fps = f",fps={cfg.fps}" if cfg.fps > 0 else ""
-    split = ""
-    top_in = bottom_in = f"[{source}]"
-    if source != "0:v":  # a filter output can only be used once
-        split, top_in, bottom_in = f"[{source}]split=2[gsrc][csrc];", "[gsrc]", "[csrc]"
-    if plan.kind == "stacked":
-        assert plan.gameplay and plan.facecam
-        graph = split + (
-            f"{top_in}{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
-            f"setsar=1[top];"
-            f"{bottom_in}{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
-            f"setsar=1[bot];"
-            f"[top][bot]vstack=inputs=2"
-        )
-    elif plan.kind == "single":
-        assert plan.single
-        graph = (f"[{source}]{plan.single.as_crop()},scale={plan.output_w}:{plan.output_h}:"
-                 "flags=lanczos,setsar=1")
-    elif plan.kind == "blur":
-        background_h = round(270 * plan.output_h / plan.output_w)
-        graph = (
-            f"[{source}]split=2[bgsrc][fgsrc];"
-            f"[bgsrc]scale=270:{background_h}:force_original_aspect_ratio=increase,"
-            f"crop=270:{background_h},boxblur=10:2,"
-            f"scale={plan.output_w}:{plan.output_h},setsar=1[bg];"
-            f"[fgsrc]scale={plan.output_w}:{plan.output_h}:force_original_aspect_ratio=decrease,"
-            f"setsar=1[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2"
-        )
-    else:  # pragma: no cover
-        raise ValueError(plan.kind)
+    graph = layout_graph(plan, source)
     if subtitles:
         style = ("FontName=Arial,FontSize=13,Bold=1,PrimaryColour=&H00FFFFFF,"
                  "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"
                  "Alignment=2,MarginV=70")
         graph += f",subtitles=filename={subtitles}:force_style='{style}'"
-    if ass:
-        graph += f",ass=filename={ass}"
-    return graph + f"{fps},format=yuv420p[v]"
+    return graph + finish_filter(cfg, ass)
+
+
+def finish_filter(cfg: ClipConfig, ass: str | None = None) -> str:
+    """Burned-in ASS subtitles, frame rate and pixel format, ending in [v]."""
+    fps = f",fps={cfg.fps}" if cfg.fps > 0 else ""
+    return (f",ass=filename={ass}" if ass else "") + f"{fps},format=yuv420p[v]"
 
 
 def chosen_tracks(tracks: list[int], audio_streams: int) -> list[int]:
