@@ -173,6 +173,9 @@ hook, uploads it as private and gives it a publish time. It is off until you tur
 2. Choose when Shorts may go public (default 10:00 to 22:00, one hour apart).
 3. If OBS records your mic and the game on separate tracks, pick them under **Microphone
    track** and **Game audio track**. Then pauses are only cut when the game is quiet too.
+   For example, if OBS track 1 is everything mixed, track 2 your mic and track 3 the game,
+   pick 2 and 3. The Short itself keeps the same sound as your normal clips (track 1).
+   Shortlark listens for Hindi and English and writes captions in Roman letters.
 4. Optional: **Let me approve each Short before it is uploaded**.
 5. Press **Save**, then **Stop** and **Start** on the Dashboard's Clipper card.
 

@@ -138,7 +138,7 @@ class AiShortsConfig:
     min_lead_minutes: int = 30  # a publish time is at least this far ahead
     whisper_model: str = "large-v3-turbo"
     whisper_device: str = "auto"  # auto | cuda | cpu
-    language: str = ""  # "" = detect per Short; e.g. "hi" or "en" to force
+    language: str = "hi"  # Hindi + English speech; "en" for English only, "" = detect
     mic_track: int = 0  # OBS track with only your mic; 0 = use clip.audio_tracks
     game_track: int = 0  # OBS track with only game audio; 0 = none
     quiet_db: float = -45.0  # audio below this (dBFS) counts as quiet

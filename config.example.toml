@@ -103,7 +103,7 @@ window_end = "22:00"
 min_lead_minutes = 30          # never publish sooner than this after a Short is ready
 whisper_model = "large-v3-turbo"
 whisper_device = "auto"        # auto, cuda (NVIDIA GPU) or cpu
-language = ""                  # "" = detect; "hi" or "en" to force
+language = "hi"                # Hindi + English speech; "en" = English only; "" = detect
 mic_track = 0                  # OBS track with only your mic; 0 = use clip.audio_tracks
 game_track = 0                 # OBS track with only game audio; 0 = none
 quiet_db = -45.0               # quieter than this counts as silence

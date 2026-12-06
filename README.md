@@ -478,7 +478,9 @@ plans around their times. With AI Shorts off, Shortlark works exactly as in v1.3
 
 Settings (`[ai_shorts]`): `enabled`, `process_when` (`after_stream` or `live`),
 `review_before_upload`, `gap_hours`, `window_start`, `window_end`, `min_lead_minutes`,
-`whisper_model`, `whisper_device` (`auto`, `cuda`, `cpu`), `language` (empty = detect),
+`whisper_model`, `whisper_device` (`auto`, `cuda`, `cpu`), `language` (`hi` by default for
+Hindi + English speech; `en` if you only speak English; empty = detect, which can translate
+Hinglish into English),
 `mic_track` and `game_track` (OBS tracks; 0 = use `clip.audio_tracks` / none), `quiet_db`,
 `silence_seconds`, `captions`, `hook`, `max_attempts`.
 

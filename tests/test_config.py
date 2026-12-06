@@ -172,6 +172,13 @@ def test_ai_shorts_is_off_by_default_and_has_safe_defaults():
     assert (a.window_start, a.window_end, a.min_lead_minutes) == ("10:00", "22:00", 30)
 
 
+def test_ai_shorts_listens_for_hindi_by_default():
+    """On real Hinglish replays, language detection picked English and Whisper translated
+    the speech, so captions did not match what was said. Hindi writes down the real words
+    (in Devanagari, which the AI turns into Roman letters)."""
+    assert load_config().ai_shorts.language == "hi"
+
+
 def test_ai_shorts_settings_load_from_env_and_toml(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text(
         "[ai_shorts]\nenabled = true\ngap_hours = 1.5\nmic_track = 2\n", encoding="utf-8")
