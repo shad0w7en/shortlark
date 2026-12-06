@@ -9,6 +9,9 @@ Error handling:
   TRANSIENT  retry this job with exponential backoff: 60s, 120s, ... capped at 6h, until
              youtube.max_attempts, then failed.
   PERMANENT  mark failed immediately (e.g. invalid title, file deleted).
+
+Dry run (youtube.dry_run): YouTube is never contacted; the job is logged with what would
+have been sent and marked done with privacy "dry-run" and no video ID.
 """
 
 from __future__ import annotations
@@ -66,7 +69,9 @@ class UploadWorker:
         notifier: Notifier | None = None,
         token_path: Path | None = None,
         clock: Callable[[], float] = time.time,
+        dry_run: bool = False,
     ):
+        self.dry_run = dry_run
         self.queue = queue
         self.client_factory = client_factory
         self.cfg = cfg
@@ -118,6 +123,8 @@ class UploadWorker:
         job = self.queue.claim_next(self.clock())
         if job is None:
             return "idle"
+        if self.dry_run:
+            return self._dry_run(job)
         log.info("Uploading #%d '%s' (attempt %d of %d)", job.id, job.title,
                  job.attempts + 1, self.cfg.max_attempts)
         self._show_progress(job.id, 0.0)
@@ -134,6 +141,13 @@ class UploadWorker:
         finally:
             self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
         return self._handle_success(job, res)
+
+    def _dry_run(self, job: Job) -> str:
+        log.info("step=upload source=dry-run job=%d DRY RUN: would upload %s as %s with "
+                 "title %r and %d tag(s). Nothing was sent to YouTube.", job.id,
+                 Path(job.clip_path).name, job.privacy, job.title, len(job.tags))
+        self.queue.mark_done(job.id, None, "dry-run")
+        return "done"
 
     def _show_progress(self, job_id: int, done: float) -> None:
         percent = max(0, min(100, int(done * 100)))

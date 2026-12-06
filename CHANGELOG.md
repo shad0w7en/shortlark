@@ -5,6 +5,16 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Added
+- `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would
+  have been sent is written to the log. Off for normal use.
+- `scripts/dev.ps1` runs an isolated development copy (own app folder, dry run, own test
+  replay folder) that never changes the "Shortlark Shorts" Windows task.
+
+### Fixed
+- A copy of Shortlark run from source no longer takes over a daily task that runs the
+  installed `Shortlark.exe`.
+
 ## [1.3.0] - 2026-12-06
 
 ### Added

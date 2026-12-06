@@ -6,6 +6,10 @@ against Microsoft's Task Scheduler schema docs (Dec 2026):
 - MultipleInstancesPolicy IgnoreNew: never start a second copy while one is running.
   (The scheduler's own file lock also stops overlap with the app or the command line.)
 - Battery conditions off, so laptops on battery still run it; 2 hour time limit.
+
+Windows has one task list for the whole PC, so a development copy (STREAMCLIPPER_HOME or
+STREAMCLIPPER_DEV set) may read the task but never creates, removes or repoints it, and a
+copy running from source never takes over a task that runs the installed Shortlark.exe.
 """
 
 from __future__ import annotations
@@ -25,6 +29,11 @@ from stream_clipper import paths
 
 TASK_NAME = "Shortlark Shorts"
 Runner = Callable[..., subprocess.CompletedProcess]
+REAL_RUNNER: Runner = subprocess.run
+DEV_COPY_MESSAGE = (
+    "This is a development copy of Shortlark (STREAMCLIPPER_HOME or STREAMCLIPPER_DEV is "
+    "set), so it never changes the 'Shortlark Shorts' Windows task. Turn daily scheduling "
+    "on or off in the installed app instead.")
 
 
 class AutomationError(Exception):
@@ -83,14 +92,26 @@ def task_xml(command: str, arguments: str, start_time: str, working_dir: str,
 """
 
 
+def _is_dev_copy() -> bool:
+    return paths.home_overridden() or paths.dev_mode()
+
+
+def _check_may_change(runner: Runner) -> None:
+    """Fake runners (tests) are always allowed; the real one is refused in a dev copy."""
+    if runner is REAL_RUNNER and _is_dev_copy():
+        raise AutomationError(DEV_COPY_MESSAGE)
+
+
 def _schtasks(args: list[str], runner: Runner) -> subprocess.CompletedProcess:
-    if sys.platform != "win32" and runner is subprocess.run:
+    if sys.platform != "win32" and runner is REAL_RUNNER:
         raise AutomationError("Daily automation is only available on Windows.")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return runner(["schtasks", *args], capture_output=True, text=True, creationflags=flags)
 
 
-def enable(start_time: str = "09:00", runner: Runner = subprocess.run) -> None:
+def enable(start_time: str = "09:00", runner: Runner | None = None) -> None:
+    runner = runner or REAL_RUNNER
+    _check_may_change(runner)
     try:
         datetime.strptime(start_time, "%H:%M")
     except ValueError:
@@ -110,7 +131,9 @@ def enable(start_time: str = "09:00", runner: Runner = subprocess.run) -> None:
         )
 
 
-def disable(runner: Runner = subprocess.run) -> None:
+def disable(runner: Runner | None = None) -> None:
+    runner = runner or REAL_RUNNER
+    _check_may_change(runner)
     if not is_enabled(runner):
         return
     result = _schtasks(["/Delete", "/TN", TASK_NAME, "/F"], runner)
@@ -119,12 +142,14 @@ def disable(runner: Runner = subprocess.run) -> None:
         raise AutomationError(f"Windows could not remove the daily task: {detail}")
 
 
-def is_enabled(runner: Runner = subprocess.run) -> bool:
+def is_enabled(runner: Runner | None = None) -> bool:
+    runner = runner or REAL_RUNNER
     return _schtasks(["/Query", "/TN", TASK_NAME], runner).returncode == 0
 
 
-def start_time(runner: Runner = subprocess.run) -> str | None:
+def start_time(runner: Runner | None = None) -> str | None:
     """The daily run time (HH:MM) of the task, or None if there is no task."""
+    runner = runner or REAL_RUNNER
     match = re.search(r"<StartBoundary>[^<]*T(\d\d:\d\d)", _task_xml(runner) or "")
     return match.group(1) if match else None
 
@@ -134,12 +159,16 @@ def _task_xml(runner: Runner) -> str | None:
     return (result.stdout or "") if result.returncode == 0 else None
 
 
-def refresh(runner: Runner = subprocess.run) -> bool:
+def refresh(runner: Runner | None = None) -> bool:
     """Point an existing daily task at this app's current command, keeping its time.
 
     Tasks made by older versions ran a console program (a window popped up each day), and
     an app that moved folders leaves a task pointing at the old place. True if updated.
+    Never done by a development copy, and never from source over an installed exe's task.
     """
+    runner = runner or REAL_RUNNER
+    if runner is REAL_RUNNER and _is_dev_copy():
+        return False
     xml = _task_xml(runner)
     if xml is None:
         return False
@@ -149,5 +178,7 @@ def refresh(runner: Runner = subprocess.run) -> bool:
         found.append(unescape(match.group(1)) if match else "")
     if tuple(found) == task_command():
         return False
+    if not getattr(sys, "frozen", False) and Path(found[0]).name.lower() == "shortlark.exe":
+        return False  # running from source: leave the installed app's task alone
     enable(start_time(runner) or "09:00", runner)
     return True

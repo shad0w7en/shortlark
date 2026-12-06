@@ -4,6 +4,9 @@ Secrets (client_secret.json, token.json, .env) live in the app folder, never in 
   Windows: %APPDATA%\\StreamClipper
   Other:   $XDG_CONFIG_HOME/stream-clipper (default ~/.config/stream-clipper)
 Set STREAMCLIPPER_HOME to override (the tests do this).
+
+Development mode (STREAMCLIPPER_DEV=1, see scripts/dev.ps1) needs its own
+STREAMCLIPPER_HOME, so a development copy can never read or change the real app's files.
 """
 
 from __future__ import annotations
@@ -13,10 +16,26 @@ import sys
 from pathlib import Path
 
 HOME_ENV = "STREAMCLIPPER_HOME"
+DEV_ENV = "STREAMCLIPPER_DEV"
+
+
+def dev_mode() -> bool:
+    """True for a development copy: dry-run uploads by default, its own replay folder, and
+    no changes to the Windows task."""
+    return os.environ.get(DEV_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def home_overridden() -> bool:
+    return bool(os.environ.get(HOME_ENV))
 
 
 def app_dir(create: bool = True) -> Path:
     override = os.environ.get(HOME_ENV)
+    if dev_mode() and not override:
+        raise RuntimeError(
+            "Development mode needs its own app folder: set STREAMCLIPPER_HOME to a "
+            "separate folder (scripts/dev.ps1 does this), so the real app's data is "
+            "never used.")
     if override:
         path = Path(override)
     elif sys.platform == "win32":

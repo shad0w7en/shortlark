@@ -348,6 +348,7 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | `youtube.ai_model` | `gemini-3.5-flash-lite` | Provider model ID |
 | `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\StreamClipper\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
 | `youtube.ai_min_interval_seconds` | `4.0` | Minimum time between AI requests; 429 responses are retried using `Retry-After` |
+| `youtube.dry_run` | `auto` | `on`: never upload or change anything on YouTube; uploads and scheduling are only logged. `auto` is on only for a development copy (`STREAMCLIPPER_DEV=1`), otherwise off |
 
 Google's current Gemini pricing page lists **`gemini-3.5-flash-lite`** as free on the standard
 Gemini API tier. On the free tier, Google may use submitted content to improve its products;
@@ -498,6 +499,18 @@ ruff check src tests scripts packaging
 python scripts/secret_scan.py
 pytest -q
 ```
+
+**Development copy.** Run from source with `.\scripts\dev.ps1 window` (or
+`.\scripts\dev.ps1 <command>`), using a Python 3.12 venv beside the project folder
+(`py -V:3.12 -m venv ..\shortlark-dev-py312`). The script sets `STREAMCLIPPER_HOME` to
+`%LOCALAPPDATA%\ShortlarkDev` and `STREAMCLIPPER_DEV=1`. A development copy then:
+- never uses `%APPDATA%\StreamClipper` (development mode refuses to start without its own
+  `STREAMCLIPPER_HOME`),
+- never creates, removes or repoints the "Shortlark Shorts" Windows task (it may read it), and
+  a copy run from source never takes over a task that runs the installed `Shortlark.exe`,
+- needs `paths.replay_dir` set to a test folder that is not OBS's Recording Path, so it never
+  makes Shorts from the replays your installed app is watching,
+- uploads nothing and changes nothing on YouTube (`youtube.dry_run = "auto"`).
 
 Tests use a fake OBS client fed with real scene numbers (1920x1080 canvas, `Dslr` at scale
 0.286: mirrored, off-canvas, rotated, bounded, grouped, nested), real FFmpeg encodes of

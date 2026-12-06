@@ -146,7 +146,8 @@ class UploadQueue:
                 (PENDING, platform)).fetchone()
         return None if r is None or r["t"] is None else float(r["t"])
 
-    def mark_done(self, job_id: int, video_id: str, final_privacy: str | None = None) -> None:
+    def mark_done(self, job_id: int, video_id: str | None,
+                  final_privacy: str | None = None) -> None:
         with self._lock:
             self._db.execute(
                 "UPDATE uploads SET status=?, video_id=?, final_privacy=?, last_error=NULL,"

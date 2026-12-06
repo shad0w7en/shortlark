@@ -6,6 +6,7 @@ Used by `shortlark run` and the tray app.
 from __future__ import annotations
 
 import json
+import os
 import queue as _queue
 import threading
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from stream_clipper import paths
 from stream_clipper.clipper import ClipError, Clipper
-from stream_clipper.config import Config
+from stream_clipper.config import Config, dry_run_active
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.obs import ObsError, ObsSession, ObsSnapshot
@@ -34,6 +35,40 @@ def resolve_replay_dir(cfg: Config, obs: ObsSession | None = None) -> Path:
     except ObsError as exc:
         raise ObsError(f"paths.replay_dir is not set and OBS could not be asked for its "
                        f"Recording Path: {exc}") from None
+
+
+class DevFolderError(ClipError):
+    """A development copy would share replays with the real app (a setup problem, so
+    wait_for_engine does not keep retrying as it does while OBS is closed)."""
+
+
+def _same_folder(a: str | Path, b: str | Path) -> bool:
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def check_dev_replay_dir(cfg: Config, obs: ObsSession | None) -> None:
+    """In development mode, refuse any replay folder the installed app may also watch:
+    an empty setting (that means "OBS's Recording Path") or OBS's Recording Path itself."""
+    if not paths.dev_mode():
+        return
+    if not cfg.paths.replay_dir:
+        raise DevFolderError(
+            "This development copy needs its own test replay folder. Set "
+            "paths.replay_dir to a folder OBS does not record to, so it never makes Shorts "
+            "from the same replays as your installed app.")
+    if obs is None:
+        return
+    try:
+        recording = obs.record_directory()
+    except ObsError as exc:
+        log.warning("step=dev_check Could not ask OBS for its Recording Path (%s); "
+                    "using %s as the test replay folder.", exc, cfg.paths.replay_dir)
+        return
+    if _same_folder(recording, cfg.paths.replay_dir):
+        raise DevFolderError(
+            f"This development copy is set to watch {cfg.paths.replay_dir}, the same folder "
+            "OBS records to, which your installed app also watches. Use a separate test "
+            "replay folder.")
 
 
 def youtube_client_factory(cfg: Config):
@@ -68,6 +103,7 @@ class Engine:
         self.notifier = notifier or Notifier(cfg.general.notifications)
         self.queue = queue or UploadQueue(paths.queue_db())
         self.obs = ObsSession.from_config(cfg)
+        check_dev_replay_dir(cfg, self.obs)
         self.clipper = Clipper(cfg, self.queue)
         self.replay_dir = resolve_replay_dir(cfg, self.obs)
         self.output_dir = cfg.output_dir_for(self.replay_dir)
@@ -78,7 +114,8 @@ class Engine:
             poll_seconds=cfg.watch.poll_seconds,
         )
         self.uploader = UploadWorker(self.queue, youtube_client_factory(cfg), cfg.youtube,
-                                     self.notifier, cfg.token_path())
+                                     self.notifier, cfg.token_path(),
+                                     dry_run=dry_run_active(cfg.youtube))
         self._jobs: _queue.Queue[tuple[Path, ObsSnapshot | None] | None] = _queue.Queue()
         self._clip_thread: threading.Thread | None = None
         self.running = False

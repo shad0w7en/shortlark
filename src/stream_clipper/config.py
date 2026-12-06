@@ -21,7 +21,7 @@ from dotenv import dotenv_values
 from stream_clipper import paths
 
 ENV_PREFIX = "STREAMCLIPPER_"
-RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG"}
+RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG", "STREAMCLIPPER_DEV"}
 
 
 class ConfigError(Exception):
@@ -115,6 +115,7 @@ class YouTubeConfig:
     ai_model: str = "gemini-3.5-flash-lite"
     ai_api_key: str = ""
     ai_min_interval_seconds: float = 4.0
+    dry_run: str = "auto"  # auto = on only in development (STREAMCLIPPER_DEV=1); on | off
 
 
 @dataclass
@@ -176,6 +177,13 @@ class Config:
 
     def output_dir_for(self, replay_dir: Path) -> Path:
         return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
+
+
+def dry_run_active(youtube: YouTubeConfig) -> bool:
+    """Dry run: no uploads and no YouTube changes; what would be sent is only logged."""
+    if youtube.dry_run == "auto":
+        return paths.dev_mode()
+    return youtube.dry_run == "on"
 
 
 def env_name(section: str, key: str) -> str:
@@ -403,6 +411,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.shorts_caption_wait_hours must be more than 0")
     if y.ai_min_interval_seconds < 0:
         p.append("youtube.ai_min_interval_seconds must be 0 or more")
+    if y.dry_run not in {"auto", "on", "off"}:
+        p.append(f"youtube.dry_run must be auto, on or off, got {y.dry_run!r}")
     if y.ai_provider not in {"gemini", "claude", "gpt"}:
         p.append("youtube.ai_provider must be gemini, claude or gpt")
     if not y.ai_model.strip():

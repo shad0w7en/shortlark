@@ -80,6 +80,7 @@ ai_provider = "gemini"     # gemini | claude | gpt
 ai_model = "gemini-3.5-flash-lite"
 ai_api_key = ""            # Set STREAMCLIPPER_YOUTUBE_AI_API_KEY in %APPDATA%\StreamClipper\.env
 ai_min_interval_seconds = 4.0
+dry_run = "auto"           # auto = on only for a development copy; "on" never uploads or changes YouTube
 
 [youtube.scene_games]
 # "OBS scene name" = "Game name used in {game}"

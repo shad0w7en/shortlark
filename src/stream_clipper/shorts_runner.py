@@ -11,7 +11,7 @@ import sqlite3
 import time
 
 from stream_clipper import paths
-from stream_clipper.config import Config
+from stream_clipper.config import Config, dry_run_active
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.run_lock import AlreadyRunning, single_instance
@@ -34,6 +34,11 @@ def run_scheduler(
 ) -> int:
     """Run once and return an exit code (0 = no failures). `video_ids` limits the run."""
     notifier = notifier or Notifier(cfg.general.notifications)
+    if apply and dry_run_active(cfg.youtube):
+        log.warning("step=run source=dry-run Dry run is on (youtube.dry_run), so this run "
+                    "only previews: no Short is changed on YouTube.")
+        print("Dry run is on: previewing only, nothing on YouTube is changed.")
+        apply = False
     try:
         with single_instance(paths.shorts_scheduler_lock()):
             return _run(cfg, apply, max_videos, notifier, video_ids)
