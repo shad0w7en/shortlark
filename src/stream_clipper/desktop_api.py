@@ -373,8 +373,9 @@ class DesktopApi:
                          "level": "warn", "action": "resume_uploads"})
         elif waiting and not is_running(paths.uploader_lock()):
             # Only an app that is watching (or Upload now) uploads; nothing is right now.
+            them = "it" if waiting == 1 else "them"
             live.append({"text": f"{plural(waiting, 'clip')} waiting to upload, but nothing "
-                                 "is uploading them right now. Shortlark uploads while the "
+                                 f"is uploading {them} right now. Shortlark uploads while the "
                                  "clipper is on.",
                          "level": "warn", "action": "upload_now"})
 

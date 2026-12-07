@@ -124,6 +124,8 @@ let schedulerOutput = "";
 // every 2 seconds while something is happening, every 10 seconds otherwise.
 function clipsCard(c) {
   const card = h("section", { class: "card", "aria-label": "Your Shorts" });
+  const uploadNow = async (jobId) => {      // one clip, or every waiting one (null)
+    const r = await api.upload_now(jobId); toast(r.message); fill(await api.clips()); };
   const fill = (c) => card.replaceChildren(
     h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
       h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
@@ -131,12 +133,14 @@ function clipsCard(c) {
       ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
           n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
           n.action === "resume_uploads" ? h("button", { onclick: async () => {
-            const r = await api.resume_uploads(); toast(r.message); fill(await api.clips()); } }, "Try uploads now") : null))
+            const r = await api.resume_uploads(); toast(r.message); fill(await api.clips()); } }, "Try uploads now")
+          : n.action === "upload_now" ? h("button", { onclick: () => uploadNow(null) }, "Upload now") : null))
       : h("p", { class: "muted" }, "Nothing happening right now. Press your OBS Save Replay hotkey to make a Short.")),
     c.items.length ? h("div", { class: "list" }, c.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),
         h("span", { class: "grow" }, h("div", { class: "strong" }, i.title),
           h("div", { class: `small step ${i.level}` }, i.step)),
+        i.can_upload ? h("button", { onclick: () => uploadNow(i.job_id) }, "Upload now") : null,
         i.video_id ? h("a", { onclick: () => api.open("studio", i.video_id) }, "Studio") : null)))
       : h("p", { class: "empty" }, "No Shorts made yet."));
   fill(c);
