@@ -233,3 +233,61 @@ def test_resume_also_lifts_a_sign_in_pause(tmp_path):
     assert w.process_one() == "retry"
     assert resume_paused_uploads(q, clock()) is True
     assert w.process_one() == "done"
+
+
+def test_an_upload_in_another_app_is_not_reset_or_repeated(tmp_path):
+    """The tray app is uploading a clip while the window starts uploading too: the
+    window must not treat that clip as left over from a crash and upload it again."""
+    from stream_clipper.queue_db import UPLOADING
+    from stream_clipper.run_lock import single_instance
+
+    w, q, jid, fake, _c, _clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    q.claim_next(now=0)                                     # the other app's upload
+    with single_instance(paths.uploader_lock()):            # ... holds the uploader lock
+        assert w.run_once() == "busy"
+    assert q.get(jid).status == UPLOADING
+    assert fake.calls == []
+
+
+def test_a_clip_left_uploading_by_a_crash_is_uploaded_on_the_next_start(tmp_path):
+    w, q, jid, fake, _c, _clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    q.claim_next(now=0)                                     # the app crashed mid-upload
+    assert w.run_once() == "idle"
+    assert q.get(jid).status == DONE and len(fake.calls) == 1
+
+
+def test_run_once_uploads_every_due_clip_then_stops(tmp_path):
+    w, q, jid, _fake, _c, clip, _t = setup(
+        tmp_path, [UploadResult("v1", "private"), UploadResult("v2", "private")])
+    second = q.add(clip, "Second", "d", [], "private")
+    assert w.run_once() == "idle"
+    assert q.get(jid).status == DONE and q.get(second).status == DONE
+
+
+def test_run_once_stops_when_uploads_are_paused(tmp_path):
+    w, q, jid, fake, _c, _clip, _t = setup(tmp_path, [http_error(400, "uploadLimitExceeded")])
+    assert w.run_once() == "paused"
+    assert q.get(jid).status == PENDING and len(fake.calls) == 1
+
+
+def test_worker_thread_waits_for_the_other_app_then_takes_over(tmp_path):
+    import time
+
+    from stream_clipper.run_lock import single_instance
+
+    w, q, jid, _f, _c, _clip, _t = setup(tmp_path, [UploadResult("v", "private")])
+    w.clock = time.time
+    q.claim_next(now=0)                                     # other app's upload ...
+    try:
+        with single_instance(paths.uploader_lock()):
+            w.start()
+            time.sleep(0.2)
+            assert q.get(jid).status != DONE                # ... is left alone
+        w.wake()                                            # the other app closed
+        for _ in range(50):
+            if q.get(jid).status == DONE:
+                break
+            time.sleep(0.05)
+    finally:
+        w.stop()
+    assert q.get(jid).status == DONE

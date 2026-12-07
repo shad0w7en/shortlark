@@ -9,6 +9,10 @@ Error handling:
   TRANSIENT  retry this job with exponential backoff: 60s, 120s, ... capped at 6h, until
              youtube.max_attempts, then failed.
   PERMANENT  mark failed immediately (e.g. invalid title, file deleted).
+
+Only one app on the PC uploads at a time (an OS file lock, released if the app crashes).
+A clip marked 'uploading' is only put back in the queue by the app that holds the lock,
+so an upload in progress in another app is never reset and uploaded twice.
 """
 
 from __future__ import annotations
@@ -20,10 +24,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from stream_clipper import paths
 from stream_clipper.config import YouTubeConfig
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS, Job, UploadQueue
+from stream_clipper.run_lock import AlreadyRunning, single_instance
 from stream_clipper.youtube import (
     AUTH,
     LIMIT,
@@ -43,6 +49,7 @@ KEY_LIMIT_UNTIL = "youtube.limit_until"
 KEY_LIMIT_REASON = "youtube.limit_reason"
 KEY_AUTH_PAUSED = "youtube.auth_paused"
 KEY_AUTH_TOKEN_MTIME = "youtube.auth_token_mtime"
+OTHER_APP_CHECK_SECONDS = 30.0   # how often a waiting app checks if the other one stopped
 
 
 class Uploader(Protocol):
@@ -89,6 +96,7 @@ class UploadWorker:
         notifier: Notifier | None = None,
         token_path: Path | None = None,
         clock: Callable[[], float] = time.time,
+        lock_path: Path | None = None,
     ):
         self.queue = queue
         self.client_factory = client_factory
@@ -96,6 +104,7 @@ class UploadWorker:
         self.notifier = notifier or Notifier(False)
         self.token_path = token_path
         self.clock = clock
+        self.lock_path = lock_path or paths.uploader_lock()
         self._client: Any = None
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -209,12 +218,32 @@ class UploadWorker:
         self.notifier.notify("Upload failed", f"{job.title}: {err}")
         return "failed"
 
-    # ---- thread ---------------------------------------------------------------
-    def start(self) -> None:
-        self.queue.set_state(KEY_UPLOAD_PROGRESS, None)   # left over if closed mid-upload
+    # ---- one uploader on the PC ----------------------------------------------------
+    def _recover(self) -> None:
+        """Only call while holding the uploader lock: then no other app is uploading, so a
+        clip still marked 'uploading' was left by a crash or a closed app."""
+        self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
         n = self.queue.recover()
         if n:
             log.info("Recovered %d upload(s) interrupted last time.", n)
+
+    def run_once(self) -> str:
+        """Upload every clip that is due now, one at a time, then return: 'idle' when
+        nothing is left, 'paused' if YouTube uploads are paused, or 'busy' if another app
+        is uploading (it picks the clips up itself)."""
+        try:
+            with single_instance(self.lock_path):
+                self._recover()
+                while True:
+                    result = self.process_one()
+                    if result in ("idle", "paused"):
+                        return result
+        except AlreadyRunning:
+            log.info("Another Shortlark app is uploading; it will upload the waiting clips.")
+            return "busy"
+
+    # ---- thread ---------------------------------------------------------------
+    def start(self) -> None:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="uploader", daemon=True)
         self._thread.start()
@@ -223,6 +252,22 @@ class UploadWorker:
         self._wake.set()
 
     def _loop(self) -> None:
+        told = False
+        while not self._stop.is_set():
+            try:
+                with single_instance(self.lock_path):
+                    self._recover()
+                    self._work()
+                return
+            except AlreadyRunning:
+                if not told:
+                    log.info("Another Shortlark app is uploading; this one waits until it "
+                             "closes.")
+                    told = True
+                self._wake.wait(OTHER_APP_CHECK_SECONDS)
+                self._wake.clear()
+
+    def _work(self) -> None:
         last_pause_msg = None
         while not self._stop.is_set():
             try:
