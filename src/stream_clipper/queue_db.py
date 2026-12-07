@@ -131,17 +131,24 @@ class UploadQueue:
         return out
 
     def claim_next(self, now: float | None = None, platform: str = "youtube") -> Job | None:
-        """Atomically take the next due pending job and mark it uploading."""
+        """Atomically take the next due pending job and mark it uploading. Safe when
+        another app (tray or window) uses the same database: a job it took first is
+        never taken again."""
         now = time.time() if now is None else now
         with self._lock:
-            r = self._db.execute(
-                "SELECT * FROM uploads WHERE status=? AND platform=? AND next_attempt_at<=? "
-                "ORDER BY next_attempt_at, id LIMIT 1", (PENDING, platform, now)).fetchone()
-            if r is None:
-                return None
-            self._db.execute("UPDATE uploads SET status=?, updated_at=? WHERE id=?",
-                             (UPLOADING, now, r["id"]))
-            self._db.commit()
+            while True:
+                r = self._db.execute(
+                    "SELECT * FROM uploads WHERE status=? AND platform=? AND next_attempt_at<=?"
+                    " ORDER BY next_attempt_at, id LIMIT 1",
+                    (PENDING, platform, now)).fetchone()
+                if r is None:
+                    return None
+                cur = self._db.execute(
+                    "UPDATE uploads SET status=?, updated_at=? WHERE id=? AND status=?",
+                    (UPLOADING, now, r["id"], PENDING))
+                self._db.commit()
+                if cur.rowcount == 1:
+                    break
         job = self._row(r)
         job.status = UPLOADING
         return job

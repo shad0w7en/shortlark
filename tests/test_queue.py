@@ -70,3 +70,32 @@ def test_state_keys():
     assert qu.get_state("k") == "v"
     qu.set_state("k", None)
     assert qu.get_state("k") is None
+
+
+def test_two_apps_never_claim_the_same_clip():
+    """The tray app and the window share one database. If the other one takes the clip
+    between this one looking and marking, this one must not upload it too."""
+    mine, other = q(), q()
+    jid = mine.add("a.mp4", "T")
+    real = mine._db
+
+    class OtherAppWinsTheRace:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def execute(self, sql, params=()):
+            cur = real.execute(sql, params)
+            if sql.startswith("SELECT * FROM uploads WHERE status="):
+                rows = cur.fetchall()
+                other.claim_next(now=0)          # the other app marks it first
+                return iter_rows(rows)
+            return cur
+
+    class iter_rows(list):
+        def fetchone(self):
+            return self[0] if self else None
+
+    mine._db = OtherAppWinsTheRace()
+    assert mine.claim_next(now=0) is None
+    mine._db = real
+    assert mine.get(jid).status == UPLOADING
