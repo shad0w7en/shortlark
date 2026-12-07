@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-07
+
 ### Added
 - **Upload now** in **Your Shorts** for a clip that is waiting or whose upload failed. It
   works while the Clipper is stopped too, and never gets around a YouTube pause. When clips
