@@ -495,7 +495,8 @@ def test_clips_that_sit_waiting_with_the_clipper_off_can_be_uploaded_now(monkeyp
 
     c = api.clips()
     assert c["now"][0]["action"] == "upload_now"
-    assert c["now"][0]["text"].startswith("1 clip waiting to upload, but nothing is uploading")
+    assert c["now"][0]["text"].startswith(
+        "1 clip waiting to upload, but nothing is uploading it right now.")
     assert c["items"][0]["can_upload"] is True and c["items"][0]["job_id"] == jid
 
     r = api.upload_now(jid)
