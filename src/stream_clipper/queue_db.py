@@ -220,6 +220,21 @@ class UploadQueue:
             self._db.commit()
             return cur.rowcount
 
+    def upload_now(self, job_id: int | None, now: float) -> int:
+        """'Upload now': the waiting or failed clip (or all of them) is due at once; a
+        failed one gets its tries back. Never touches a clip that is uploading or
+        uploaded. Returns how many clips changed."""
+        sql = ("UPDATE uploads SET attempts=CASE WHEN status=? THEN 0 ELSE attempts END,"
+               " status=?, next_attempt_at=?, updated_at=? WHERE status IN (?,?)")
+        params: tuple = (FAILED, PENDING, now, time.time(), PENDING, FAILED)
+        if job_id is not None:
+            sql += " AND id=?"
+            params += (job_id,)
+        with self._lock:
+            cur = self._db.execute(sql, params)
+            self._db.commit()
+            return cur.rowcount
+
     def clear(self, which: str = "done") -> int:
         """Delete rows: 'done', 'failed', 'pending' or 'all' (never touches clip files)."""
         with self._lock:
