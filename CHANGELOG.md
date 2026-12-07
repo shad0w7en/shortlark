@@ -5,6 +5,20 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Added
+- **Upload now** in **Your Shorts** for a clip that is waiting or whose upload failed. It
+  works while the Clipper is stopped too, and never gets around a YouTube pause. When clips
+  are waiting but nothing is uploading them, Your Shorts says so, with **Upload now** for
+  all of them.
+
+### Fixed
+- Clips sat at "Waiting to upload" with nothing to press when the Clipper was stopped or
+  waiting for OBS.
+- The tray app and the window could upload the same clip twice: starting one reset a clip
+  the other was uploading, and both could pick the same clip at once. Now one app uploads
+  at a time and the other takes over when it closes.
+- `queue retry <id>` no longer resets a clip that is uploading right now.
+
 ## [1.4.0] - 2026-12-06
 
 ### Added
