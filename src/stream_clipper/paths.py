@@ -64,6 +64,11 @@ def shorts_scheduler_lock() -> Path:
     return app_dir() / "shorts-scheduler.lock"
 
 
+def uploader_lock() -> Path:
+    """Held by whichever app (tray, window or command line) is uploading clips."""
+    return app_dir() / "uploader.lock"
+
+
 def icon_file(kind: str) -> Path:
     """Shortlark's logo shipped with the app: "ico" (Windows icon) or "png" (256 px)."""
     return Path(__file__).parent / "data" / f"shortlark.{kind}"
