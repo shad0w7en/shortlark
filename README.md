@@ -36,7 +36,8 @@ a Dashboard, Upcoming schedule, Needs review, Logs and Settings, in light or dar
 Dashboard's **Today** card shows uploads left today, clips waiting to upload, unlisted
 Shorts not scheduled yet and how many are scheduled; **Your Shorts** shows live progress
 (making a Short, upload percentage, which Short scheduling is on, paused uploads with
-**Try uploads now**) and each recent Short's step, from upload to scheduled. One Google
+**Try uploads now**) and each recent Short's step, from upload to scheduled. A clip that is
+waiting or failed has **Upload now**, which also uploads while the Clipper is stopped. One Google
 sign-in is used for uploads and scheduling. OBS Studio
 is still required for replay capture. From 1.5, release builds sign in through Shortlark's
 own Google app and get AI titles from shortlark.in (free, 10 Shorts per channel a day), so
@@ -468,7 +469,9 @@ the canvas.
 | Uploaded to the wrong channel | `shortlark youtube-login` and pick the brand account on the second screen. |
 | *daily upload limit* / *uploads for today are used up* | Nothing to do: uploads resume automatically, and each waiting Short says until when. Phone-verify the channel for a higher limit, then press **Try uploads now**. |
 | *The Shorts scheduler is already running* | A run (in the app or the 9:00 daily task) is still going. Wait for it to finish, then press **Run now** again. A run that hits YouTube's quota ends by itself within about a minute. |
-| Upload failed for good | `shortlark queue list` shows the reason. Fix it, then `queue retry`. |
+| Upload failed for good | **Your Shorts** shows the reason. Fix it, then press **Upload now** on that clip (or `queue retry`). |
+| Clips sit at *Waiting to upload* | Clips upload only while the Clipper is on (window or tray app). Press **Start**, or **Upload now** to upload them without watching OBS. |
+| *Another Shortlark app is uploading* (log) | Only one app on the PC uploads at a time, so the tray app and the window never upload a clip twice. The other one takes over when the first closes. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
 | Captions stopped downloading for every Short | YouTube changed something. **Settings > Caption downloader > Check for update** downloads the newest yt-dlp from PyPI (hash-checked) into `%APPDATA%\StreamClipper\yt-dlp`, used from the next run. **Use built-in version** undoes it; a download that will not load is dropped automatically. |
 | The window looks plain and old | WebView2 is missing; install Microsoft's Evergreen Bootstrapper from <https://developer.microsoft.com/microsoft-edge/webview2/consumer/>. |

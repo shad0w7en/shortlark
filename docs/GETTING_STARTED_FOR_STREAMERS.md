@@ -144,7 +144,8 @@ Short you will title yourself). Common reasons:
    with a percentage, which Short scheduling is working on, or uploads paused, until when
    and why) and where each recent Short has got to: uploading, trying again later,
    uploaded, title written, scheduled (with when it goes public) or needs review.
-   **Studio** opens a Short in YouTube Studio.
+   **Studio** opens a Short in YouTube Studio. A clip that is waiting or whose upload failed
+   has **Upload now**, which sends it to YouTube straight away.
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
 square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay
@@ -179,6 +180,11 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
   **Try uploads now** on the Dashboard. To upload more than 100 a day, ask Google for more
   quota with its YouTube API quota extension form; don't use extra Google projects, which
   YouTube's rules forbid.
+- **Clips sit at "Waiting to upload":** Shortlark uploads only while the **Clipper** is on
+  (in the window or the tray app). Press **Start**, or press **Upload now** in **Your
+  Shorts** to upload them without watching OBS.
+- **An upload failed:** **Your Shorts** says why in red. Fix the cause if it names one (for
+  example a deleted clip file), then press **Upload now** on that clip.
 - **The app opens a plain, older-looking window:** Microsoft Edge WebView2 is missing (rare
   on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from
   Microsoft's [WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/),
