@@ -321,7 +321,10 @@ def test_clips_show_what_is_happening_and_where_each_short_is():
     q.set_state(KEY_MAKING, json.dumps({"name": "Replay 9.mkv", "since": NOW - 30}))
     q.close()
 
-    c = make_api().clips()
+    from stream_clipper.run_lock import single_instance
+
+    with single_instance(paths.uploader_lock()):      # the app uploading "Gameplay | 6"
+        c = make_api().clips()
 
     assert c["busy"] is True
     assert [n["text"] for n in c["now"]] == ["Making a Short from Replay 9.mkv",
@@ -382,7 +385,7 @@ def test_waiting_shorts_say_uploads_are_paused_and_why_and_can_be_tried_now():
 
     assert api.resume_uploads()["ok"] is True
     c = api.clips()
-    assert c["now"] == []
+    assert [n.get("action") for n in c["now"]] == ["upload_now"]   # the clipper is off
     assert {i["step"] for i in c["items"]} == {"Waiting to upload"}
     assert api.resume_uploads()["ok"] is False      # nothing to resume
 
@@ -454,3 +457,162 @@ def test_working_on_now_names_the_short_being_scheduled_and_its_step():
         with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
             store.event("new", "transcript_saved", "", NOW - 1)
         assert "writing the title" in make_api().clips()["now"][0]["text"]
+
+
+# ------------------------------------------------------------------ upload now
+def wait_for_task(api, name: str) -> dict:
+    import time
+
+    for _ in range(100):
+        state = api.task(name)
+        if not state["running"]:
+            return state
+        time.sleep(0.02)
+    raise AssertionError(f"{name} never finished")
+
+
+def fake_youtube(monkeypatch, script):
+    from test_uploader import FakeYT
+
+    fake = FakeYT(script)
+    monkeypatch.setattr("stream_clipper.engine.youtube_client_factory",
+                        lambda cfg: lambda: fake)
+    return fake
+
+
+def test_clips_that_sit_waiting_with_the_clipper_off_can_be_uploaded_now(monkeypatch,
+                                                                          tmp_path):
+    from stream_clipper.queue_db import DONE, UploadQueue
+    from stream_clipper.youtube import UploadResult
+
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    q = UploadQueue(paths.queue_db())
+    jid = q.add(clip, "Clip A", privacy="unlisted")
+    q.close()
+    fake = fake_youtube(monkeypatch, [UploadResult("vidA", "unlisted")])
+    api = make_api()
+
+    c = api.clips()
+    assert c["now"][0]["action"] == "upload_now"
+    assert c["now"][0]["text"].startswith("1 clip waiting to upload, but nothing is uploading")
+    assert c["items"][0]["can_upload"] is True and c["items"][0]["job_id"] == jid
+
+    r = api.upload_now(jid)
+    assert r["ok"] is True and r["message"].startswith("Uploading now")
+    assert wait_for_task(api, "upload")["output"] == "Uploads finished."
+    q = UploadQueue(paths.queue_db())
+    assert q.get(jid).status == DONE and q.get(jid).video_id == "vidA"
+    q.close()
+    assert len(fake.calls) == 1
+    c = api.clips()
+    assert c["now"] == [] and c["items"][0]["can_upload"] is False
+
+
+def test_a_failed_upload_can_be_tried_again_with_its_tries_back(monkeypatch, tmp_path):
+    from stream_clipper.queue_db import DONE, UploadQueue
+    from stream_clipper.youtube import UploadResult
+
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    q = UploadQueue(paths.queue_db())
+    jid = q.add(clip, "Clip A")
+    q.claim_next(NOW)
+    q.mark_failed(jid, "backendError (gave up)", "TRANSIENT (gave up)")
+    q.close()
+    fake_youtube(monkeypatch, [UploadResult("vidA", "private")])
+    api = make_api()
+
+    assert api.clips()["items"][0]["can_upload"] is True
+    assert api.upload_now(None)["ok"] is True                  # "all" includes failed ones
+    wait_for_task(api, "upload")
+    q = UploadQueue(paths.queue_db())
+    assert q.get(jid).status == DONE
+    q.close()
+
+
+def test_upload_now_never_touches_an_upload_in_progress_or_a_finished_one(monkeypatch):
+    from stream_clipper.queue_db import UPLOADING, UploadQueue
+
+    q = UploadQueue(paths.queue_db())
+    busy = q.add("a.mp4", "A")
+    q.claim_next(NOW)
+    done = q.add("b.mp4", "B")
+    q.claim_next(NOW)
+    q.mark_done(done, "vidB")
+    q.close()
+    fake = fake_youtube(monkeypatch, [])
+    api = make_api()
+
+    assert {i["can_upload"] for i in api.clips()["items"]} == {False}
+    for job in (busy, done, None):
+        assert api.upload_now(job) == {"ok": False, "message": "Nothing is waiting to upload."}
+    q = UploadQueue(paths.queue_db())
+    assert q.get(busy).status == UPLOADING
+    q.close()
+    assert fake.calls == []
+
+
+def test_upload_now_waits_for_a_youtube_pause_and_says_so(monkeypatch):
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+
+    q = UploadQueue(paths.queue_db())
+    jid = q.add("a.mp4", "A")
+    q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
+    q.close()
+    fake = fake_youtube(monkeypatch, [])
+    api = make_api()
+
+    r = api.upload_now(jid)
+    assert r["ok"] is False
+    assert "paused until" in r["message"] and "Try uploads now" in r["message"]
+    q = UploadQueue(paths.queue_db())
+    q.set_state(KEY_LIMIT_UNTIL, None)
+    q.set_state(KEY_AUTH_PAUSED, "1")
+    q.close()
+    assert "Sign in to YouTube" in api.upload_now(jid)["message"]
+    assert api.task("upload")["ok"] is None and fake.calls == []
+
+
+def test_upload_now_leaves_it_to_the_app_that_is_already_uploading(monkeypatch):
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.run_lock import single_instance
+
+    q = UploadQueue(paths.queue_db())
+    jid = q.add("a.mp4", "A")
+    q.close()
+    fake = fake_youtube(monkeypatch, [])
+    api = make_api()
+
+    with single_instance(paths.uploader_lock()):            # the tray app is uploading
+        assert api.clips()["now"] == []
+        r = api.upload_now(jid)
+    assert r["ok"] is True and "already uploading" in r["message"]
+    assert api.task("upload")["ok"] is None and fake.calls == []
+
+
+def test_upload_now_wakes_the_clipper_when_it_is_on(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from stream_clipper.queue_db import UploadQueue
+
+    q = UploadQueue(paths.queue_db())
+    jid = q.add("a.mp4", "A")
+    q.close()
+    woken = []
+    api = make_api()
+    api._engine = SimpleNamespace(uploader=SimpleNamespace(wake=lambda: woken.append(1)))
+
+    assert api.upload_now(jid)["ok"] is True
+    assert woken == [1] and api.task("upload")["ok"] is None
+
+
+def test_upload_now_says_when_uploading_is_turned_off(monkeypatch):
+    from stream_clipper.config import Config
+
+    cfg = Config()
+    cfg.youtube.enabled = False
+    api = make_api()
+    monkeypatch.setattr(api, "_safe_cfg", lambda: cfg)
+    assert "turned off in Settings" in api.upload_now(None)["message"]

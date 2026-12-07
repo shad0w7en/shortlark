@@ -107,3 +107,28 @@ def test_retrying_one_clip_leaves_an_upload_in_progress_alone():
     qu.claim_next(now=0)                      # uploading right now
     assert qu.retry(jid) == 0
     assert qu.get(jid).status == UPLOADING
+
+
+def test_upload_now_makes_waiting_and_failed_clips_due_but_leaves_the_rest_alone():
+    qu = q()
+    waiting = qu.add("a.mp4", "A")
+    qu.claim_next(now=0)
+    qu.mark_retry(waiting, when=9_999, error="backendError", kind="TRANSIENT")
+    failed = qu.add("b.mp4", "B")
+    qu.claim_next(now=0)
+    qu.mark_failed(failed, "gave up", "TRANSIENT (gave up)")
+    uploading = qu.add("c.mp4", "C")
+    qu.claim_next(now=0)
+    done = qu.add("d.mp4", "D")
+    qu.claim_next(now=0)
+    qu.mark_done(done, "vid")
+
+    assert qu.upload_now(uploading, now=100) == 0
+    assert qu.upload_now(done, now=100) == 0
+    assert qu.upload_now(failed, now=100) == 1
+    assert qu.get(failed).status == PENDING and qu.get(failed).attempts == 0
+    assert qu.get(waiting).next_attempt_at == 9_999         # only the one asked for
+
+    assert qu.upload_now(None, now=100) == 2                # both waiting clips
+    assert qu.get(waiting).next_attempt_at == 100 and qu.get(waiting).attempts == 1
+    assert qu.get(uploading).status == UPLOADING and qu.get(done).status == DONE

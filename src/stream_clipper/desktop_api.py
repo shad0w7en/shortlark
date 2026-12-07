@@ -332,6 +332,7 @@ class DesktopApi:
         made -> uploaded -> title written -> scheduled. Read from the databases, so it also
         shows what the tray app is doing."""
         from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
+        from stream_clipper.run_lock import is_running
         from stream_clipper.uploader import (
             KEY_AUTH_PAUSED,
             KEY_LIMIT_REASON,
@@ -349,6 +350,7 @@ class DesktopApi:
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
             limit_reason = uploads.get_state(KEY_LIMIT_REASON)
             scheduling = self._scheduling_now(uploads)
+            waiting = uploads.counts()["pending"]
         finally:
             uploads.close()
         scheduled: dict[str, dict[str, Any]] = {}
@@ -381,6 +383,12 @@ class DesktopApi:
                                  f"{limit_reason_text(limit_reason)}. They start again by "
                                  "themselves.",
                          "level": "warn", "action": "resume_uploads"})
+        elif waiting and not is_running(paths.uploader_lock()):
+            # Only an app that is watching (or Upload now) uploads; nothing is right now.
+            live.append({"text": f"{plural(waiting, 'clip')} waiting to upload, but nothing "
+                                 "is uploading them right now. Shortlark uploads while the "
+                                 "clipper is on.",
+                         "level": "warn", "action": "upload_now"})
 
         items = []
         for job in jobs:
@@ -388,7 +396,8 @@ class DesktopApi:
             step, level = _clip_step(job, found, percent, now, paused)
             items.append({"title": (found or {}).get("title") or job.title,
                           "when": _when(job.created_at), "step": step, "level": level,
-                          "video_id": job.video_id or ""})
+                          "video_id": job.video_id or "", "job_id": job.id,
+                          "can_upload": job.status in ("pending", "failed")})
         busy = any(n["level"] == "busy" for n in live) or \
             any(i["level"] == "busy" for i in items)
         return {"busy": busy, "now": live, "items": items}
@@ -615,6 +624,64 @@ class DesktopApi:
             self._engine.uploader.wake()
         return {"ok": resumed, "message": "Trying uploads now. If YouTube still says no, "
                 "they pause again." if resumed else "Uploads are not paused."}
+
+    def upload_now(self, job_id: int | None = None) -> dict[str, Any]:
+        """Upload this waiting or failed clip (or all of them) now. Uses the clipper's
+        uploader if it is on, else uploads here until nothing is due. Never gets around a
+        YouTube pause: those clips upload when it ends."""
+        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.run_lock import is_running
+        from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
+
+        cfg = self._safe_cfg()
+        if not cfg.youtube.enabled:
+            return {"ok": False, "message": "Uploading to YouTube is turned off in Settings. "
+                    "Turn it on, then press Upload now again."}
+        now = self._clock()
+        uploads = UploadQueue(paths.queue_db())
+        try:
+            changed = uploads.upload_now(job_id, now)
+            auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
+            limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
+        finally:
+            uploads.close()
+        if not changed:
+            return {"ok": False, "message": "Nothing is waiting to upload."}
+        log.info("step=upload_now source=window Upload now pressed for %s: %d clip(s) are "
+                 "due at once.", f"clip #{job_id}" if job_id is not None else "every waiting "
+                 "clip", changed)
+        if auth_paused:
+            return {"ok": False, "message": "Uploads are paused until you sign in again: "
+                    "Settings > Sign in to YouTube. Your clips upload after that."}
+        if limit_until > now:
+            return {"ok": False, "message": f"Uploads are paused until {_when(limit_until)} "
+                    "because of a YouTube limit. Your clips upload then. If you fixed the "
+                    "cause, press Try uploads now."}
+        if self._engine is not None:
+            self._engine.uploader.wake()
+            return {"ok": True, "message": "Uploading now. Follow it in Your Shorts."}
+        if is_running(paths.uploader_lock()):
+            return {"ok": True, "message": "Shortlark is already uploading in another window "
+                    "or the tray app. It uploads these clips within a minute."}
+        self._background("upload", lambda: self._upload_here(cfg))
+        return {"ok": True, "message": "Uploading now. Follow it in Your Shorts."}
+
+    def _upload_here(self, cfg: Config) -> str:
+        """Upload every due clip in this window (the clipper is off), then stop."""
+        from stream_clipper.engine import youtube_client_factory
+        from stream_clipper.notify import Notifier
+        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.uploader import UploadWorker
+
+        uploads = UploadQueue(paths.queue_db())
+        try:
+            worker = UploadWorker(uploads, youtube_client_factory(cfg), cfg.youtube,
+                                  Notifier(cfg.general.notifications), cfg.token_path())
+            result = worker.run_once()
+        finally:
+            uploads.close()
+        return {"idle": "Uploads finished.", "paused": "Uploads are paused; see Your Shorts.",
+                "busy": "Another Shortlark app is uploading these clips."}[result]
 
     def sign_in(self) -> dict[str, Any]:
         def work() -> str:
