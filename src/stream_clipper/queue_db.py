@@ -205,7 +205,8 @@ class UploadQueue:
             return cur.rowcount
 
     def retry(self, job_id: int | None = None) -> int:
-        """Move failed job(s) (or one specific job) back to pending, now, attempts reset."""
+        """Move failed job(s) (or one specific waiting job) back to pending, now, attempts
+        reset. Never touches a clip that is uploading or uploaded."""
         with self._lock:
             if job_id is None:
                 cur = self._db.execute(
@@ -214,7 +215,8 @@ class UploadQueue:
             else:
                 cur = self._db.execute(
                     "UPDATE uploads SET status=?, attempts=0, next_attempt_at=0, updated_at=?"
-                    " WHERE id=? AND status!=?", (PENDING, time.time(), job_id, DONE))
+                    " WHERE id=? AND status IN (?,?)",
+                    (PENDING, time.time(), job_id, PENDING, FAILED))
             self._db.commit()
             return cur.rowcount
 

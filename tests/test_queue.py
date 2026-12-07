@@ -99,3 +99,11 @@ def test_two_apps_never_claim_the_same_clip():
     assert mine.claim_next(now=0) is None
     mine._db = real
     assert mine.get(jid).status == UPLOADING
+
+
+def test_retrying_one_clip_leaves_an_upload_in_progress_alone():
+    qu = q()
+    jid = qu.add("a.mp4", "T")
+    qu.claim_next(now=0)                      # uploading right now
+    assert qu.retry(jid) == 0
+    assert qu.get(jid).status == UPLOADING
