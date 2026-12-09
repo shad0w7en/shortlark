@@ -95,7 +95,8 @@ async function render() {
   try {
     const content = await pages[name]();
     if (name !== current) return;           // user moved on while this loaded
-    page.replaceChildren(...[].concat(content).filter((part) => part != null && part !== false));
+    // Pages may return nested lists (e.g. one element per Short); draw every element.
+    page.replaceChildren(...[].concat(content).flat(Infinity).filter((part) => part != null && part !== false));
   } catch (err) {
     page.replaceChildren(h("div", { class: "card" }, h("h2", {}, "Something went wrong"),
       h("p", { class: "muted" }, String(err && err.message || err)),

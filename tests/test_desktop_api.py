@@ -294,6 +294,14 @@ def test_nothing_in_the_window_adds_text_to_descriptions_or_schedules_by_itself(
     assert "Approve & upload" in ui
 
 
+def test_pages_draw_nested_lists_of_elements():
+    """1.6.0 bug: Review returns one element per Short inside a list; without flattening,
+    the page showed "[object HTMLElement]" text instead of the Shorts."""
+    ui = (Path(paths.__file__).parent / "data" / "ui" / "app.js").read_text(encoding="utf-8")
+    render = ui[ui.index("async function render()"):ui.index("async function updateBadge")]
+    assert ".flat(Infinity)" in render
+
+
 # ------------------------------------------------------------------ clipper
 class FakeEngine:
     def __init__(self, replay_dir: Path):

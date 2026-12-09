@@ -5,6 +5,12 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-10
+
+### Fixed
+- The **Review** page showed rows of "[object HTMLElement]" instead of your Shorts.
+  It now shows each Short with its title, description and Approve & upload button.
+
 ## [1.6.0] - 2026-12-10
 
 ### Changed
