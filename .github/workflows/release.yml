@@ -125,7 +125,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --hidden-import winotify
           packaging/entry.py
 
@@ -139,7 +138,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --collect-all pystray
           --collect-all PIL
           --hidden-import winotify
@@ -156,7 +154,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --hidden-import winotify
           --hidden-import pystray._win32
           packaging/entry_tray.py

@@ -5,6 +5,45 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-10
+
+### Changed
+- **You approve every Short before it goes to YouTube.** A new Short now waits on the
+  **Review** page. Watch it, check or edit the title, description and tags, and choose who
+  can see it: scheduled to go public at a time (a time is suggested), unlisted, private or
+  public. Nothing is uploaded until you press **Approve & upload**, and the upload uses
+  exactly what you approved. Clips that an earlier version had queued also wait for review.
+- **AI titles are written from the clip's sound**, while the Short waits for review. The
+  sound goes to shortlark.in, which uses Google's Gemini and keeps neither the sound nor
+  the text. Turn it off in Settings. Free, up to 10 Shorts per channel a day.
+- **Less access to your channel.** Shortlark now asks Google only to upload videos and to
+  see your channel's name. It never edits or deletes videos you already have. Sign in once
+  more after updating; the old, wider sign-in is withdrawn when you do.
+- A scheduled Short is uploaded as private with its publish time in one step, so it goes
+  public at that time by itself.
+
+### Added
+- **Disconnect and delete my data** (Settings > YouTube, or `shortlark delete-my-data`):
+  signs out, asks Google to withdraw Shortlark's access, deletes the sign-in from this PC,
+  removes uploaded Shorts and their YouTube IDs from Shortlark's list, and asks shortlark.in
+  to delete your channel's name and usage counts. Nothing on YouTube is changed.
+- `shortlark queue review`, `queue approve ID` and `queue discard ID` for the command line.
+- Uploaded, failed and discarded Shorts are forgotten 30 days after they finish (the clip
+  files stay). The channel name saved with the sign-in is checked again, or forgotten,
+  after 30 days.
+
+### Removed
+- The scheduler for Shorts already on YouTube (it changed their titles, descriptions and
+  visibility), the daily automatic run and its Windows task, the **Needs review** page for
+  it, and `schedule-shorts` / `shorts` commands. Updating removes the old daily task and the
+  scheduler's saved data.
+- Caption downloads and yt-dlp. Shortlark no longer reads anything from YouTube pages.
+- The line about Shortlark that was added to the end of scheduled Shorts' descriptions.
+- Settings for the old scheduler and own AI keys (`shorts_cutoff_date`, `shorts_max_videos`,
+  `shorts_transcript_sources`, `shorts_max_attempts`, `shorts_caption_wait_hours`,
+  `ai_provider`, `ai_model`, `ai_api_key`, `ai_min_interval_seconds`). Old config files
+  still load; these are ignored.
+
 ## [1.5.1] - 2026-12-07
 
 ### Added
