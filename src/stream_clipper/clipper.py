@@ -1,4 +1,4 @@
-"""Replay file + OBS snapshot -> finished Short (+ queued upload)."""
+"""Replay file + OBS snapshot -> finished Short, waiting in Review for the user's approval."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from stream_clipper.ffmpeg import (
 from stream_clipper.layout import LayoutPlan, plan_layout
 from stream_clipper.log import get_logger
 from stream_clipper.obs import ObsSnapshot
-from stream_clipper.queue_db import UploadQueue
+from stream_clipper.queue_db import DRAFT_NONE, DRAFT_WAITING, UploadQueue
 from stream_clipper.titles import build_metadata
 
 log = get_logger("clipper")
@@ -127,10 +127,12 @@ class Clipper:
         if do_upload and self.queue is not None:
             meta = build_metadata(cfg.youtube, when, snapshot.scene if snapshot else None,
                                   self._next_number(when))
+            draft = DRAFT_WAITING if cfg.youtube.ai_titles else DRAFT_NONE
             result.job_id = self.queue.add(dst, meta.title, meta.description, meta.tags,
-                                           cfg.youtube.privacy)
+                                           cfg.youtube.privacy, draft_status=draft)
             result.title = meta.title
-            log.info("Queued upload #%d: %s", result.job_id, meta.title)
+            log.info("Short #%d is ready for review (nothing is uploaded until you approve "
+                     "it): %s", result.job_id, meta.title)
 
         if cfg.clip.delete_source_after_clip:
             try:

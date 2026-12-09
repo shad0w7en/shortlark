@@ -1,7 +1,7 @@
 """Everything the Shortlark window can show or do, as plain data.
 
 pywebview exposes one `DesktopApi` object to the page as `window.pywebview.api`. Each public
-method returns JSON-friendly dicts. Slow work (sign-in, scheduler runs, setup check) runs
+method returns JSON-friendly dicts. Slow work (sign-in, AI drafts, setup check) runs
 in a background thread; the page polls `task()` so the window never freezes. No method
 returns secrets: the page only learns whether a key or file is saved.
 """
@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from stream_clipper import __version__, app_actions, automation, paths, ytdlp_update
+from stream_clipper import __version__, app_actions, paths, review
 from stream_clipper.config import Config, ConfigError, load_config
 from stream_clipper.log import get_logger
 
@@ -31,7 +31,7 @@ LOG_FILE = "stream-clipper.log"
 LOG_LINE = re.compile(
     r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d),\d+ (\w+)\s+([\w.]+): (.*)$"
 )
-TECH_PREFIX = re.compile(r"^(?:(?:video|step|source|attempt|event)=\S+(?: \([^)]*\))?\s*)+")
+TECH_PREFIX = re.compile(r"^(?:(?:video|job|step|source|attempt|event)=\S+(?: \([^)]*\))?\s*)+")
 STUDIO = "https://studio.youtube.com/video/{}/edit"
 CREDITS = {  # the maker's pages, shown under the app name
     "instagram": "https://www.instagram.com/shadow7en/",
@@ -39,41 +39,10 @@ CREDITS = {  # the maker's pages, shown under the app name
 }
 
 
-# ----------------------------------------------------------------- plain-English bits
-def review_reason(error: str) -> tuple[str, str]:
-    """(headline, what to do) for a Short in manual review."""
-    text = error or ""
-    if "No captions" in text:
-        return ("No captions 48 hours after upload",
-                "YouTube made no captions, so there is nothing to write a title from. The "
-                "clip may have no speech. Add a title in YouTube Studio and skip it, or retry "
-                "if it has speech.")
-    if "No transcript returned" in text:
-        return ("No captions found",
-                "Neither YouTube nor yt-dlp had captions for this Short, so there is nothing "
-                "to write a title from. It may have no speech. Add a title in YouTube Studio "
-                "and skip it, or retry later.")
-    if "attempts used" in text:
-        return ("All automatic attempts used",
-                "It failed several times in a row. Nothing was changed on YouTube. "
-                "Retry usually works; if it keeps failing, check the details.")
-    if "manual retry failed" in text:
-        return ("Your retry did not work either",
-                "Nothing was changed on YouTube. Check the details, fix the cause if you "
-                "can, then retry or skip it.")
-    if "not confirmed" in text.lower() or "did not report" in text.lower():
-        return ("YouTube did not confirm the schedule",
-                "Check the video in YouTube Studio. If it is scheduled, skip it here; "
-                "if not, retry.")
-    return ("YouTube or the AI refused this Short",
-            "This kind of error does not fix itself. Read the details, set the title in "
-            "YouTube Studio and skip it, or retry after fixing the cause.")
-
-
 ISO_TIME = re.compile(
     r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)(?: [A-Za-z_]+/[A-Za-z_]+)?"
 )
-PLAIN_WORDS = {"videos.update to private, publish at": "Asking YouTube to schedule it for"}
+PLAIN_WORDS: dict[str, str] = {}
 
 
 def friendly_log_message(message: str) -> str:
@@ -85,8 +54,8 @@ def friendly_log_message(message: str) -> str:
 
 
 def _is_detail(level: str, logger: str) -> bool:
-    """The queue's own bookkeeping lines repeat what the scheduler already said."""
-    return level == "INFO" and logger.endswith("shorts_queue")
+    """Bookkeeping lines that repeat what another line already said."""
+    return level == "INFO" and logger.endswith("legacy")
 
 
 def parse_log_lines(lines: list[str]) -> list[dict[str, str]]:
@@ -109,8 +78,8 @@ def parse_log_lines(lines: list[str]) -> list[dict[str, str]]:
 
 
 def _log_area(logger: str) -> str:
-    if "shorts" in logger or "automation" in logger:
-        return "scheduler"
+    if "review" in logger or "ai_titles" in logger:
+        return "review"
     if any(word in logger for word in ("clipper", "upload", "engine", "watcher", "obs",
                                        "queue", "youtube", "ffmpeg")):
         return "clips"
@@ -132,13 +101,11 @@ class DesktopApi:
 
     def __init__(self, config_path: str | None = None, clock: Callable[[], float] = time.time,
                  opener: Callable[[str], Any] = webbrowser.open,
-                 schtasks: Callable[..., Any] | None = None,
-                 fetch: Callable[[str], bytes] = ytdlp_update.fetch_url) -> None:
+                 file_opener: Callable[[Path], Any] = app_actions.open_path) -> None:
         self._config_path = config_path
-        self._fetch = fetch
         self._clock = clock
         self._opener = opener
-        self._schtasks = schtasks
+        self._file_opener = file_opener
         self._tasks: dict[str, dict[str, Any]] = {}
         self._task_lock = threading.Lock()
         self._engine: Any = None
@@ -153,14 +120,11 @@ class DesktopApi:
     def _cfg(self) -> Config:
         return load_config(self._config_path)
 
-    def _queue(self):
-        from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+    @staticmethod
+    def _uploads():
+        from stream_clipper.queue_db import UploadQueue
 
-        return ShortsSchedulerQueue(paths.shorts_scheduler_db())
-
-    def _automation(self, name: str, *args: Any) -> Any:
-        function = getattr(automation, name)
-        return function(*args, runner=self._schtasks) if self._schtasks else function(*args)
+        return UploadQueue(paths.queue_db())
 
     def _background(self, name: str, work: Callable[[], str]) -> dict[str, Any]:
         """Run `work` in a thread unless a task with that name is already running."""
@@ -206,9 +170,10 @@ class DesktopApi:
         1.4 (the user's own Google project) doesn't count: shortlark.in only accepts
         tokens issued to Shortlark's client, so those users sign in once more."""
         from stream_clipper.shortlark_service import client_id_of
+        from stream_clipper.youtube import has_retired_scope
 
         client, token = cfg.client_secret_path(), cfg.token_path()
-        if not (client.is_file() and token.is_file()):
+        if not (client.is_file() and token.is_file()) or has_retired_scope(token):
             return False
         expected = client_id_of(client)
         return not expected or client_id_of(token) == expected
@@ -244,6 +209,8 @@ class DesktopApi:
                 self._opener("https://github.com/shad0w7en/shortlark#readme")
             elif what in CREDITS:
                 self._opener(CREDITS[what])
+            elif what == "google_permissions":
+                self._opener(app_actions.GOOGLE_PERMISSIONS_URL)
             else:
                 return {"ok": False, "message": "Nothing to open."}
         except (ConfigError, OSError) as exc:
@@ -254,33 +221,26 @@ class DesktopApi:
     def dashboard(self) -> dict[str, Any]:
         now = self._clock()
         upcoming = self.upcoming()["scheduled"]
-        with self._queue() as store:
-            counts = store.counts()
-            events = store.events(None, limit=1)
-        enabled = bool(self._automation("is_enabled"))
-        run_time = self._automation("start_time") if enabled else None
-        review = counts.get("manual_review", 0)
-        waiting = sum(counts.get(s, 0) for s in ("queued", "ready", "retry", "waiting"))
-        if review:
-            plural = "1 Short needs" if review == 1 else f"{review} Shorts need"
-            headline = f"{plural} your review."
+        with self._uploads() as uploads:
+            counts = uploads.counts()
+        to_review = counts["review"]
+        if to_review:
+            plural_text = "1 Short is" if to_review == 1 else f"{to_review} Shorts are"
+            headline = f"{plural_text} waiting for your review."
         elif upcoming:
             headline = f"All good. The next Short goes public {upcoming[0]['when']}."
         else:
-            headline = "All good. Nothing is scheduled yet."
+            headline = "All good. Nothing is waiting for you."
         return {
             "headline": headline,
-            "automation": {"enabled": enabled, "time": run_time or "09:00"},
             "watching": self._watching(),
             "youtube": self._sign_in_status(now),
-            "review": review,
-            "today": self._today(now, waiting, review, len(upcoming)),
+            "review": to_review,
+            "today": self._today(now, to_review, len(upcoming)),
             "upcoming": upcoming[:5],
-            "recent": self.activity(limit=8),
-            "last_activity": _when(events[0]["occurred_at"]) if events else "",
         }
 
-    def _today(self, now: float, unlisted: int, review: int, scheduled: int) -> dict[str, Any]:
+    def _today(self, now: float, to_review: int, scheduled: int) -> dict[str, Any]:
         """Today's numbers. Uploads left is this app's own count: YouTube doesn't tell apps
         how much quota is left, and it also counts other apps on the same project."""
         from stream_clipper.queue_db import UploadQueue
@@ -303,22 +263,7 @@ class DesktopApi:
         return {"uploads_left": left, "uploads_limit": DEFAULT_DAILY_UPLOAD_CALLS,
                 "resets": _when(next_pacific_midnight(now)),
                 "waiting_upload": upload_counts["pending"] + upload_counts["uploading"],
-                "unlisted": unlisted, "review": review, "scheduled": scheduled}
-
-    def _scheduling_now(self, uploads: Any) -> dict[str, str] | None:
-        """What a running scheduler (in this window or the daily task) is doing."""
-        from stream_clipper.run_lock import is_running
-
-        if not is_running(paths.shorts_scheduler_lock()):
-            return None
-        with self._queue() as store:
-            events = store.events(None, limit=1)
-        if not events:
-            return {"text": "Scheduling: checking YouTube for new Shorts", "level": "busy"}
-        video_id, step = events[0]["video_id"], SCHEDULING_STEPS.get(
-            events[0]["event"], "working on it")
-        title = uploads.title_for(video_id) or video_id
-        return {"text": f"Scheduling “{title}”: {step}", "level": "busy"}
+                "review": to_review, "scheduled": scheduled}
 
     def _watching(self) -> dict[str, Any]:
         """Short status for the Clipper tile; the folder is separate so it never overflows."""
@@ -329,8 +274,8 @@ class DesktopApi:
 
     def clips(self, limit: int = 8) -> dict[str, Any]:
         """What the clipper is doing right now, and where each recent Short has got to:
-        made -> uploaded -> title written -> scheduled. Read from the databases, so it also
-        shows what the tray app is doing."""
+        made -> reviewed -> uploaded. Read from the database, so it also shows what the tray
+        app is doing."""
         from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
         from stream_clipper.run_lock import is_running
         from stream_clipper.uploader import (
@@ -349,17 +294,9 @@ class DesktopApi:
             auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
             limit_reason = uploads.get_state(KEY_LIMIT_REASON)
-            scheduling = self._scheduling_now(uploads)
             waiting = uploads.counts()["pending"]
         finally:
             uploads.close()
-        scheduled: dict[str, dict[str, Any]] = {}
-        if any(job.video_id for job in jobs):
-            with self._queue() as store:
-                for job in jobs:
-                    found = store.get_job(job.video_id) if job.video_id else None
-                    if found:
-                        scheduled[job.video_id] = found
 
         live: list[dict[str, str]] = []
         if making and now - float(making.get("since", 0)) < MAKING_STALE_SECONDS:
@@ -370,8 +307,6 @@ class DesktopApi:
             if job.status == "uploading" and progress and progress.get("job_id") == job.id:
                 percent = int(progress.get("percent", 0))
                 live.append({"text": f"Uploading “{job.title}”: {percent}%", "level": "busy"})
-        if scheduling:
-            live.append(scheduling)
         paused = ""
         if auth_paused:
             paused = "Waiting: sign in to YouTube again (Settings)"
@@ -393,12 +328,15 @@ class DesktopApi:
 
         items = []
         for job in jobs:
-            found = scheduled.get(job.video_id or "")
-            step, level = _clip_step(job, found, percent, now, paused)
-            items.append({"title": (found or {}).get("title") or job.title,
+            if job.status == "review" and job.draft_status == "writing":
+                live.append({"text": f"Writing an AI title for {Path(job.clip_path).name}",
+                             "level": "busy"})
+            step, level = _clip_step(job, percent, now, paused)
+            items.append({"title": job.title,
                           "when": _when(job.created_at), "step": step, "level": level,
                           "video_id": job.video_id or "", "job_id": job.id,
-                          "can_upload": job.status in ("pending", "failed")})
+                          "can_upload": job.status in ("pending", "failed"),
+                          "can_review": job.status == "review"})
         busy = any(n["level"] == "busy" for n in live) or \
             any(i["level"] == "busy" for i in items)
         return {"busy": busy, "now": live, "items": items}
@@ -422,115 +360,114 @@ class DesktopApi:
             text += f" until {_when(float(expires))}"
         return {"ok": True, "text": text, "channel": meta.get("channel_title", "")}
 
-    # ---- Shorts lists
-    def upcoming(self) -> dict[str, Any]:
-        now = self._clock()
-        with self._queue() as store:
-            scheduled = store.jobs(limit=10_000, status="scheduled")
-            ready = store.jobs(limit=10_000, status="ready")
-            waiting = [j for s in ("queued", "retry", "waiting")
-                       for j in store.jobs(limit=10_000, status=s)]
-
-        def item(job: dict[str, Any]) -> dict[str, Any]:
-            return {"video_id": job["video_id"],
-                    "title": job["title"] or job["video_title"] or job["video_id"],
-                    "publish_at": job["publish_at"] or "", "when": _when(job["publish_at"]),
-                    "status": job["status"]}
-
-        future = [j for j in scheduled if j["publish_at"] and datetime.fromisoformat(
-            j["publish_at"].replace("Z", "+00:00")).timestamp() > now]
-        future.sort(key=lambda j: j["publish_at"])
-        return {"scheduled": [item(j) for j in future],
-                "ready": [item(j) for j in ready],
-                "waiting": len(waiting)}
-
+    # ---- review: nothing goes to YouTube until the user approves that Short
     def review(self) -> dict[str, Any]:
-        with self._queue() as store:
-            jobs = store.jobs(limit=10_000, status="manual_review")
-        items = []
-        for job in jobs:
-            headline, advice = review_reason(job["last_error"] or "")
-            items.append({
-                "video_id": job["video_id"],
-                "title": job["video_title"] or job["video_id"],
-                "uploaded": _when(job["published_at"]),
-                "headline": headline, "advice": advice,
-                "details": job["last_error"] or "",
-                "attempts": job["retry_attempts"],
-            })
-        return {"items": items}
+        cfg = self._safe_cfg()
+        with self._uploads() as uploads:
+            items = review.review_items(uploads, cfg, self._clock())
+        for item in items:
+            item["made"] = _when(item["made"])
+        return {"items": items, "ai_titles": cfg.youtube.ai_titles,
+                "signed_in": self._signed_in(cfg)}
 
-    def activity(self, limit: int = 8) -> list[dict[str, str]]:
-        """What the scheduler did lately, newest first, as plain sentences. Internal steps
-        (lookups, previews, requests) are left out; runs of discoveries are grouped."""
-        with self._queue() as store:
-            events = store.events(None, limit=400)
-            titles = {job["video_id"]: job["title"] or job["video_title"] or job["video_id"]
-                      for job in store.jobs(limit=100_000)}
-        result: list[dict[str, str]] = []
-        found = 0
-        for event in reversed(events):            # newest first
-            kind, details = event["event"], event["details"] or ""
-            title = titles.get(event["video_id"], event["video_id"])
-            text, level = "", "info"
-            if kind == "discovered":
-                found += 1
-                continue
-            if found:
-                result.append(_activity(event, f"Found {plural(found, 'new unlisted Short')}"))
-                found = 0
-            if kind == "scheduled":
-                publish = re.search(r"\d{4}-\d\d-\d\dT[\d:]+Z", details)
-                text = f"Scheduled “{title}” to go public " + \
-                    (_when(publish.group(0)) if publish else "soon")
-                level = "good"
-            elif kind == "manual_review":
-                text, level = f"Needs review: {review_reason(details)[0]}", "bad"
-            elif kind == "metadata_ready":
-                text = f"Wrote a title: “{title}”"
-            elif kind.endswith("retry_scheduled") or kind == "schedule_failed":
-                reason = details.split(";")[0].strip().rstrip(".")
-                text, level = f"Will try again later: {reason}", "warn"
-            if text:
-                result.append(_activity(event, text, level))
-            if len(result) >= limit:
-                return result
-        if found:
-            result.append(_activity(events[0], f"Found {plural(found, 'new unlisted Short')}"))
-        return result[:limit]
-
-    def retry(self, video_ids: list[str] | None = None) -> dict[str, Any]:
-        """Retry the given Shorts, or every waiting and failed one if none are given."""
-        with self._queue() as store:
-            queued = store.request_manual_retry(video_ids or None)
-        if not queued:
-            return {"ok": False, "message": "Nothing to retry."}
-        return {"ok": True, "count": len(queued),
-                "message": f"{len(queued)} Short{'s' if len(queued) != 1 else ''} will be "
-                           "retried after any new Shorts. Press Run now, or the daily run "
-                           "picks them up."}
-
-    def skip(self, video_id: str) -> dict[str, Any]:
-        with self._queue() as store:
-            done = store.skip(video_id)
-        return {"ok": done, "message": "It will be left alone." if done else
-                "It is not in the queue or is already scheduled."}
-
-    # ---- scheduler and automation
-    def run_scheduler(self, apply: bool) -> dict[str, Any]:
-        cfg = self._cfg()
-        return self._background("scheduler",
-                                lambda: app_actions.run_shorts_scheduler(cfg, bool(apply)))
-
-    def set_automation(self, enabled: bool, run_time: str = "09:00") -> dict[str, Any]:
+    def approve(self, job_id: int, values: dict[str, Any]) -> dict[str, Any]:
+        """Approve one Short with exactly these values. It uploads after this."""
+        cfg = self._safe_cfg()
         try:
-            if enabled:
-                self._automation("enable", run_time)
-            else:
-                self._automation("disable")
-        except automation.AutomationError as exc:
+            with self._uploads() as uploads:
+                message = review.approve(
+                    uploads, int(job_id), cfg, self._clock(),
+                    title=values.get("title", ""), description=values.get("description", ""),
+                    tags=values.get("tags", ""), visibility=values.get("visibility", ""),
+                    publish_at=values.get("publish_at", ""))
+        except review.ReviewError as exc:
+            return {"ok": False, "message": str(exc)}
+        if not cfg.youtube.enabled:
+            return {"ok": True, "message": message + " Uploading is turned off in Settings, "
+                    "so it waits until you turn it on."}
+        if self._engine is not None:
+            self._engine.uploader.wake()
+        else:
+            self.upload_now(None)
+        return {"ok": True, "message": message}
+
+    def discard(self, job_id: int) -> dict[str, Any]:
+        with self._uploads() as uploads:
+            done = uploads.discard(int(job_id))
+        if done:
+            log.info("step=discard job=%s Discarded by the user; nothing was uploaded.", job_id)
+        return {"ok": done, "message": "Discarded. Nothing was uploaded; the clip file is "
+                "still in your clips folder." if done else "It isn't waiting for review."}
+
+    def redraft(self, job_id: int) -> dict[str, Any]:
+        """Ask the AI for a new title and description for this Short."""
+        cfg = self._safe_cfg()
+        if not self._signed_in(cfg):
+            return {"ok": False, "message": "Sign in to YouTube first: AI titles need it."}
+        if self._engine is not None:
+            ok = self._engine.drafts.request(int(job_id))
+            return {"ok": ok, "message": "Writing a new AI title…" if ok else
+                    "It isn't waiting for review."}
+
+        def work() -> str:
+            from stream_clipper.engine import draft_writer
+            from stream_clipper.ffmpeg import find_ffmpeg
+
+            ffmpeg = find_ffmpeg(cfg.paths.ffmpeg)
+            if ffmpeg is None:
+                raise OSError("FFmpeg was not found. Run Check setup in Settings.")
+            with self._uploads() as uploads:
+                job = uploads.get(int(job_id))
+                if job is None:
+                    return "It isn't waiting for review."
+                writer = draft_writer(cfg, uploads, ffmpeg, None)
+                status = writer.write_one(job.id, job.clip_path)
+                job = uploads.get(job.id)
+            if status == "ready":
+                return "New AI title written. Check it before approving."
+            return (job.draft_error if job else "") or "It isn't waiting for review."
+        started = self._background("draft", work)
+        if not started["started"]:
+            return started | {"ok": False}
+        return started | {"ok": True, "message": "Writing a new AI title…"}
+
+    def open_clip(self, job_id: int) -> dict[str, Any]:
+        """Play the clip in the PC's video player, to watch it before approving."""
+        with self._uploads() as uploads:
+            job = uploads.get(int(job_id))
+        if job is None or not Path(job.clip_path).is_file():
+            return {"ok": False, "message": "The clip file isn't there any more."}
+        try:
+            self._file_opener(Path(job.clip_path))
+        except OSError as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True}
+
+    def upcoming(self) -> dict[str, Any]:
+        """Approved Shorts with a publish time that hasn't come yet, soonest first."""
+        now = self._clock()
+        with self._uploads() as uploads:
+            jobs = [j for s in ("pending", "uploading", "done") for j in uploads.list(s)]
+        future = []
+        for job in jobs:
+            if not job.publish_at:
+                continue
+            moment = datetime.fromisoformat(job.publish_at.replace("Z", "+00:00"))
+            if moment.timestamp() > now:
+                future.append((job.publish_at, job))
+        future.sort(key=lambda pair: pair[0])
+        return {"scheduled": [{
+            "job_id": job.id, "video_id": job.video_id or "", "title": job.title,
+            "publish_at": publish_at, "when": _when(publish_at),
+            "status": "Uploaded, scheduled" if job.status == "done" else "Waiting to upload",
+        } for publish_at, job in future]}
+
+    # ---- delete my data
+    def delete_my_data(self) -> dict[str, Any]:
+        cfg = self._safe_cfg()
+        if self._engine is not None:
+            self.toggle_watching()            # stop uploading with a sign-in being removed
+        return self._background("delete_data", lambda: app_actions.delete_my_data(cfg))
 
     # ---- logs
     def logs(self, show: str = "everything", limit: int = 200) -> dict[str, Any]:
@@ -543,7 +480,7 @@ class DesktopApi:
         entries = parse_log_lines(lines)
         if show == "problems":
             entries = [e for e in entries if e["level"] in ("WARNING", "ERROR", "CRITICAL")]
-        elif show in ("scheduler", "clips"):
+        elif show in ("review", "clips"):
             entries = [e for e in entries if e["area"] == show]
         entries.reverse()
         return {"entries": entries[:limit]}
@@ -561,19 +498,13 @@ class DesktopApi:
         except ConfigError as exc:
             cfg, problem = Config(), str(exc)
         form = asdict(app_actions.form_from_config(cfg))
-        for private in ("password", "ai_api_key", "ai_provider", "ai_model"):
-            form.pop(private, None)
-        enabled = bool(self._automation("is_enabled"))
+        form.pop("password", None)
         return {
             "form": form, "problem": problem,
             "obs_password_saved": bool(cfg.obs.password),
             "google_ready": cfg.client_secret_path().is_file(),
             "signed_in": self._signed_in(cfg),
-            "automation": {"enabled": enabled,
-                           "time": (self._automation("start_time") if enabled else None)
-                           or "09:00"},
             "theme": self._prefs().get("theme", "system"),
-            "ytdlp": ytdlp_update.status(),
         }
 
     def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:
@@ -584,6 +515,7 @@ class DesktopApi:
         for key, value in values.items():
             if key in known:
                 setattr(form, key, float(value) if key == "split" else value)
+        form.ai_titles = app_actions._truthy(form.ai_titles)
         try:
             cfg = app_actions.config_from_form(self._safe_cfg(), form)
             write_env(app_actions.settings_env_updates(cfg, form))
@@ -712,22 +644,6 @@ class DesktopApi:
         cfg = self._cfg()
         return self._background("doctor", lambda: app_actions.doctor_report(cfg))
 
-    # ---- yt-dlp, which downloads captions; updated without a new Shortlark release
-    def update_ytdlp(self) -> dict[str, Any]:
-        def work() -> str:
-            found = ytdlp_update.check(self._fetch)
-            if not found.newer:
-                return f"You already have the newest yt-dlp ({found.current})."
-            version = ytdlp_update.install(self._fetch, found)
-            return (f"Updated yt-dlp to {version}. It is used from the next daily run, "
-                    "or after you restart Shortlark.")
-        return self._background("ytdlp", work)
-
-    def use_built_in_ytdlp(self) -> dict[str, Any]:
-        ytdlp_update.use_built_in()
-        return {"ok": True, "message": "Shortlark will use its built-in yt-dlp from the "
-                                       "next run."}
-
     # ---- clipper (watch OBS replays)
     def toggle_watching(self) -> dict[str, Any]:
         if self._engine is None and self._starting is not None and not self._starting.is_set():
@@ -777,11 +693,6 @@ class DesktopApi:
 
 
 MAKING_STALE_SECONDS = 3600   # a "making" note older than this was left by a crash
-SCHEDULING_STEPS = {           # latest scheduler event -> what it is doing now
-    "processing_started": "getting captions", "transcript_lookup": "getting captions",
-    "transcript_saved": "writing the title", "metadata_ready": "setting the time on YouTube",
-    "schedule_requested": "setting the time on YouTube",
-}
 
 
 def _json_state(value: str | None) -> dict[str, Any] | None:
@@ -797,10 +708,16 @@ def _short_error(error: str | None) -> str:
     return text if len(text) <= 120 else text[:117] + "…"
 
 
-def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
-               now: float, paused: str = "") -> tuple[str, str]:
+def _clip_step(job: Any, percent: int | None, now: float,
+               paused: str = "") -> tuple[str, str]:
     """(where this Short has got to, level) in plain words. `paused` says why every
     waiting upload is on hold."""
+    if job.status == "review":
+        if job.draft_status in ("waiting", "writing"):
+            return "Writing an AI title · then it waits for your review", "busy"
+        return "Waiting for your review · nothing is uploaded until you approve it", "warn"
+    if job.status == "discarded":
+        return "Discarded by you · not uploaded", "info"
     if job.status == "uploading":
         return (f"Uploading {percent}%" if percent is not None else "Uploading…"), "busy"
     if job.status == "failed":
@@ -811,27 +728,11 @@ def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
         if job.last_error and job.next_attempt_at > now:
             return (f"Will try uploading again {_when(job.next_attempt_at)}: "
                     f"{_short_error(job.last_error)}"), "warn"
-        return "Waiting to upload", "info"
-    privacy = job.final_privacy or job.privacy
-    status = (scheduled or {}).get("status")
-    if status == "scheduled":
-        return f"Scheduled · goes public {_when(scheduled['publish_at'])}", "good"
-    if status == "ready":
-        return "Title written · waiting for a time", "info"
-    if status == "manual_review":
-        return f"Needs review: {review_reason(scheduled.get('last_error') or '')[0]}", "bad"
-    if status == "skipped":
-        return "Skipped by you", "info"
-    if privacy != "unlisted":
-        return f"Uploaded ({privacy})", "good"
-    return "Uploaded (unlisted) · title and time come with the next scheduling run", "info"
+        return "Approved · waiting to upload", "info"
+    if job.publish_at:
+        return f"Uploaded · goes public {_when(job.publish_at)}", "good"
+    return f"Uploaded ({job.final_privacy or job.privacy})", "good"
 
 
 def plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
-
-
-def _activity(event: dict[str, Any], text: str, level: str = "info") -> dict[str, str]:
-    moment = datetime.fromtimestamp(event["occurred_at"])
-    return {"time": f"{moment:%d %b %H:%M}", "text": text, "level": level,
-            "video": event["video_id"]}

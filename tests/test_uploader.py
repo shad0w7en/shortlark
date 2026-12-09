@@ -51,7 +51,7 @@ def setup(tmp_path: Path, script: list, **cfg_kw):
     clip = tmp_path / "Short.mp4"
     clip.write_bytes(b"x" * 100)
     q = UploadQueue(paths.queue_db())
-    jid = q.add(clip, "My clip", "d", ["t"], "private")
+    jid = q.add(clip, "My clip", "d", ["t"], "private", status="pending")
     fake = FakeYT(script)
     clock = Clock()
     token = tmp_path / "token.json"
@@ -125,7 +125,7 @@ def test_upload_limit_pauses_everything_and_resumes(tmp_path):
     w, q, jid, _f, clock, _clip, _t = setup(
         tmp_path, [http_error(400, "uploadLimitExceeded"), UploadResult("v", "private")],
         limit_pause_hours=6)
-    q.add(tmp_path / "Short.mp4", "second")
+    q.add(tmp_path / "Short.mp4", "second", status="pending")
     assert w.process_one() == "retry"
     assert float(q.get_state(KEY_LIMIT_UNTIL)) == clock.t + 6 * 3600
     assert q.get(jid).attempts == 0 and q.get(jid).status == PENDING
@@ -259,7 +259,7 @@ def test_a_clip_left_uploading_by_a_crash_is_uploaded_on_the_next_start(tmp_path
 def test_run_once_uploads_every_due_clip_then_stops(tmp_path):
     w, q, jid, _fake, _c, clip, _t = setup(
         tmp_path, [UploadResult("v1", "private"), UploadResult("v2", "private")])
-    second = q.add(clip, "Second", "d", [], "private")
+    second = q.add(clip, "Second", "d", [], "private", status="pending")
     assert w.run_once() == "idle"
     assert q.get(jid).status == DONE and q.get(second).status == DONE
 
@@ -291,3 +291,18 @@ def test_worker_thread_waits_for_the_other_app_then_takes_over(tmp_path):
     finally:
         w.stop()
     assert q.get(jid).status == DONE
+
+
+def test_a_scheduled_short_is_uploaded_private_with_its_publish_time(tmp_path):
+    clip = tmp_path / "S.mp4"
+    clip.write_bytes(b"x")
+    q = UploadQueue(paths.queue_db())
+    jid = q.add(clip, "Template", "d", [], "unlisted")
+    q.approve(jid, "Approved title", "Approved text", ["a"], "private", "2026-12-24T13:00:00Z")
+    fake = FakeYT([UploadResult("vid", "private")])
+    w = UploadWorker(q, lambda: fake, YouTubeConfig(), Notifier(False), tmp_path / "t.json",
+                     Clock())
+    assert w.process_one() == "done"
+    [call] = fake.calls
+    assert call["title"] == "Approved title" and call["privacy"] == "private"
+    assert call["publish_at"] == "2026-12-24T13:00:00Z"

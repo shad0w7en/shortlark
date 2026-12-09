@@ -130,8 +130,60 @@ def test_load_credentials_without_token(tmp_path):
     assert ei.value.kind == AUTH and "shortlark youtube-login" in str(ei.value)
 
 
-def test_youtube_edit_scope_is_requested():
-    assert "https://www.googleapis.com/auth/youtube.force-ssl" in yt.SCOPES
+def test_only_upload_and_read_only_access_is_requested():
+    assert yt.SCOPES == ["https://www.googleapis.com/auth/youtube.upload",
+                         "https://www.googleapis.com/auth/youtube.readonly"]
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    for gone in ("auto_transcript", "update_video", "uploaded_videos"):
+        assert not hasattr(client, gone)
+
+
+def test_a_sign_in_with_the_old_wider_access_must_be_replaced(tmp_path):
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"refresh_token": "1//r", "scopes": [
+        "https://www.googleapis.com/auth/youtube.upload",
+        "https://www.googleapis.com/auth/youtube.force-ssl"]}))
+    assert yt.has_retired_scope(token)
+    with pytest.raises(yt.YouTubeError) as caught:
+        yt.load_credentials(token)
+    assert caught.value.kind == "AUTH" and "Sign in to YouTube once more" in str(caught.value)
+    token.write_text(json.dumps({"scopes": "https://www.googleapis.com/auth/youtube.upload"}))
+    assert not yt.has_retired_scope(token)
+
+
+def test_revoking_sends_the_refresh_token_to_google(tmp_path):
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"token": "ya29.a", "refresh_token": "1//r"}))
+    sent = []
+    assert yt.revoke_saved_token(token, lambda url, body: sent.append((url, body)) or 200)
+    assert sent == [("https://oauth2.googleapis.com/revoke", b"token=1%2F%2Fr")]
+    assert not yt.revoke_saved_token(token, lambda url, body: 400)
+
+    def offline(url, body):
+        raise OSError("no network")
+
+    assert not yt.revoke_saved_token(token, offline)
+    assert not yt.revoke_saved_token(tmp_path / "missing.json", offline)
+
+
+def test_the_saved_channel_name_is_rechecked_or_forgotten_after_30_days(tmp_path):
+    token = tmp_path / "token.json"
+    meta = {"channel_id": "UC1", "channel_title": "Old name", "channel_checked_at": 0.0}
+    token.write_text(json.dumps({"refresh_token": "r", "_stream_clipper": meta}))
+    day = 86400
+
+    yt.forget_stale_channel(token, 29 * day, lambda: {"id": "UC1", "title": "New"})
+    assert yt.token_meta(token)["channel_title"] == "Old name"      # still fresh
+    yt.forget_stale_channel(token, 31 * day, lambda: {"id": "UC1", "title": "New name"})
+    assert yt.token_meta(token)["channel_title"] == "New name"
+    assert yt.token_meta(token)["channel_checked_at"] == 31 * day
+
+    def broken():
+        raise yt.YouTubeError(yt.AUTH, "x", "signed out")
+
+    yt.forget_stale_channel(token, 62 * day, broken)
+    assert "channel_title" not in yt.token_meta(token)
+    assert json.loads(token.read_text())["refresh_token"] == "r"
 
 
 def test_quota_tracking_separates_oauth_clients(monkeypatch, tmp_path):
@@ -184,6 +236,30 @@ def test_upload_reports_progress_after_each_chunk(tmp_path):
     result = client.upload(clip, "t", "d", [], "unlisted", progress=seen.append)
 
     assert result.video_id == "vid1" and seen == [0.5, 1.0]
+
+
+def test_a_scheduled_upload_is_private_with_its_publish_time(tmp_path):
+    clip = tmp_path / "Short.mp4"
+    clip.write_bytes(b"x")
+    bodies = []
+
+    class Request:
+        def next_chunk(self, num_retries=0):
+            return None, {"id": "vid1", "status": {"privacyStatus": "private"}}
+
+    videos = SimpleNamespace(insert=lambda **kw: bodies.append(kw["body"]) or Request())
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    client._yt = SimpleNamespace(videos=lambda: videos)
+
+    client.upload(clip, "t", "d", ["a"], "unlisted", publish_at="2026-12-24T13:00:00Z")
+    client.upload(clip, "t", "d", [], "unlisted")
+
+    assert bodies[0]["status"]["privacyStatus"] == "private"
+    assert bodies[0]["status"]["publishAt"] == "2026-12-24T13:00:00Z"
+    assert bodies[0]["snippet"] == {"title": "t", "description": "d", "tags": ["a"],
+                                    "categoryId": "20"}
+    assert bodies[1]["status"] == {"privacyStatus": "unlisted",
+                                   "selfDeclaredMadeForKids": False}
 
 
 def test_daily_upload_quota_sent_as_rate_limit_is_a_daily_limit():

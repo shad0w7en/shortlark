@@ -95,10 +95,15 @@ header.page p { margin-top: 4px; color: var(--muted); }
 pre.output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px;
   overflow: auto; font: 12px/1.5 Consolas, "Cascadia Mono", monospace; background: var(--bg);
   border-radius: 8px; padding: 12px; }
-.review-item { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
-.thumb { width: 54px; height: 96px; flex: none; border-radius: 8px; background: var(--thumb);
-  object-fit: cover; }
-.review-item .info { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.review-item { display: flex; flex-direction: column; gap: 12px; }
+.review-item textarea { resize: vertical; }
+.warn { color: var(--warn-text); }
+.value.warn { font-weight: 600; }
+h3 { margin: 8px 0 0; font-size: 14px; font-weight: 650; }
+a.button { display: inline-block; font-weight: 600; padding: 10px 16px; border-radius: 8px;
+  border: 1px solid var(--field); }
+a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.danger { color: var(--bad); border-color: var(--bad); }
 
 /* controls */
 button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px; cursor: pointer;
@@ -113,11 +118,13 @@ button.link:hover, button.link:focus-visible { color: var(--accent-strong); text
 button.chip { border-radius: 18px; padding: 7px 14px; font-weight: 500; }
 button.chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 button:disabled { opacity: .55; cursor: default; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px; }
 label.field { display: flex; flex-direction: column; gap: 6px; }
 label.field > span { font-weight: 500; }
-input[type=text], input[type=password], input[type=number], input[type=time], input[type=date], select {
+input[type=text], input[type=password], input[type=number], input[type=time], input[type=date],
+input[type=datetime-local], textarea, select {
   font: inherit; padding: 9px 10px; border: 1px solid var(--field); border-radius: 8px;
   background: var(--panel); color: var(--text); min-width: 0; }
 label.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px;

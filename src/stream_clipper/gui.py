@@ -1,8 +1,9 @@
 """System tray app for non-technical users (pip install "stream-clipper[gui]").
 
-A small icon next to the clock with: Start/Stop, Open clips folder, Check setup (doctor),
-Upload queue, Retry failed uploads, Log in to YouTube, Edit settings, Open log, Quit.
-Toasts tell you when a Short is ready. The icon turns green while watching.
+A small icon next to the clock with: Start/Stop, Review Shorts (opens the Shortlark window),
+Open clips folder, Check setup (doctor), Upload queue, Retry failed uploads, Log in to
+YouTube, Edit settings, Open log, Quit. Toasts tell you when a Short is ready for review;
+nothing uploads until you approve it. The icon turns green while watching.
 """
 
 from __future__ import annotations
@@ -101,6 +102,7 @@ class TrayApp:
             Menu.SEPARATOR,
             Item(lambda _i: "Stop watching" if self.engine else "Start watching",
                  self.toggle, default=True),
+            Item("Review Shorts (open Shortlark)", self.open_window),
             Item("Open clips folder", self.open_clips),
             Menu.SEPARATOR,
             Item("Check setup (doctor)", self.doctor),
@@ -170,6 +172,20 @@ class TrayApp:
             return
         self.engine = eng
         self._set_status(f"Watching {eng.replay_dir}", True)
+
+    def open_window(self, *_a: object) -> None:
+        """Open the Shortlark window, where Shorts are reviewed and approved."""
+        import subprocess
+
+        if getattr(sys, "frozen", False):
+            command = [str(Path(sys.executable).with_name("Shortlark.exe"))]
+        else:
+            command = [sys.executable, "-c",
+                       "from stream_clipper.gui import gui_main; gui_main()"]
+        try:
+            subprocess.Popen(command)
+        except OSError as exc:
+            self.show_text("Could not open Shortlark", str(exc))
 
     def open_clips(self, *_a: object) -> None:
         if self.engine:
@@ -290,17 +306,17 @@ class DashboardApp:
         self.ffmpeg = tk.StringVar()
         self.aspect = tk.StringVar(value="9:16")
         self.split = tk.DoubleVar(value=60)
-        self.shorts_cutoff = tk.StringVar()
-        self.shorts_max_videos = tk.StringVar()
         self.shorts_window_enabled = tk.BooleanVar(value=True)
         self.shorts_window_start = tk.StringVar()
         self.shorts_window_end = tk.StringVar()
         self.shorts_gap_hours = tk.StringVar()
-        self.ai_provider = tk.StringVar()
-        self.ai_model = tk.StringVar()
-        self.ai_api_key = tk.StringVar()  # kept blank: 1.5 has no AI key setting
-        self.scheduler_status = tk.StringVar(value="Ready to preview.")
-        self._scheduler_running = False
+        self.ai_titles = tk.BooleanVar(value=True)
+        self.review_status = tk.StringVar(value="")
+        self.r_title = tk.StringVar()
+        self.r_tags = tk.StringVar()
+        self.r_visibility = tk.StringVar(value="schedule")
+        self.r_publish_at = tk.StringVar()
+        self._review_ids: list[int] = []
         self._build()
         self._load_settings()
         self._pump()
@@ -311,9 +327,9 @@ class DashboardApp:
         tabs = ttk.Notebook(self.root)
         tabs.pack(fill="both", expand=True)
         outer = ttk.Frame(tabs, padding=16)
-        scheduler = ttk.Frame(tabs, padding=16)
+        review_tab = ttk.Frame(tabs, padding=16)
         tabs.add(outer, text="Clipper")
-        tabs.add(scheduler, text="Schedule Shorts")
+        tabs.add(review_tab, text="Review Shorts")
         header = ttk.Frame(outer)
         header.pack(fill="x")
         ttk.Label(header, text="Shortlark", font=("Segoe UI", 20, "bold")).pack(
@@ -412,93 +428,177 @@ class DashboardApp:
         ttk.Label(outer, text=f"Settings and private login files are kept in {paths.app_dir()}",
                   wraplength=740).pack(anchor="w", pady=(10, 0))
         self._draw_preview()
-        self._build_scheduler_tab(scheduler)
+        self._build_review_tab(review_tab)
 
-    def _build_scheduler_tab(self, parent) -> None:
-        from tkinter import scrolledtext
+    def _build_review_tab(self, parent) -> None:
+        """Nothing goes to YouTube until the user approves a Short here (or in the new
+        window), with exactly the values shown."""
+        tk, ttk = self.tk, self.ttk
+        ttk.Label(parent, text="Review Shorts", font=("Segoe UI", 18, "bold")).pack(anchor="w")
+        ttk.Label(parent, text=("Check each Short before it goes to YouTube. Nothing is "
+                                "uploaded until you press Approve and upload."),
+                  wraplength=820).pack(anchor="w", pady=(4, 10))
+        prefs = ttk.LabelFrame(parent, text="Suggestions", padding=8)
+        prefs.pack(fill="x", pady=(0, 10))
+        ttk.Checkbutton(prefs, text=("Suggest AI titles (sends the clip's sound to shortlark.in, "
+                                     "which uses Google's Gemini and doesn't keep it)"),
+                        variable=self.ai_titles).grid(row=0, column=0, columnspan=6, sticky="w")
+        ttk.Checkbutton(prefs, text="Suggest publish times only between (India time)",
+                        variable=self.shorts_window_enabled).grid(row=1, column=0, sticky="w")
+        ttk.Entry(prefs, textvariable=self.shorts_window_start, width=7).grid(row=1, column=1)
+        ttk.Label(prefs, text="and").grid(row=1, column=2, padx=4)
+        ttk.Entry(prefs, textvariable=self.shorts_window_end, width=7).grid(row=1, column=3)
+        ttk.Label(prefs, text="hours apart").grid(row=1, column=4, padx=(10, 4))
+        ttk.Entry(prefs, textvariable=self.shorts_gap_hours, width=5).grid(row=1, column=5)
+        ttk.Button(prefs, text="Save", command=self.save_settings).grid(row=1, column=6,
+                                                                        padx=(10, 0))
+        body = ttk.Frame(parent)
+        body.pack(fill="both", expand=True)
+        self.review_list = tk.Listbox(body, width=34, exportselection=False)
+        self.review_list.pack(side="left", fill="y")
+        self.review_list.bind("<<ListboxSelect>>", lambda _e: self._show_review_item())
+        form = ttk.Frame(body, padding=(12, 0, 0, 0))
+        form.pack(side="left", fill="both", expand=True)
+        form.columnconfigure(1, weight=1)
+        ttk.Label(form, text="Title").grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Entry(form, textvariable=self.r_title).grid(row=0, column=1, sticky="ew", pady=4)
+        ttk.Label(form, text="Description").grid(row=1, column=0, sticky="nw", pady=4)
+        self.r_description = tk.Text(form, height=8, wrap="word")
+        self.r_description.grid(row=1, column=1, sticky="ew", pady=4)
+        ttk.Label(form, text="Tags (comma separated)").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Entry(form, textvariable=self.r_tags).grid(row=2, column=1, sticky="ew", pady=4)
+        ttk.Label(form, text="Who can see it").grid(row=3, column=0, sticky="w", pady=4)
+        ttk.Combobox(form, textvariable=self.r_visibility, state="readonly",
+                     values=("schedule", "unlisted", "private", "public")).grid(
+            row=3, column=1, sticky="w", pady=4)
+        ttk.Label(form, text="Goes public at (YYYY-MM-DD HH:MM)").grid(
+            row=4, column=0, sticky="w", pady=4)
+        ttk.Entry(form, textvariable=self.r_publish_at, width=20).grid(
+            row=4, column=1, sticky="w", pady=4)
+        self.r_info = ttk.Label(form, text="", wraplength=520)
+        self.r_info.grid(row=5, column=0, columnspan=2, sticky="w", pady=4)
+        buttons = ttk.Frame(form)
+        buttons.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Button(buttons, text="Watch clip", command=self._watch_review_item).pack(
+            side="left", padx=(0, 8))
+        ttk.Button(buttons, text="Discard", command=self._discard_review_item).pack(
+            side="left", padx=8)
+        ttk.Button(buttons, text="Approve and upload", command=self._approve_review_item).pack(
+            side="right")
+        ttk.Label(parent, textvariable=self.review_status, wraplength=820).pack(
+            anchor="w", pady=(8, 0))
+        self._refresh_review()
 
-        ttk = self.ttk
-        ttk.Label(parent, text="YouTube Shorts scheduler",
-                  font=("Segoe UI", 18, "bold")).pack(anchor="w")
-        ttk.Label(
-            parent,
-            text=("Preview is safe and makes no YouTube changes. Apply updates eligible unlisted "
-                  "Shorts with AI-generated titles/descriptions, then schedules them as private. "
-                  "New Shorts are processed before retries; retries continue when no new jobs "
-                  "are due."),
-            wraplength=820,
-        ).pack(anchor="w", pady=(4, 12))
+    def _review_items(self) -> list[dict]:
+        import time
 
-        settings = ttk.LabelFrame(parent, text="Schedule settings", padding=12)
-        settings.pack(fill="x")
-        settings.columnconfigure(1, weight=1)
+        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.review import review_items
 
-        def entry_row(row: int, label: str, variable, show: str | None = None) -> None:
-            ttk.Label(settings, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10),
-                                                pady=5)
-            ttk.Entry(settings, textvariable=variable, show=show).grid(
-                row=row, column=1, sticky="ew", pady=5
-            )
+        try:
+            cfg = self._cfg()
+        except ConfigError:
+            cfg = Config()
+        with UploadQueue(paths.queue_db()) as uploads:
+            return review_items(uploads, cfg, time.time())
 
-        entry_row(0, "Only videos uploaded after (YYYY-MM-DD)", self.shorts_cutoff)
-        ttk.Label(
-            settings,
-            text=("Shortlark writes the AI titles and descriptions for you, free, up to 10 "
-                  "Shorts per channel a day. It sends each Short's captions to shortlark.in, "
-                  "which uses Google's Gemini and doesn't keep them."),
-            wraplength=760,
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 8))
+    def _refresh_review(self) -> None:
+        try:
+            self._items = self._review_items()
+        except (OSError, sqlite3.Error) as exc:
+            self.review_status.set(f"Could not read the Shorts to review: {exc}")
+            return
+        self.review_list.delete(0, "end")
+        for item in self._items:
+            self.review_list.insert("end", f"#{item['job_id']}  {item['title']}")
+        if not self._items:
+            self.review_status.set("Nothing to review.")
+            for var in (self.r_title, self.r_tags, self.r_publish_at):
+                var.set("")
+            self.r_description.delete("1.0", "end")
+            self.r_info.configure(text="")
+        else:
+            self.review_list.selection_set(0)
+            self._show_review_item()
 
-        ttk.Checkbutton(
-            settings, text="Use a daily publishing window",
-            variable=self.shorts_window_enabled,
-        ).grid(row=6, column=0, columnspan=2, sticky="w", pady=4)
-        ttk.Label(settings, text="Window start (Asia/Kolkata)").grid(
-            row=7, column=0, sticky="w", padx=(0, 10), pady=5
-        )
-        ttk.Entry(settings, textvariable=self.shorts_window_start, width=12).grid(
-            row=7, column=1, sticky="w", pady=5
-        )
-        ttk.Label(settings, text="Window end (Asia/Kolkata)").grid(
-            row=8, column=0, sticky="w", padx=(0, 10), pady=5
-        )
-        ttk.Entry(settings, textvariable=self.shorts_window_end, width=12).grid(
-            row=8, column=1, sticky="w", pady=5
-        )
-        ttk.Label(settings, text="Hours between scheduled Shorts").grid(
-            row=9, column=0, sticky="w", padx=(0, 10), pady=5
-        )
-        ttk.Entry(settings, textvariable=self.shorts_gap_hours, width=12).grid(
-            row=9, column=1, sticky="w", pady=5
-        )
-        ttk.Label(settings, text="Most Shorts per run (0 = all of them)").grid(
-            row=10, column=0, sticky="w", padx=(0, 10), pady=5
-        )
-        ttk.Entry(settings, textvariable=self.shorts_max_videos, width=12).grid(
-            row=10, column=1, sticky="w", pady=5
-        )
+    def _selected_item(self) -> dict | None:
+        chosen = self.review_list.curselection()
+        return self._items[chosen[0]] if chosen and chosen[0] < len(self._items) else None
 
-        actions = ttk.Frame(parent)
-        actions.pack(fill="x", pady=(10, 6))
-        ttk.Button(actions, text="Save scheduler settings",
-                   command=self.save_settings).pack(side="left", padx=(0, 8))
-        ttk.Button(actions, text="Sign in to YouTube",
-                   command=self.youtube_login).pack(side="left", padx=8)
-        ttk.Button(actions, text="View job history",
-                   command=self.show_shorts_history).pack(side="left", padx=8)
-        self.preview_schedule_button = ttk.Button(
-            actions, text="Preview", command=lambda: self.run_shorts_scheduler(apply=False)
-        )
-        self.preview_schedule_button.pack(side="right", padx=(8, 0))
-        self.apply_schedule_button = ttk.Button(
-            actions, text="Apply schedule", command=lambda: self.run_shorts_scheduler(apply=True)
-        )
-        self.apply_schedule_button.pack(side="right")
-        ttk.Label(parent, textvariable=self.scheduler_status).pack(anchor="w", pady=(0, 6))
-        self.scheduler_output = scrolledtext.ScrolledText(
-            parent, wrap="word", height=16, font=("Consolas", 10), state="disabled",
-        )
-        self.scheduler_output.pack(fill="both", expand=True)
+    def _show_review_item(self) -> None:
+        from datetime import datetime
+
+        item = self._selected_item()
+        if item is None:
+            return
+        self.r_title.set(item["title"])
+        self.r_description.delete("1.0", "end")
+        self.r_description.insert("1.0", item["description"])
+        self.r_tags.set(item["tags"])
+        self.r_visibility.set("schedule")
+        suggested = datetime.fromisoformat(item["suggested_publish_at"].replace("Z", "+00:00"))
+        try:
+            suggested = suggested.astimezone(self._cfg().tz)
+        except ConfigError:
+            suggested = suggested.astimezone()
+        self.r_publish_at.set(suggested.strftime("%Y-%m-%d %H:%M"))
+        draft = {"ready": "Written by AI from the clip's sound. Check it.",
+                 "failed": f"No AI title: {item['draft_error']}",
+                 "writing": "The AI is still writing a title.",
+                 "waiting": "The AI is still writing a title."}.get(item["draft"], "")
+        self.r_info.configure(text=f"{item['file_name']} · {item['settings_line']}. {draft}")
+
+    def _watch_review_item(self) -> None:
+        item = self._selected_item()
+        if item is None:
+            return
+        try:
+            open_path(Path(item["clip"]))
+        except OSError as exc:
+            self._show_error("Could not play the clip", str(exc))
+
+    def _discard_review_item(self) -> None:
+        from tkinter import messagebox
+
+        from stream_clipper.queue_db import UploadQueue
+
+        item = self._selected_item()
+        if item is None or not messagebox.askyesno(
+                "Discard this Short?", "It won't be uploaded. The clip file is kept.",
+                parent=self.root):
+            return
+        with UploadQueue(paths.queue_db()) as uploads:
+            uploads.discard(item["job_id"])
+        self.review_status.set("Discarded. Nothing was uploaded.")
+        self._refresh_review()
+
+    def _approve_review_item(self) -> None:
+        import time
+
+        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.review import ReviewError, approve
+
+        item = self._selected_item()
+        if item is None:
+            return
+        try:
+            cfg = self._cfg()
+            with UploadQueue(paths.queue_db()) as uploads:
+                message = approve(
+                    uploads, item["job_id"], cfg, time.time(), title=self.r_title.get(),
+                    description=self.r_description.get("1.0", "end").strip(),
+                    tags=self.r_tags.get(), visibility=self.r_visibility.get(),
+                    publish_at=self.r_publish_at.get())
+        except (ReviewError, ConfigError) as exc:
+            self._show_error("Not approved yet", str(exc))
+            return
+        if self.engine is not None:
+            self.engine.uploader.wake()
+            message += " Uploading now."
+        else:
+            message += " It uploads when you start watching (or from the tray app)."
+        self.review_status.set(message)
+        self._refresh_review()
 
     def _load_settings(self) -> None:
         try:
@@ -508,9 +608,8 @@ class DashboardApp:
             cfg = Config()
         form = app_actions.form_from_config(cfg)
         for name in ("host", "port", "facecam", "replay_dir", "ffmpeg", "aspect", "split",
-                     "shorts_cutoff", "shorts_max_videos", "shorts_window_enabled",
-                     "shorts_window_start", "shorts_window_end", "shorts_gap_hours",
-                     "ai_provider", "ai_model"):
+                     "shorts_window_enabled", "shorts_window_start", "shorts_window_end",
+                     "shorts_gap_hours", "ai_titles"):
             getattr(self, name).set(getattr(form, name))
 
     def _draw_preview(self) -> None:
@@ -540,14 +639,11 @@ class DashboardApp:
             host=self.host.get(), port=self.port.get(), password=self.password.get(),
             facecam=self.facecam.get(), replay_dir=self.replay_dir.get(),
             ffmpeg=self.ffmpeg.get(), aspect=self.aspect.get(), split=self.split.get(),
-            shorts_cutoff=self.shorts_cutoff.get(),
-            shorts_max_videos=self.shorts_max_videos.get(),
             shorts_window_enabled=self.shorts_window_enabled.get(),
             shorts_window_start=self.shorts_window_start.get(),
             shorts_window_end=self.shorts_window_end.get(),
             shorts_gap_hours=self.shorts_gap_hours.get(),
-            ai_provider=self.ai_provider.get(), ai_model=self.ai_model.get(),
-            ai_api_key=self.ai_api_key.get(),
+            ai_titles=self.ai_titles.get(),
         )
 
     def save_settings(self, show_message: bool = True) -> Config | None:
@@ -566,68 +662,6 @@ class DashboardApp:
         except (ConfigError, OSError) as exc:
             self._show_error("Could not save settings", str(exc))
             return None
-
-    def run_shorts_scheduler(self, apply: bool) -> None:
-        from tkinter import messagebox
-
-        if self._scheduler_running:
-            return
-        if apply and not messagebox.askyesno(
-            "Apply YouTube schedule",
-            "This will update titles and descriptions, set eligible videos to private, and "
-            "schedule them for publication. Continue?",
-            icon="warning",
-            parent=self.root,
-        ):
-            return
-        cfg = self.save_settings(show_message=False)
-        if cfg is None:
-            return
-        self._scheduler_running = True
-        self.preview_schedule_button.configure(state="disabled")
-        self.apply_schedule_button.configure(state="disabled")
-        self.scheduler_status.set("Running scheduler…")
-        self.scheduler_output.configure(state="normal")
-        self.scheduler_output.delete("1.0", "end")
-        self.scheduler_output.insert("end", "Connecting to YouTube and checking eligible Shorts…\n")
-        self.scheduler_output.configure(state="disabled")
-
-        def work() -> None:
-            result = app_actions.run_shorts_scheduler(cfg, apply)
-            self._ui.put(lambda text=result: self._finish_shorts_scheduler(text))
-
-        self._background(work)
-
-    def show_shorts_history(self) -> None:
-        from tkinter import simpledialog
-
-        video_id = simpledialog.askstring(
-            "Shorts scheduler history",
-            "Video ID to inspect (leave blank to list all jobs):",
-            parent=self.root,
-        )
-        if video_id is None:
-            return
-        video_id = video_id.strip() or None
-
-        def work() -> None:
-            text = app_actions.shorts_history_text(video_id)
-            title = "Shorts scheduler history"
-            if video_id:
-                title += f" - {video_id}"
-            self._ui.put(lambda: self._show_text(title, text))
-
-        self._background(work)
-
-    def _finish_shorts_scheduler(self, output: str) -> None:
-        self._scheduler_running = False
-        self.preview_schedule_button.configure(state="normal")
-        self.apply_schedule_button.configure(state="normal")
-        self.scheduler_status.set("Finished. Review the output below.")
-        self.scheduler_output.configure(state="normal")
-        self.scheduler_output.delete("1.0", "end")
-        self.scheduler_output.insert("end", output + "\n")
-        self.scheduler_output.configure(state="disabled")
 
     def _browse_replay(self) -> None:
         from tkinter import filedialog
@@ -865,12 +899,15 @@ def gui_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--classic", action="store_true",
                         help="open the older, simpler dashboard instead")
     parser.add_argument("--run-shorts", action="store_true",
-                        help=argparse.SUPPRESS)  # the daily Windows task, no window
+                        help=argparse.SUPPRESS)  # the old daily task (1.3-1.5), no window
     args = parser.parse_args(argv)
     if args.run_shorts:
-        from stream_clipper.background import run_daily_shorts
+        # An old daily task started this. From 1.6 nothing is scheduled without the user's
+        # approval: remove the task and do nothing on YouTube.
+        from stream_clipper.legacy import clean_up
 
-        return run_daily_shorts()
+        clean_up()
+        return 0
     if args.smoke_test:
         import tkinter as tk
 

@@ -4,8 +4,10 @@
   into ``data/google_client.json`` by the release build from a GitHub secret, so it is not
   in the public source. Google treats a desktop app's client secret as not confidential;
   keeping it out of the repo only stops casual reuse of the shared quota.
-* AI titles come from https://shortlark.in, which holds the AI key. The app never has one.
+* AI drafts of titles come from https://shortlark.in, which holds the AI key. The app never
+  has one. It sends the clip's sound, never anything read from YouTube.
 * After each upload the app tells shortlark.in, so the owner can see usage per channel.
+* "Delete my data" asks shortlark.in to delete what it keeps about the channel at once.
 
 Every request to shortlark.in carries the user's short-lived YouTube access token, which the
 server checks with Google (it must be issued to Shortlark's client). Nothing else
@@ -130,3 +132,15 @@ def report_upload(token_provider: Callable[[], str]) -> None:
             log.debug("Upload report not counted (HTTP %s).", response.status)
     except Exception as exc:
         log.debug("Upload report not sent: %s", exc)
+
+
+def delete_channel_data(token: str) -> bool:
+    """Ask shortlark.in to delete the channel's name and usage counts now. Returns whether
+    it confirmed. Raises ServiceUnreachable when there is no answer."""
+    response = post("/api/v1/data/delete", token, {}, timeout=20)
+    if response.status == 200 and response.body.get("deleted") is True:
+        log.info("shortlark.in deleted the data it kept about this channel.")
+        return True
+    log.warning("shortlark.in did not confirm the deletion (HTTP %s): %s", response.status,
+                response.error_message)
+    return False

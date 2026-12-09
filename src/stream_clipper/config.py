@@ -11,7 +11,7 @@ import json
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
-from datetime import date, time
+from datetime import time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,7 +24,13 @@ ENV_PREFIX = "STREAMCLIPPER_"
 RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG"}
 # Settings from older versions that are now ignored, so existing setups keep loading.
 # 1.3.x: scheduling had its own Google client; now it uses the upload sign-in.
-RETIRED = {"youtube": {"scheduler_client_secret_file", "scheduler_token_file"}}
+# 1.6: the scheduler for existing videos, caption downloads and own AI keys are gone.
+RETIRED = {"youtube": {
+    "scheduler_client_secret_file", "scheduler_token_file",
+    "shorts_cutoff_date", "shorts_max_videos", "shorts_transcript_sources",
+    "shorts_max_attempts", "shorts_caption_wait_hours",
+    "ai_provider", "ai_model", "ai_api_key", "ai_min_interval_seconds",
+}}
 
 
 class ConfigError(Exception):
@@ -102,20 +108,11 @@ class YouTubeConfig:
     limit_pause_hours: float = 6.0
     client_secret_file: str = ""
     token_file: str = ""
-    shorts_cutoff_date: str = "2026-01-01"
-    shorts_max_videos: int = 0
     shorts_window_enabled: bool = True
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
     shorts_gap_hours: float = 2.0
-    shorts_transcript_sources: list[str] = field(
-        default_factory=lambda: ["yt-dlp", "youtube_api"])
-    shorts_max_attempts: int = 3
-    shorts_caption_wait_hours: float = 48.0
-    ai_provider: str = "gemini"
-    ai_model: str = "gemini-3.5-flash-lite"
-    ai_api_key: str = ""
-    ai_min_interval_seconds: float = 4.0
+    ai_titles: bool = True   # draft titles from the clip's sound via shortlark.in
 
 
 @dataclass
@@ -376,29 +373,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.max_attempts must be at least 1")
     if y.limit_pause_hours <= 0:
         p.append("youtube.limit_pause_hours must be more than 0")
-    if y.shorts_max_videos < 0:
-        p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
     if y.shorts_gap_hours <= 0:
         p.append("youtube.shorts_gap_hours must be more than 0")
-    sources = y.shorts_transcript_sources
-    if (not sources or len(set(sources)) != len(sources)
-            or not set(sources) <= {"yt-dlp", "youtube_api"}):
-        p.append("youtube.shorts_transcript_sources must list yt-dlp and/or youtube_api "
-                 "once each, in the order to try them")
-    if y.shorts_max_attempts < 1:
-        p.append("youtube.shorts_max_attempts must be at least 1")
-    if y.shorts_caption_wait_hours <= 0:
-        p.append("youtube.shorts_caption_wait_hours must be more than 0")
-    if y.ai_min_interval_seconds < 0:
-        p.append("youtube.ai_min_interval_seconds must be 0 or more")
-    if y.ai_provider not in {"gemini", "claude", "gpt"}:
-        p.append("youtube.ai_provider must be gemini, claude or gpt")
-    if not y.ai_model.strip():
-        p.append("youtube.ai_model must not be empty")
-    try:
-        date.fromisoformat(y.shorts_cutoff_date)
-    except ValueError:
-        p.append("youtube.shorts_cutoff_date must be an ISO date (YYYY-MM-DD)")
     try:
         start = time.fromisoformat(y.shorts_window_start)
         end = time.fromisoformat(y.shorts_window_end)

@@ -2,137 +2,212 @@
 
 from __future__ import annotations
 
+import json
 import os
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 from stream_clipper import paths
-from stream_clipper.desktop_api import DesktopApi, parse_log_lines, review_reason
-from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+from stream_clipper.desktop_api import DesktopApi, parse_log_lines
+from stream_clipper.queue_db import DISCARDED, PENDING, REVIEW, UploadQueue
 
 NOW = datetime(2026, 12, 6, 4, 0, tzinfo=UTC).timestamp()
 
 
-def no_task(args, **kwargs):
-    return subprocess.CompletedProcess(args, 1, "", "not found")
-
-
-def make_api(opened=None) -> DesktopApi:
+def make_api(opened=None, played=None) -> DesktopApi:
     return DesktopApi(clock=lambda: NOW, opener=(opened.append if opened is not None else print),
-                      schtasks=no_task)
+                      file_opener=(played.append if played is not None else print))
 
 
-def short(video_id: str, published: str = "2026-12-04T10:00:00Z") -> dict:
-    return {"id": video_id, "snippet": {"publishedAt": published, "title": f"clip {video_id}"}}
+def add(q: UploadQueue, *args, **kwargs) -> int:
+    """An approved clip, waiting to upload."""
+    return q.add(*args, status=PENDING, **kwargs)
 
 
-def fill_queue() -> None:
-    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as q:
-        q.discover([short("sched1"), short("sched2"), short("old"), short("rev"), short("new")],
-                   now=NOW - 600)
-        q.mark_ready("sched1", "Title one", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
-        q.mark_scheduled("sched1", "2026-12-08T04:30:00Z", now=NOW - 400)
-        q.mark_ready("sched2", "Title two", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
-        q.mark_scheduled("sched2", "2026-12-07T04:30:00Z", now=NOW - 300)
-        q.mark_ready("old", "Old one", "Desc #a #b #c", "yt-dlp", "hi", now=NOW - 500)
-        q.mark_scheduled("old", "2026-12-01T04:30:00Z", now=NOW - 300)   # already public
-        q.mark_manual_review("rev", "No captions 48 hours after upload (yt-dlp=empty).",
-                             now=NOW - 200)
+def signed_in(monkeypatch) -> None:
+    monkeypatch.setattr(DesktopApi, "_signed_in", staticmethod(lambda cfg: True))
 
 
-def test_upcoming_lists_future_schedules_in_order_and_counts_the_rest():
-    fill_queue()
+def approved_with_times() -> None:
+    with UploadQueue(paths.queue_db()) as q:
+        for title, publish_at in (("Title one", "2026-12-08T04:30:00Z"),
+                                  ("Title two", "2026-12-07T04:30:00Z"),
+                                  ("Old one", "2026-12-01T04:30:00Z")):    # already public
+            jid = q.add(f"{title}.mp4", "template")
+            q.approve(jid, title, "Desc", [], "private", publish_at, NOW - 600)
+        q.add("new.mp4", "Waiting for review")
+
+
+def test_upcoming_lists_approved_future_times_in_order():
+    approved_with_times()
     data = make_api().upcoming()
 
-    assert [item["video_id"] for item in data["scheduled"]] == ["sched2", "sched1"]
-    assert data["scheduled"][0]["title"] == "Title two"
-    assert data["waiting"] == 1          # "new" still needs a transcript and title
+    assert [item["title"] for item in data["scheduled"]] == ["Title two", "Title one"]
+    assert data["scheduled"][0]["status"] == "Waiting to upload"
 
 
-def test_review_items_explain_what_happened_and_what_to_do():
-    fill_queue()
-    items = make_api().review()["items"]
-
-    assert len(items) == 1 and items[0]["video_id"] == "rev"
-    assert items[0]["headline"] == "No captions 48 hours after upload"
-    assert "YouTube Studio" in items[0]["advice"]
-    assert review_reason("Failed (3 of 3 attempts used)")[0] == "All automatic attempts used"
-    headline, advice = review_reason("No transcript returned by either source.")
-    assert headline == "No captions found" and "YouTube Studio" in advice
-
-
-def test_dashboard_summarises_queue_sign_in_and_automation():
-    fill_queue()
+def test_dashboard_counts_shorts_to_review():
+    approved_with_times()
     data = make_api().dashboard()
 
-    assert data["headline"] == "1 Short needs your review."
+    assert data["headline"] == "1 Short is waiting for your review."
+    assert data["review"] == 1
     assert data["today"]["scheduled"] == 2 and len(data["upcoming"]) == 2
-    assert data["automation"] == {"enabled": False, "time": "09:00"}
     assert data["youtube"] == {"ok": False, "text": "Not signed in"}
+    assert "automation" not in data
 
 
-def test_recent_activity_is_written_in_plain_sentences():
-    fill_queue()
-    activity = make_api().activity(limit=10)
-    texts = [entry["text"] for entry in activity]
+def test_review_lists_each_short_with_a_suggested_time_and_its_settings(tmp_path):
+    with UploadQueue(paths.queue_db()) as q:
+        q.add(tmp_path / "Short 1.mp4", "Valorant | 1", "Desc", ["shorts", "gaming"])
+        q.add(tmp_path / "Short 2.mp4", "Valorant | 2", draft_status="waiting")
+    items = make_api().review()["items"]
 
-    assert texts[0] == "Needs review: No captions 48 hours after upload"
-    assert any(text.startswith("Scheduled “Title two” to go public ") for text in texts)
-    assert texts[-1] == "Found 5 new unlisted Shorts"
-    assert not any("status=" in text or "retry_attempts" in text for text in texts)
-    assert activity[0]["level"] == "bad"
+    assert [i["title"] for i in items] == ["Valorant | 1", "Valorant | 2"]
+    assert items[0]["tags"] == "shorts, gaming" and items[0]["file_name"] == "Short 1.mp4"
+    assert items[1]["draft"] == "waiting"
+    first, second = (datetime.fromisoformat(i["suggested_publish_at"].replace("Z", "+00:00"))
+                     for i in items)
+    assert first.timestamp() > NOW and (second - first).total_seconds() == 2 * 3600
+    assert items[0]["settings_line"] == "Not made for kids · Gaming"
 
 
-def test_retry_and_skip_change_the_queue():
-    fill_queue()
+def test_approve_uploads_exactly_what_the_user_approved(monkeypatch):
+    signed_in(monkeypatch)
+    with UploadQueue(paths.queue_db()) as q:
+        jid = q.add("a.mp4", "Template title", "Template", ["shorts"])
+    api = make_api()
+    woken = []
+    from types import SimpleNamespace
+    api._engine = SimpleNamespace(uploader=SimpleNamespace(wake=lambda: woken.append(1)))
+
+    r = api.approve(jid, {"title": "My title", "description": "Mine #a", "tags": "x, y",
+                          "visibility": "schedule", "publish_at": "2026-12-07T14:30:00.000Z"})
+
+    assert r["ok"] is True and "goes public" in r["message"] and woken == [1]
+    with UploadQueue(paths.queue_db()) as q:
+        job = q.get(jid)
+    assert (job.status, job.title, job.description, job.tags, job.privacy, job.publish_at) == (
+        PENDING, "My title", "Mine #a", ["x", "y"], "private", "2026-12-07T14:30:00Z")
+    assert api.approve(jid, {"title": "Again", "visibility": "public"})["ok"] is False
+
+
+def test_approve_refuses_what_youtube_would_refuse(monkeypatch):
+    signed_in(monkeypatch)
+    with UploadQueue(paths.queue_db()) as q:
+        jid = q.add("a.mp4", "T")
+    api = make_api()
+    good = {"title": "Ok", "description": "", "tags": "", "visibility": "unlisted"}
+
+    for change, words in (({"title": "  "}, "Write a title"),
+                          ({"title": "x" * 101}, "YouTube allows 100"),
+                          ({"title": "a <b>"}, "< or >"),
+                          ({"description": "é" * 2501}, "too long"),
+                          ({"visibility": "everyone"}, "who can see"),
+                          ({"visibility": "schedule", "publish_at": ""}, "Choose when"),
+                          ({"visibility": "schedule", "publish_at": "2026-12-06T04:05:00Z"},
+                           "15 minutes")):
+        r = api.approve(jid, good | change)
+        assert r["ok"] is False and words.lower() in r["message"].lower(), change
+    with UploadQueue(paths.queue_db()) as q:
+        assert q.get(jid).status == REVIEW
+    assert api.approve(jid, good)["ok"] is True
+
+
+def test_discard_keeps_the_file_and_uploads_nothing(tmp_path):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    with UploadQueue(paths.queue_db()) as q:
+        jid = q.add(clip, "T")
     api = make_api()
 
-    assert api.retry(["rev"])["ok"] is True
-    assert api.review()["items"] == []
-    assert api.skip("new")["ok"] is True
-    assert api.retry(None)["count"] == 2  # "rev" again and the skipped "new"
+    assert api.discard(jid)["ok"] is True and clip.exists()
+    with UploadQueue(paths.queue_db()) as q:
+        assert q.get(jid).status == DISCARDED
+    assert api.discard(jid)["ok"] is False
+
+
+def test_the_clip_can_be_watched_before_approving(tmp_path):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    with UploadQueue(paths.queue_db()) as q:
+        jid = q.add(clip, "T")
+        gone = q.add(tmp_path / "gone.mp4", "T")
+    played: list[Path] = []
+    api = make_api(played=played)
+
+    assert api.open_clip(jid)["ok"] is True and played == [clip]
+    assert api.open_clip(gone)["ok"] is False
+
+
+def test_a_new_ai_draft_needs_a_sign_in_and_goes_to_the_running_writer(monkeypatch):
+    from types import SimpleNamespace
+
+    with UploadQueue(paths.queue_db()) as q:
+        jid = q.add("a.mp4", "T")
+    api = make_api()
+    assert api.redraft(jid)["ok"] is False                       # not signed in
+    signed_in(monkeypatch)
+    asked = []
+    api._engine = SimpleNamespace(drafts=SimpleNamespace(request=lambda j: asked.append(j) or True))
+    assert api.redraft(jid)["ok"] is True and asked == [jid]
+
+
+def test_delete_my_data_runs_in_the_background(monkeypatch):
+    from stream_clipper import app_actions
+
+    monkeypatch.setattr(app_actions, "delete_my_data", lambda cfg: "Deleted.")
+    api = make_api()
+    assert api.delete_my_data()["started"] is True
+    assert wait_for_task(api, "delete_data")["output"] == "Deleted."
+
+
+def test_a_sign_in_from_before_1_6_counts_as_signed_out(tmp_path, monkeypatch):
+    from stream_clipper.config import Config
+
+    cfg = Config()
+    client = tmp_path / "client.json"
+    client.write_text(json.dumps({"installed": {"client_id": "abc"}}), encoding="utf-8")
+    monkeypatch.setattr(Config, "client_secret_path", lambda self: client)
+    token = cfg.token_path()
+    token.parent.mkdir(parents=True, exist_ok=True)
+    token.write_text(json.dumps({"client_id": "abc", "scopes": [
+        "https://www.googleapis.com/auth/youtube.upload"]}), encoding="utf-8")
+    assert DesktopApi._signed_in(cfg) is True
+    token.write_text(json.dumps({"client_id": "abc", "scopes": [
+        "https://www.googleapis.com/auth/youtube.force-ssl"]}), encoding="utf-8")
+    assert DesktopApi._signed_in(cfg) is False
 
 
 def test_log_lines_are_parsed_friendly_and_filtered():
     raw = [
-        "2026-12-06 03:57:01,123 INFO    stream_clipper.shorts_scheduler: video=abc "
-        "step=transcript source=yt-dlp attempt=1/3 Requesting original-language captions.\n",
+        "2026-12-06 03:57:01,123 INFO    stream_clipper.ai_titles: video=abc "
+        "step=ai_draft Writing an AI title from the clip's sound.\n",
         "2026-12-06 03:57:02,000 WARNING stream_clipper.uploader: Upload paused.\n",
         "  second line of the warning\n",
     ]
     entries = parse_log_lines(raw)
 
-    assert entries[0]["message"] == "Requesting original-language captions."
-    assert entries[0]["video"] == "abc" and entries[0]["area"] == "scheduler"
+    assert entries[0]["message"] == "Writing an AI title from the clip's sound."
+    assert entries[0]["video"] == "abc" and entries[0]["area"] == "review"
     assert entries[1]["area"] == "clips" and "second line" in entries[1]["technical"]
 
     assert entries[0]["detail"] is False
 
 
-def test_plain_log_view_hides_queue_bookkeeping_and_reads_times_naturally():
-    raw = [
-        "2026-12-06 04:00:11,937 INFO    stream_clipper.shorts_queue: video=abc "
-        "event=processing_started status=queued; retry_attempts=0; empty_attempts=0; manual=0\n",
-        "2026-12-06 04:00:08,842 INFO    stream_clipper.shorts_scheduler: video=abc "
-        "step=schedule source=youtube_api attempt=1/3 videos.update to private, "
-        "publish at 2026-12-09T22:00:00+05:30.\n",
-        "2026-12-06 04:00:11,937 INFO    stream_clipper.shorts_scheduler: video=abc "
-        "step=schedule source=youtube_api attempt=1/3 "
-        "Scheduled for 2026-12-09T22:00:00+05:30 Asia/Kolkata.\n",
-    ]
-    queue, request, done = parse_log_lines(raw)
+def test_plain_log_view_reads_times_naturally():
+    raw = ["2026-12-06 04:00:11,937 INFO    stream_clipper.review: step=approve job=3 "
+           "Approved: goes public 2026-12-09T22:00:00+05:30.\n"]
+    (entry,) = parse_log_lines(raw)
 
-    assert queue["detail"] is True and request["detail"] is False
-    assert "2026-12-09T" not in request["message"] + done["message"]
-    assert request["message"].startswith("Asking YouTube to schedule it for Wed 9 Dec, ")
-    assert done["message"].startswith("Scheduled for Wed 9 Dec, ")
-    assert "Asia/Kolkata" not in done["message"]
+    assert entry["detail"] is False and entry["area"] == "review"
+    assert "2026-12-09T" not in entry["message"]
+    assert entry["message"] == "Approved: goes public Wed 9 Dec, 22:00."
 
 
 def test_problem_filter_reads_the_log_file():
     raw = [
-        "2026-12-06 03:57:01,123 INFO    stream_clipper.shorts_scheduler: ok\n",
+        "2026-12-06 03:57:01,123 INFO    stream_clipper.review: ok\n",
         "2026-12-06 03:57:02,000 WARNING stream_clipper.uploader: Upload paused.\n",
     ]
     paths.log_dir().joinpath("stream-clipper.log").write_text("".join(raw), encoding="utf-8")
@@ -141,16 +216,19 @@ def test_problem_filter_reads_the_log_file():
 
 
 def test_settings_never_return_secrets_and_save_validates(monkeypatch):
-    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_AI_API_KEY", "secret-value")
+    monkeypatch.setenv("STREAMCLIPPER_OBS_PASSWORD", "secret-value")
     api = make_api()
     data = api.settings()
 
-    assert "ai_key_saved" not in data and "ai_api_key" not in data["form"]
+    assert "password" not in data["form"] and data["obs_password_saved"] is True
     assert "secret-value" not in str(data)
+    assert "automation" not in data and "ytdlp" not in data
     assert api.save_settings({"port": "not a number"})["ok"] is False
-    result = api.save_settings({"port": "4470", "shorts_max_videos": "0"})
+    result = api.save_settings({"port": "4470", "ai_titles": False})
     assert result == {"ok": True, "message": "Settings saved."}
-    assert 'STREAMCLIPPER_OBS_PORT="4470"' in paths.env_file().read_text()
+    env = paths.env_file().read_text()
+    assert 'STREAMCLIPPER_OBS_PORT="4470"' in env
+    assert 'STREAMCLIPPER_YOUTUBE_AI_TITLES="false"' in env
 
 
 def test_only_youtube_studio_links_for_real_video_ids_are_opened():
@@ -180,40 +258,15 @@ def test_everything_the_window_needs_is_installed():
     assert gui_main(["--smoke-test"]) == 0
 
 
-def test_yt_dlp_can_be_updated_and_switched_back_from_the_window(monkeypatch):
-    import time as real_time
-
-    from stream_clipper import ytdlp_update
-    from test_ytdlp_update import FakePyPI, wheel
-
-    monkeypatch.setattr(ytdlp_update, "bundled_version", lambda: "2026.11.23")
-    api = DesktopApi(clock=lambda: NOW, schtasks=no_task,
-                     fetch=FakePyPI("2026.12.1", wheel("2026.12.1")))
-
-    def finish(name):
-        deadline = real_time.monotonic() + 5   # the work runs in a thread; no fake waits
-        while api.task(name)["running"] and real_time.monotonic() < deadline:
-            real_time.sleep(0.01)
-        return api.task(name)
-
-    assert api.update_ytdlp()["started"] is True
-    done = finish("ytdlp")
-    assert done["ok"] is True and "Updated yt-dlp to 2026.12.1" in done["output"]
-    assert api.settings()["ytdlp"] == {"version": "2026.12.1", "downloaded": True}
-
-    api.update_ytdlp()
-    assert "already have the newest" in finish("ytdlp")["output"]
-    assert api.use_built_in_ytdlp()["ok"] is True
-    assert api.settings()["ytdlp"] == {"version": "2026.11.23", "downloaded": False}
-
-
 def test_credit_links_open_the_makers_pages():
     opened: list[str] = []
     api = make_api(opened)
 
     assert api.open("instagram")["ok"] is True and api.open("youtube")["ok"] is True
+    assert api.open("google_permissions")["ok"] is True
     assert opened == ["https://www.instagram.com/shadow7en/",
-                      "https://www.youtube.com/@Shadow7eN"]
+                      "https://www.youtube.com/@Shadow7eN",
+                      "https://myaccount.google.com/connections"]
 
 
 def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
@@ -233,14 +286,12 @@ def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
     assert seen == ["Shadow7en.Shortlark"]
 
 
-def test_help_line_cannot_be_turned_off_from_the_window():
-    api = make_api()
-    assert "shorts_help_line" not in api.settings()["form"]
-
-    assert api.save_settings({"shorts_help_line": False})["ok"] is True   # ignored
-    assert "HELP_LINE" not in paths.env_file().read_text()
+def test_nothing_in_the_window_adds_text_to_descriptions_or_schedules_by_itself():
     ui = (Path(paths.__file__).parent / "data" / "ui" / "app.js").read_text(encoding="utf-8")
-    assert "shorts_help_line" not in ui
+    for gone in ("shorts_help_line", "set_automation", "run_scheduler", "update_ytdlp",
+                 "Scheduled with Shortlark"):
+        assert gone not in ui
+    assert "Approve & upload" in ui
 
 
 # ------------------------------------------------------------------ clipper
@@ -303,22 +354,25 @@ def test_browse_for_the_replay_folder_returns_the_picked_folder(tmp_path):
 
 
 def test_clips_show_what_is_happening_and_where_each_short_is():
-    import json
+    from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS
 
-    from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
-
-    fill_queue()
     q = UploadQueue(paths.queue_db())
-    for video_id, title in (("sched1", "Gameplay | 1"), ("new", "Gameplay | 2"),
-                            ("rev", "Gameplay | 3")):
-        q.mark_done(q.add(f"{video_id}.mp4", title, privacy="unlisted"), video_id, "unlisted")
-    q.mark_failed(q.add("d.mp4", "Gameplay | 4"), "Clip file is gone: d.mp4", "permanent")
-    q.mark_retry(q.add("e.mp4", "Gameplay | 5"), NOW + 1800, "backendError: try later",
+    scheduled = q.add("a.mp4", "Gameplay | 1")
+    q.approve(scheduled, "Title one", "", [], "private", "2026-12-08T04:30:00Z", NOW)
+    q.claim_next(NOW)
+    q.mark_done(scheduled, "vid1", "private")
+    q.mark_done(add(q, "b.mp4", "Gameplay | 2", privacy="unlisted"), "vid2", "unlisted")
+    q.add("c.mp4", "Gameplay | 3")                                   # waiting for review
+    q.add("w.mp4", "Gameplay | 7", draft_status="writing")
+    q.mark_failed(add(q, "d.mp4", "Gameplay | 4"), "Clip file is gone: d.mp4", "permanent")
+    q.mark_retry(add(q, "e.mp4", "Gameplay | 5"), NOW + 1800, "backendError: try later",
                  "transient")
-    uploading = q.add("f.mp4", "Gameplay | 6")
-    assert q.claim_next(NOW).id == uploading
+    uploading = add(q, "f.mp4", "Gameplay | 6")
     q.set_state(KEY_UPLOAD_PROGRESS, json.dumps({"job_id": uploading, "percent": 45}))
     q.set_state(KEY_MAKING, json.dumps({"name": "Replay 9.mkv", "since": NOW - 30}))
+    q.close()
+    q = UploadQueue(paths.queue_db())
+    assert q.claim_next(NOW).id == uploading
     q.close()
 
     from stream_clipper.run_lock import single_instance
@@ -328,24 +382,24 @@ def test_clips_show_what_is_happening_and_where_each_short_is():
 
     assert c["busy"] is True
     assert [n["text"] for n in c["now"]] == ["Making a Short from Replay 9.mkv",
-                                              "Uploading “Gameplay | 6”: 45%"]
+                                              "Uploading “Gameplay | 6”: 45%",
+                                              "Writing an AI title for w.mp4"]
     steps = {i["title"]: (i["step"], i["level"]) for i in c["items"]}
-    assert steps["Title one"][0].startswith("Scheduled · goes public ")
-    assert steps["Title one"][1] == "good"
-    assert steps["Gameplay | 2"] == (
-        "Uploaded (unlisted) · title and time come with the next scheduling run", "info")
-    assert steps["Gameplay | 3"] == ("Needs review: No captions 48 hours after upload", "bad")
+    assert steps["Title one"][0].startswith("Uploaded · goes public ")
+    assert steps["Gameplay | 2"] == ("Uploaded (unlisted)", "good")
+    assert steps["Gameplay | 3"] == (
+        "Waiting for your review · nothing is uploaded until you approve it", "warn")
     assert steps["Gameplay | 4"] == ("Upload failed: Clip file is gone: d.mp4", "bad")
     assert steps["Gameplay | 5"][0].startswith("Will try uploading again ")
-    assert "backendError" in steps["Gameplay | 5"][0] and steps["Gameplay | 5"][1] == "warn"
     assert steps["Gameplay | 6"] == ("Uploading 45%", "busy")
-    assert [i["video_id"] for i in c["items"] if i["title"] == "Title one"] == ["sched1"]
+    review_items = [i for i in c["items"] if i["title"] == "Gameplay | 3"]
+    assert review_items[0]["can_review"] is True and review_items[0]["can_upload"] is False
 
 
 def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
     import json
 
-    from stream_clipper.queue_db import KEY_MAKING, UploadQueue
+    from stream_clipper.queue_db import KEY_MAKING
     from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
 
     assert make_api().clips() == {"busy": False, "now": [], "items": []}
@@ -365,12 +419,11 @@ def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
 
 
 def test_waiting_shorts_say_uploads_are_paused_and_why_and_can_be_tried_now():
-    from stream_clipper.queue_db import UploadQueue
     from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
 
     q = UploadQueue(paths.queue_db())
-    q.mark_retry(q.add("a.mp4", "Clip A"), NOW + 3600, "limit", "LIMIT", count_attempt=False)
-    q.add("b.mp4", "Clip B")
+    q.mark_retry(add(q, "a.mp4", "Clip A"), NOW + 3600, "limit", "LIMIT", count_attempt=False)
+    add(q, "b.mp4", "Clip B")
     q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
     q.set_state(KEY_LIMIT_REASON, "uploadLimitExceeded")
     q.close()
@@ -386,12 +439,11 @@ def test_waiting_shorts_say_uploads_are_paused_and_why_and_can_be_tried_now():
     assert api.resume_uploads()["ok"] is True
     c = api.clips()
     assert [n.get("action") for n in c["now"]] == ["upload_now"]   # the clipper is off
-    assert {i["step"] for i in c["items"]} == {"Waiting to upload"}
+    assert {i["step"] for i in c["items"]} == {"Approved · waiting to upload"}
     assert api.resume_uploads()["ok"] is False      # nothing to resume
 
 
 def test_project_quota_pause_says_when_it_resets():
-    from stream_clipper.queue_db import UploadQueue
     from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
 
     q = UploadQueue(paths.queue_db())
@@ -402,19 +454,11 @@ def test_project_quota_pause_says_when_it_resets():
 
 
 def test_today_shows_uploads_left_and_where_every_short_is():
-    import json
-    from datetime import datetime
-
-    from stream_clipper.queue_db import UploadQueue
     from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
     from stream_clipper.youtube import project_key
     from stream_clipper.youtube_quota import PACIFIC, YouTubeQuotaMeter
 
-    fill_queue()                     # 2 coming up, 1 already public, 1 review, 1 unlisted
-    q = UploadQueue(paths.queue_db())
-    q.add("a.mp4", "A")
-    q.add("b.mp4", "B")
-    q.close()
+    approved_with_times()                 # 2 coming up, 1 already public, 1 to review
     api = make_api()
     assert api.dashboard()["today"]["uploads_left"] is None     # not signed in yet
 
@@ -427,36 +471,13 @@ def test_today_shows_uploads_left_and_where_every_short_is():
     today = api.dashboard()["today"]
     assert today["uploads_left"] == 97 and today["uploads_limit"] == 100
     assert today["resets"]
-    assert (today["waiting_upload"], today["unlisted"], today["review"],
-            today["scheduled"]) == (2, 1, 1, 2)
+    assert (today["waiting_upload"], today["review"], today["scheduled"]) == (3, 1, 2)
 
     q = UploadQueue(paths.queue_db())
     q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
     q.set_state(KEY_LIMIT_REASON, "quotaExceeded")    # YouTube said none are left
     q.close()
     assert api.dashboard()["today"]["uploads_left"] == 0
-
-
-def test_working_on_now_names_the_short_being_scheduled_and_its_step():
-    from stream_clipper.queue_db import UploadQueue
-    from stream_clipper.run_lock import single_instance
-
-    fill_queue()
-    q = UploadQueue(paths.queue_db())
-    q.mark_done(q.add("n.mp4", "Funny moment"), "new", "unlisted")
-    q.close()
-    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
-        store.event("new", "processing_started", "", NOW - 5)
-
-    assert not [n for n in make_api().clips()["now"] if n["text"].startswith("Scheduling")]
-    with single_instance(paths.shorts_scheduler_lock()):        # a run is going
-        c = make_api().clips()
-        assert {"text": "Scheduling “Funny moment”: getting captions",
-                "level": "busy"} in c["now"]
-        assert c["busy"] is True
-        with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
-            store.event("new", "transcript_saved", "", NOW - 1)
-        assert "writing the title" in make_api().clips()["now"][0]["text"]
 
 
 # ------------------------------------------------------------------ upload now
@@ -482,13 +503,13 @@ def fake_youtube(monkeypatch, script):
 
 def test_clips_that_sit_waiting_with_the_clipper_off_can_be_uploaded_now(monkeypatch,
                                                                           tmp_path):
-    from stream_clipper.queue_db import DONE, UploadQueue
+    from stream_clipper.queue_db import DONE
     from stream_clipper.youtube import UploadResult
 
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"x")
     q = UploadQueue(paths.queue_db())
-    jid = q.add(clip, "Clip A", privacy="unlisted")
+    jid = add(q, clip, "Clip A", privacy="unlisted")
     q.close()
     fake = fake_youtube(monkeypatch, [UploadResult("vidA", "unlisted")])
     api = make_api()
@@ -511,13 +532,13 @@ def test_clips_that_sit_waiting_with_the_clipper_off_can_be_uploaded_now(monkeyp
 
 
 def test_a_failed_upload_can_be_tried_again_with_its_tries_back(monkeypatch, tmp_path):
-    from stream_clipper.queue_db import DONE, UploadQueue
+    from stream_clipper.queue_db import DONE
     from stream_clipper.youtube import UploadResult
 
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"x")
     q = UploadQueue(paths.queue_db())
-    jid = q.add(clip, "Clip A")
+    jid = add(q, clip, "Clip A")
     q.claim_next(NOW)
     q.mark_failed(jid, "backendError (gave up)", "TRANSIENT (gave up)")
     q.close()
@@ -533,12 +554,12 @@ def test_a_failed_upload_can_be_tried_again_with_its_tries_back(monkeypatch, tmp
 
 
 def test_upload_now_never_touches_an_upload_in_progress_or_a_finished_one(monkeypatch):
-    from stream_clipper.queue_db import UPLOADING, UploadQueue
+    from stream_clipper.queue_db import UPLOADING
 
     q = UploadQueue(paths.queue_db())
-    busy = q.add("a.mp4", "A")
+    busy = add(q, "a.mp4", "A")
     q.claim_next(NOW)
-    done = q.add("b.mp4", "B")
+    done = add(q, "b.mp4", "B")
     q.claim_next(NOW)
     q.mark_done(done, "vidB")
     q.close()
@@ -555,11 +576,10 @@ def test_upload_now_never_touches_an_upload_in_progress_or_a_finished_one(monkey
 
 
 def test_upload_now_waits_for_a_youtube_pause_and_says_so(monkeypatch):
-    from stream_clipper.queue_db import UploadQueue
     from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
 
     q = UploadQueue(paths.queue_db())
-    jid = q.add("a.mp4", "A")
+    jid = add(q, "a.mp4", "A")
     q.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
     q.close()
     fake = fake_youtube(monkeypatch, [])
@@ -577,11 +597,10 @@ def test_upload_now_waits_for_a_youtube_pause_and_says_so(monkeypatch):
 
 
 def test_upload_now_leaves_it_to_the_app_that_is_already_uploading(monkeypatch):
-    from stream_clipper.queue_db import UploadQueue
     from stream_clipper.run_lock import single_instance
 
     q = UploadQueue(paths.queue_db())
-    jid = q.add("a.mp4", "A")
+    jid = add(q, "a.mp4", "A")
     q.close()
     fake = fake_youtube(monkeypatch, [])
     api = make_api()
@@ -596,10 +615,9 @@ def test_upload_now_leaves_it_to_the_app_that_is_already_uploading(monkeypatch):
 def test_upload_now_wakes_the_clipper_when_it_is_on(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from stream_clipper.queue_db import UploadQueue
 
     q = UploadQueue(paths.queue_db())
-    jid = q.add("a.mp4", "A")
+    jid = add(q, "a.mp4", "A")
     q.close()
     woken = []
     api = make_api()

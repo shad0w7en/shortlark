@@ -1,5 +1,6 @@
-"""Shortlark's own services (1.5): built-in Google client, AI titles via shortlark.in,
-upload reports, and asking 1.4 users to sign in again."""
+"""Shortlark's own services: built-in Google client, AI drafts via shortlark.in from the
+clip's sound, upload reports, deleting the channel's data, and asking older sign-ins to
+sign in again."""
 
 from __future__ import annotations
 
@@ -12,10 +13,9 @@ from typing import Any
 import pytest
 
 from stream_clipper import shortlark_service as service
+from stream_clipper.ai_titles import AIConfigError, AIError, LimitedError, write_draft
 from stream_clipper.config import Config
 from stream_clipper.desktop_api import DesktopApi
-from stream_clipper.shorts_errors import AIConfigError, LimitedError, SchedulerError
-from stream_clipper.shorts_metadata import MetadataGenerator
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT_ID = "123456789-abcdef.apps.googleusercontent.com"
@@ -55,14 +55,14 @@ def error(status: int, code: str, message: str, retry_after: float | None = None
     return reply(status, {"error": {"code": code, "message": message}}, retry_after)
 
 
-def generator(fake: FakeService, monkeypatch,
-              token: str = "ya29.token") -> tuple[MetadataGenerator, list[float]]:
+AUDIO = b"OggS fake opus bytes"
+
+
+def draft(fake: FakeService, monkeypatch, audio: bytes = AUDIO,
+          token: str = "ya29.token") -> tuple[Any, list[float]]:
     monkeypatch.setattr(service, "post", fake)
     sleeps: list[float] = []
-    gen = MetadataGenerator("shortlark", "", "", min_interval_seconds=0,
-                            sleep=sleeps.append, clock=lambda: 0.0,
-                            token_provider=lambda: token)
-    return gen, sleeps
+    return write_draft(audio, lambda: token, sleep=sleeps.append), sleeps
 
 
 # ------------------------------------------------------------------ service url
@@ -103,8 +103,7 @@ def test_client_id_of_reads_client_files_and_tokens_and_tolerates_junk(tmp_path)
 
 def test_a_sign_in_from_an_earlier_version_needs_signing_in_again(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "BUILTIN_CLIENT_FILE", write_client(tmp_path / "builtin.json"))
-    api = DesktopApi(clock=lambda: 0.0, opener=print,
-                     schtasks=lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
+    api = DesktopApi(clock=lambda: 0.0, opener=print)
     token = Config().token_path()
     token.parent.mkdir(parents=True, exist_ok=True)
     assert api.needs_setup() is True  # not signed in at all
@@ -144,90 +143,82 @@ def test_the_client_file_is_never_committed():
 
 
 # ------------------------------------------------------------------- AI titles
-def test_ai_titles_come_from_shortlark_with_the_youtube_token(monkeypatch):
+def test_ai_drafts_send_only_the_clips_sound_with_the_youtube_token(monkeypatch):
+    import base64
+
     fake = FakeService(reply(200, {**GOOD, "remainingToday": 9}))
-    gen, _ = generator(fake, monkeypatch)
-    gen.check_model()  # nothing to check: shortlark.in picks the model
+    result, _ = draft(fake, monkeypatch)
 
-    result = gen.generate("x" * 20_000, "en-US<script>")
-
-    assert result.title == GOOD["title"]
-    assert "#valorant" in result.description
+    assert result.title == GOOD["title"] and result.remaining_today == 9
     [call] = fake.calls
     assert call["path"] == "/api/v1/ai/metadata" and call["token"] == "ya29.token"
-    assert len(call["body"]["transcript"]) == 12_000
-    assert call["body"]["language"] == "en-USscript"
-    assert set(call["body"]) == {"transcript", "language"}  # nothing else leaves the PC
+    assert call["body"] == {"audio": {"data": base64.b64encode(AUDIO).decode(),
+                                      "mimeType": "audio/ogg"}}   # nothing else leaves the PC
 
 
-def test_daily_limit_makes_the_short_wait_until_tomorrow(monkeypatch):
+def test_sound_too_long_for_the_server_is_not_sent(monkeypatch):
+    fake = FakeService()
+    with pytest.raises(AIError, match="too long"):
+        draft(fake, monkeypatch, audio=b"x" * 1_600_000)
+    assert fake.calls == []
+
+
+def test_daily_limit_says_so_without_retrying(monkeypatch):
     fake = FakeService(error(429, "quota_exceeded", "This channel has used today's 10 AI titles.",
                              retry_after=5 * 3600))
-    gen, _ = generator(fake, monkeypatch)
     with pytest.raises(LimitedError) as caught:
-        gen.generate("hello there", "en")
+        draft(fake, monkeypatch)
     assert caught.value.retry_after == 5 * 3600
-    assert len(fake.calls) == 1  # no retries against a daily limit
+    assert len(fake.calls) == 1
 
 
-def test_a_rejected_sign_in_stops_the_run_and_asks_to_sign_in_again(monkeypatch):
+def test_a_rejected_sign_in_asks_to_sign_in_again(monkeypatch):
     fake = FakeService(error(401, "unauthorized", "Sign in to YouTube again."))
-    gen, _ = generator(fake, monkeypatch)
     with pytest.raises(AIConfigError, match="Sign in to YouTube again"):
-        gen.generate("hello there", "en")
+        draft(fake, monkeypatch)
 
 
 def test_short_lived_problems_are_retried_with_the_servers_wait(monkeypatch):
     fake = FakeService(error(429, "rate_limited", "Slow down.", retry_after=7),
                        service.ServiceUnreachable("offline"),
                        reply(200, {**GOOD, "remainingToday": 3}))
-    gen, sleeps = generator(fake, monkeypatch)
-    assert gen.generate("hello there", "en").title == GOOD["title"]
+    result, sleeps = draft(fake, monkeypatch)
+    assert result.title == GOOD["title"]
     assert sleeps[0] == 7 and len(fake.calls) == 3
 
 
-def test_a_paused_service_waits_instead_of_failing(monkeypatch):
+def test_a_paused_service_is_a_limit_not_a_failure(monkeypatch):
     fake = FakeService(error(503, "unavailable", "AI titles are paused for now.", retry_after=3600))
-    gen, _ = generator(fake, monkeypatch)
     with pytest.raises(LimitedError):
-        gen.generate("hello there", "en")
+        draft(fake, monkeypatch)
 
 
-def test_bad_ai_output_from_the_server_is_still_checked(monkeypatch):
-    fake = FakeService(reply(200, {"title": "", "description": "no hashtags", "remainingToday": 1}))
-    gen, _ = generator(fake, monkeypatch)
-    with pytest.raises(SchedulerError):
-        gen.generate("hello there", "en")
+def test_answers_are_kept_inside_youtubes_limits(monkeypatch):
+    fake = FakeService(reply(200, {"title": "<b>" + "word " * 40, "description": "é" * 4000,
+                                   "remainingToday": 1}))
+    result, _ = draft(fake, monkeypatch)
+    assert "<" not in result.title and len(result.title) <= 100
+    assert len(result.description.encode("utf-8")) <= 5000
+    with pytest.raises(AIError):
+        draft(FakeService(reply(200, {"title": "", "description": "x"})), monkeypatch)
 
 
-def test_without_a_sign_in_there_are_no_ai_titles(monkeypatch):
+def test_without_a_sign_in_there_are_no_ai_drafts(monkeypatch):
+    def no_token() -> str:
+        raise RuntimeError("Not logged in")
+
     monkeypatch.setattr(service, "post", FakeService())
-    gen = MetadataGenerator("shortlark", "", "", token_provider=None)
     with pytest.raises(AIConfigError):
-        gen.generate("hello there", "en")
+        write_draft(AUDIO, no_token)
 
 
-def test_the_scheduler_always_uses_shortlark_and_ignores_old_ai_settings(monkeypatch):
-    from stream_clipper import shorts_scheduler
-
-    made: list[MetadataGenerator] = []
-    monkeypatch.setattr(shorts_scheduler, "_Run",
-                        lambda *a, **k: made.append(k["generator"]) or _Done())
-    cfg = Config()
-    cfg.youtube.ai_provider, cfg.youtube.ai_api_key = "gpt", "sk-old-key"
-
-    class Client:
-        def access_token(self) -> str:
-            return "ya29.token"
-
-    shorts_scheduler.run_schedule_job(cfg.youtube, Client())  # type: ignore[arg-type]
-    assert made[0].provider == "shortlark" and made[0].api_key == ""
-    assert made[0].token_provider is not None and made[0].token_provider() == "ya29.token"
-
-
-class _Done:
-    def run(self):
-        return None
+# ------------------------------------------------------------- delete my data
+def test_deleting_channel_data_asks_shortlark_with_an_empty_body(monkeypatch):
+    fake = FakeService(reply(200, {"deleted": True}), reply(503, {}))
+    monkeypatch.setattr(service, "post", fake)
+    assert service.delete_channel_data("ya29.token") is True
+    assert fake.calls[0] == {"path": "/api/v1/data/delete", "token": "ya29.token", "body": {}}
+    assert service.delete_channel_data("ya29.token") is False
 
 
 # ------------------------------------------------------------- upload reports

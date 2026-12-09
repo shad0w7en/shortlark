@@ -1,4 +1,5 @@
-"""Runs everything together: watcher -> clip worker -> upload worker.
+"""Runs everything together: watcher -> clip worker -> AI drafts -> (user approves) ->
+upload worker.
 
 Used by `shortlark run` and the tray app.
 """
@@ -42,6 +43,20 @@ def youtube_client_factory(cfg: Config):
     return factory
 
 
+def token_provider_factory(cfg: Config):
+    """For AI drafts: a function that returns a current YouTube access token."""
+    def factory():
+        return youtube_client_factory(cfg)().access_token
+    return factory
+
+
+def draft_writer(cfg: Config, queue: UploadQueue, ffmpeg: Path, notifier: Notifier | None):
+    from stream_clipper.ai_titles import DraftWriter
+
+    return DraftWriter(queue, ffmpeg, token_provider_factory(cfg),
+                       notify=notifier.notify if notifier else None)
+
+
 def wait_for_engine(cfg: Config, stop: threading.Event, on_wait=None,
                     retry_seconds: float = 5.0) -> Engine | None:
     """Build the Engine, waiting while OBS isn't running yet (needed to find the replay
@@ -79,6 +94,7 @@ class Engine:
         )
         self.uploader = UploadWorker(self.queue, youtube_client_factory(cfg), cfg.youtube,
                                      self.notifier, cfg.token_path())
+        self.drafts = draft_writer(cfg, self.queue, self.clipper.ffmpeg, self.notifier)
         self._jobs: _queue.Queue[tuple[Path, ObsSnapshot | None] | None] = _queue.Queue()
         self._clip_thread: threading.Thread | None = None
         self.running = False
@@ -97,10 +113,13 @@ class Engine:
             try:
                 res = self.clipper.process(path, snap, self.output_dir)
                 self.last_clip = res.output
-                self.notifier.notify("Short ready", f"{res.output.name} ({res.plan.kind}, "
-                                     f"{res.seconds:.0f}s)", res.output)
-                if res.job_id is not None:
-                    self.uploader.wake()
+                if res.job_id is not None and self.cfg.youtube.ai_titles:
+                    self.drafts.request(res.job_id)   # notifies when the draft is ready
+                else:
+                    self.notifier.notify(
+                        "Short ready — review it in Shortlark",
+                        f"{res.output.name} ({res.seconds:.0f}s). It uploads only after you "
+                        "approve it.", res.output)
             except ClipError as exc:
                 log.error("%s", exc)
                 self.notifier.notify("Clip failed", str(exc))
@@ -111,13 +130,21 @@ class Engine:
                 self.queue.set_state(KEY_MAKING, None)
 
     def start(self) -> None:
+        from stream_clipper.legacy import clean_up
+
+        clean_up()
         self.queue.set_state(KEY_MAKING, None)   # left over if the app was closed mid-clip
+        purged = self.queue.purge_old()
+        if purged:
+            log.info("Forgot %d finished clip(s) older than 30 days (files are kept).", purged)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._clip_thread = threading.Thread(target=self._clip_loop, name="clipper", daemon=True)
         self._clip_thread.start()
         self.watcher.start()
         if self.cfg.youtube.enabled:
             self.uploader.start()
+            if self.cfg.youtube.ai_titles:
+                self.drafts.start()
         self.running = True
         log.info("Clips go to %s", self.output_dir)
         log.info("Press the OBS 'Save Replay' hotkey to make a Short. Ctrl+C to stop.")
@@ -128,5 +155,6 @@ class Engine:
         if self._clip_thread is not None:
             self._clip_thread.join(timeout=600)
         self.uploader.stop()
+        self.drafts.stop()
         self.running = False
         log.info("Stopped.")

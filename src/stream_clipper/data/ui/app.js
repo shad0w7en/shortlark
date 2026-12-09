@@ -105,10 +105,10 @@ async function render() {
 }
 
 async function updateBadge() {
-  const d = await api.review();
+  const d = await api.dashboard();
   const badge = document.getElementById("review-badge");
-  badge.hidden = d.items.length === 0;
-  badge.textContent = d.items.length;
+  badge.hidden = d.review === 0;
+  badge.textContent = d.review;
 }
 
 function pageHeader(title, subtitle, ...actions) {
@@ -118,13 +118,11 @@ function pageHeader(title, subtitle, ...actions) {
 }
 
 // ------------------------------------------------------------------ dashboard
-let schedulerOutput = "";
-
 // What the clipper is doing now and where each recent Short has got to. Refreshes itself:
 // every 2 seconds while something is happening, every 10 seconds otherwise.
 function clipsCard(c) {
   const card = h("section", { class: "card", "aria-label": "Your Shorts" });
-  const uploadNow = async (jobId) => {      // one clip, or every waiting one (null)
+  const uploadNow = async (jobId) => {      // one approved clip, or every waiting one (null)
     const r = await api.upload_now(jobId); toast(r.message); fill(await api.clips()); };
   const fill = (c) => card.replaceChildren(
     h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
@@ -140,6 +138,7 @@ function clipsCard(c) {
       h("div", {}, h("span", { class: "when" }, i.when),
         h("span", { class: "grow" }, h("div", { class: "strong" }, i.title),
           h("div", { class: `small step ${i.level}` }, i.step)),
+        i.can_review ? h("a", { href: "#review" }, "Review") : null,
         i.can_upload ? h("button", { onclick: () => uploadNow(i.job_id) }, "Upload now") : null,
         i.video_id ? h("a", { onclick: () => api.open("studio", i.video_id) }, "Studio") : null)))
       : h("p", { class: "empty" }, "No Shorts made yet."));
@@ -164,61 +163,20 @@ function todayCard(t) {
     note ? h("div", { class: "muted small" }, note) : null);
   return h("section", { class: "card", "aria-label": "Today" }, h("h2", {}, "Today"),
     h("div", { class: "grid" },
+      stat("Waiting for your review", plural(t.review, "Short"), "Nothing uploads until you approve it.", "#review"),
+      stat("Approved, waiting to upload", plural(t.waiting_upload, "Short")),
+      stat("Scheduled to go public", plural(t.scheduled, "Short"), "", "#upcoming"),
       stat("Uploads left today", t.uploads_left === null ? "Sign in to see" : `${t.uploads_left} of ${t.uploads_limit}`,
-        `Counted by Shortlark on this PC. Resets ${t.resets}.`),
-      stat("Clips waiting to upload", plural(t.waiting_upload, "clip")),
-      stat("Unlisted, not scheduled yet", plural(t.unlisted, "Short"),
-        t.review ? `${plural(t.review, "Short")} need${t.review === 1 ? "s" : ""} review` : "", t.review ? "#review" : null),
-      stat("Scheduled", plural(t.scheduled, "Short"), "", "#upcoming")));
+        `Counted by Shortlark on this PC. Resets ${t.resets}.`)));
 }
 
 async function dashboard() {
   const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
-  const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
-  const runStatus = h("span", { class: "muted small" });
-
-  async function runScheduler(apply) {
-    if (apply && !await confirmDialog("Schedule Shorts now?",
-        "This writes AI titles and descriptions to your new unlisted Shorts and sets when they " +
-        "go public. Shorts that need review are left alone.", "Schedule now")) return;
-    const started = await api.run_scheduler(apply);
-    if (!started.started) { toast(started.message); return; }
-    outputBox.hidden = false;
-    outputBox.textContent = apply ? "Scheduling… this can take a while (20 seconds between caption downloads)."
-      : "Previewing… nothing changes on YouTube.";
-    const end = await follow("scheduler", (s) => {
-      runStatus.replaceChildren(s.running ? h("span", { class: "spinner" }) : "", s.running ? " Running" : "");
-    });
-    schedulerOutput = end.output || "Finished.";
-    outputBox.textContent = schedulerOutput;
-    if (current === "dashboard") render();
-  }
-
-  const automationToggle = h("input", { type: "checkbox", class: "toggle", checked: d.automation.enabled,
-    "aria-label": "Automatic scheduling",
-    onchange: async (e) => {
-      const result = await api.set_automation(e.target.checked, d.automation.time);
-      if (!result.ok) { e.target.checked = !e.target.checked; toast(result.message); }
-      render();
-    } });
-
   const watchButton = h("button", { onclick: async () => { await api.toggle_watching(); setTimeout(render, 600); } },
     d.watching.active || /Starting|Waiting/.test(d.watching.status) ? "Stop" : "Start");
-
   return [
     pageHeader("Dashboard", d.headline,
-      runStatus,
-      h("button", { onclick: () => runScheduler(false) }, "Preview next run"),
-      h("button", { class: "primary", onclick: () => runScheduler(true) }, "Run now")),
-    h("section", { class: "card", "aria-label": "Automation" },
-      h("label", { class: "switch" },
-        h("div", {},
-          h("h2", {}, `Automatic scheduling is ${d.automation.enabled ? "on" : "off"}`),
-          h("p", { class: "muted" }, d.automation.enabled
-            ? `Runs every day at ${d.automation.time}, or as soon as the PC is on.` +
-              (d.last_activity ? ` Last activity ${d.last_activity}.` : "")
-            : "Turn it on to schedule new unlisted Shorts every day without opening the app.")),
-        automationToggle)),
+      d.review ? h("a", { class: "button primary", href: "#review" }, `Review ${plural(d.review, "Short")}`) : null),
     h("div", { class: "grid" },
       h("div", { class: "tile" }, h("div", { class: "label" }, "Clipper"),
         h("div", { class: "value" }, h("span", { class: `dot ${d.watching.active ? "on" : ""}` }),
@@ -227,72 +185,99 @@ async function dashboard() {
           `in ${d.watching.folder_short}`) : null),
       h("a", { class: "tile", href: "#settings" }, h("div", { class: "label" }, "YouTube"),
         h("div", { class: "value" }, h("span", { class: `dot ${d.youtube.ok ? "on" : "off"}` }), d.youtube.text)),
-      h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
-        h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
+      h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Review"),
+        h("div", { class: `value ${d.review ? "warn" : ""}` }, d.review ? `${plural(d.review, "Short")} to check` : "Nothing waiting"))),
     todayCard(d.today),
     clipsCard(c),
-    outputBox,
-    h("div", { class: "cols" },
-      h("section", { class: "card" },
-        h("div", { class: "row between" }, h("h2", {}, "Coming up"),
-          h("a", { href: "#upcoming" }, "See all")),
-        d.upcoming.length ? h("div", { class: "list" }, d.upcoming.map((u) =>
-          h("div", {}, h("span", { class: "when" }, u.when), h("span", { class: "grow" }, u.title))))
-          : h("p", { class: "empty" }, "Nothing scheduled yet.")),
-      h("section", { class: "card" },
-        h("div", { class: "row between" }, h("h2", {}, "Recent activity"),
-          h("a", { href: "#logs" }, "Open logs")),
-        d.recent.length ? h("div", { class: "list" }, d.recent.map((e) =>
-          h("div", {}, h("span", { class: "when" }, e.time), h("span", { class: `grow ${e.level === "bad" ? "bad" : ""}` }, e.text))))
-          : h("p", { class: "empty" }, "No activity yet."))),
+    h("section", { class: "card" },
+      h("div", { class: "row between" }, h("h2", {}, "Coming up"), h("a", { href: "#upcoming" }, "See all")),
+      d.upcoming.length ? h("div", { class: "list" }, d.upcoming.map((u) =>
+        h("div", {}, h("span", { class: "when" }, u.when), h("span", { class: "grow" }, u.title))))
+        : h("p", { class: "empty" }, "Nothing scheduled yet.")),
   ];
 }
 
 // ------------------------------------------------------------------- upcoming
 async function upcoming() {
   const d = await api.upcoming();
-  const row = (u) => h("div", {},
-    h("span", { class: "when" }, u.when || "No time yet"),
-    h("span", { class: "grow" }, u.title),
-    h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio"));
   return [
-    pageHeader("Upcoming schedule", "When each Short goes public. You can still change any title in YouTube Studio."),
+    pageHeader("Upcoming", "Shorts you approved with a publish time. To change one after it uploads, use YouTube Studio."),
     h("section", { class: "card" }, h("h2", {}, `Scheduled (${d.scheduled.length})`),
-      d.scheduled.length ? h("div", { class: "list" }, d.scheduled.map(row)) : h("p", { class: "empty" }, "Nothing scheduled yet.")),
-    d.ready.length ? h("section", { class: "card" }, h("h2", {}, `Title written, waiting for a time (${d.ready.length})`),
-      h("div", { class: "list" }, d.ready.map(row))) : null,
-    d.waiting ? h("p", { class: "muted" }, `${plural(d.waiting, "Short")} still need captions or a title. The next run handles them.`) : null,
+      d.scheduled.length ? h("div", { class: "list" }, d.scheduled.map((u) => h("div", {},
+        h("span", { class: "when" }, u.when),
+        h("span", { class: "grow" }, h("div", { class: "strong" }, u.title), h("div", { class: "muted small" }, u.status)),
+        u.video_id ? h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio") : null)))
+        : h("p", { class: "empty" }, "Nothing scheduled yet.")),
   ];
 }
 
 // --------------------------------------------------------------------- review
+// Nothing goes to YouTube until the user approves that one Short, with exactly what is
+// shown here. The upload adds nothing to the title or description.
+function isoToLocalInput(iso) {
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function reviewItem(item, signedIn, aiTitles) {
+  const title = h("input", { type: "text", value: item.title, maxlength: "100", "aria-label": "Title" });
+  const description = h("textarea", { rows: "6", "aria-label": "Description" }, item.description);
+  const tags = h("input", { type: "text", value: item.tags, "aria-label": "Tags" });
+  const when = h("input", { type: "datetime-local", value: isoToLocalInput(item.suggested_publish_at), "aria-label": "Publish time" });
+  const visibility = h("select", { "aria-label": "Who can see it",
+    onchange: () => { whenField.hidden = visibility.value !== "schedule"; } },
+    [["schedule", "Schedule: private, then public at this time"], ["unlisted", "Unlisted"],
+     ["private", "Private"], ["public", "Public now"]].map(([value, label]) => h("option", { value }, label)));
+  const whenField = field("Goes public at (your PC's time)", when, `Suggested: ${item.suggested_text}.`);
+  const counter = h("span", { class: "muted small" });
+  const count = () => { counter.textContent = `${title.value.length}/100`; };
+  title.addEventListener("input", count); count();
+  const message = h("p", { class: "message", role: "status" });
+  const draftLine = item.draft === "writing" || item.draft === "waiting"
+    ? h("p", { class: "muted" }, h("span", { class: "spinner" }), " The AI is writing a title from the clip's sound…")
+    : item.draft === "ready" ? h("p", { class: "muted small" }, "Written by AI from the clip's sound. Check it before approving.")
+    : item.draft === "failed" ? h("p", { class: "warn small" }, `No AI title this time: ${item.draft_error} The template title is used; edit it as you like.`)
+    : null;
+
+  async function approve() {
+    const values = { title: title.value, description: description.value, tags: tags.value,
+      visibility: visibility.value, publish_at: when.value ? new Date(when.value).toISOString() : "" };
+    const r = await api.approve(item.job_id, values);
+    message.className = `message ${r.ok ? "good" : "bad"}`; message.textContent = r.message;
+    if (r.ok) { toast(r.message); render(); }
+  }
+  return h("article", { class: "card review-item", "aria-label": item.file_name },
+    h("div", { class: "row between" },
+      h("div", {}, h("div", { class: "strong" }, item.file_name), h("div", { class: "muted small" }, `Made ${item.made}`)),
+      h("button", { onclick: async () => { const r = await api.open_clip(item.job_id); if (!r.ok) toast(r.message); } }, "▶ Watch clip")),
+    draftLine,
+    h("label", { class: "field" }, h("span", {}, "Title ", counter), title),
+    field("Description", description),
+    field("Tags (comma separated)", tags),
+    field("Who can see it", visibility),
+    whenField,
+    h("p", { class: "muted small" }, item.settings_line, ". Change these in config.toml if they are wrong for your channel."),
+    message,
+    h("div", { class: "row between" },
+      h("div", { class: "row" },
+        h("button", { onclick: async () => {
+          if (!await confirmDialog("Discard this Short?", "It won't be uploaded. The clip file stays in your clips folder.", "Discard")) return;
+          const r = await api.discard(item.job_id); toast(r.message); render(); } }, "Discard"),
+        aiTitles ? h("button", { disabled: !signedIn || item.draft === "writing", onclick: async () => {
+          const r = await api.redraft(item.job_id); toast(r.message);
+          if (r.started) { await follow("draft", () => {}); }
+          render(); } }, "Write with AI again") : null),
+      h("button", { class: "primary", disabled: !signedIn, onclick: approve }, "Approve & upload")));
+}
+
 async function review() {
   const d = await api.review();
-  const doRetry = async (ids) => { const r = await api.retry(ids); toast(r.message); render(); };
-  const items = d.items.map((item) => {
-    const details = h("pre", { class: "output", hidden: true }, item.details);
-    return h("article", { class: "review-item" },
-      h("img", { class: "thumb", alt: "", src: `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id)}/default.jpg` }),
-      h("div", { class: "info" },
-        h("span", { class: "strong" }, item.title),
-        h("span", { class: "muted small" }, item.uploaded ? `Uploaded ${item.uploaded}` : ""),
-        h("span", { class: "bad" }, item.headline),
-        h("span", { class: "muted" }, item.advice),
-        h("span", { class: "row small" },
-          h("a", { onclick: () => api.open("studio", item.video_id) }, "Open in YouTube Studio"),
-          h("a", { onclick: () => { details.hidden = !details.hidden; } }, "Show details")),
-        details),
-      h("div", { class: "row" },
-        h("button", { onclick: async () => { const r = await api.skip(item.video_id); toast(r.message); render(); } }, "Skip"),
-        h("button", { class: "primary", onclick: () => doRetry([item.video_id]) }, "Retry")));
-  });
   return [
-    pageHeader("Needs review", "These Shorts were not scheduled. Each one says what happened and what you can do.",
-      d.items.length ? h("button", { class: "primary", onclick: () => doRetry(null) }, `Retry all (${d.items.length})`) : null),
-    h("div", { class: "note", role: "note" },
-      h("span", {}, "A retry runs after any new Shorts. It still waits 20 seconds between caption requests, " +
-        "and longer if YouTube has asked the app to slow down.")),
-    h("section", { class: "card list" }, items.length ? items : h("p", { class: "empty" }, "Nothing needs review. 🎉")),
+    pageHeader("Review", "Check each Short before it goes to YouTube. Nothing is uploaded until you approve it."),
+    d.signed_in ? null : h("div", { class: "note", role: "note" }, "Sign in to YouTube in Settings to approve and upload Shorts."),
+    d.items.length ? d.items.map((item) => reviewItem(item, d.signed_in, d.ai_titles))
+      : h("section", { class: "card" }, h("p", { class: "empty" }, "Nothing to review. New Shorts appear here after you press your OBS Save Replay hotkey.")),
   ];
 }
 
@@ -309,7 +294,7 @@ async function logs() {
     h("div", { class: "row between" },
       h("div", { class: "row", role: "group", "aria-label": "Show" },
         chip("everything", "Everything"), chip("problems", "Problems only"),
-        chip("scheduler", "Scheduler"), chip("clips", "Clips and uploads")),
+        chip("review", "Review and AI titles"), chip("clips", "Clips and uploads")),
       h("label", { class: "row muted" }, h("input", { type: "checkbox", checked: showTechnical,
         onchange: (e) => { showTechnical = e.target.checked; render(); } }), "Show technical details")),
     h("section", { class: "card list", "aria-label": "Log entries" },
@@ -334,23 +319,32 @@ async function settings() {
   const select = (name, options) => (inputs[name] = h("select", {},
     options.map(([value, label]) => h("option", { value, selected: String(f[name]) === value }, label))));
 
-  const autoToggle = h("input", { type: "checkbox", class: "toggle", checked: s.automation.enabled });
-  const autoTime = h("input", { type: "time", value: s.automation.time });
   const windowToggle = h("input", { type: "checkbox", class: "toggle", checked: f.shorts_window_enabled });
+  const aiToggle = h("input", { type: "checkbox", class: "toggle", checked: f.ai_titles });
   const obsPassword = h("input", { type: "password", placeholder: s.obs_password_saved ? "Saved (type to replace)" : "OBS WebSocket password", autocomplete: "off" });
   const obsMessage = h("span", { role: "status" });
   const signInMessage = h("span", { role: "status", class: "muted" });
-  const ytdlpMessage = h("span", { role: "status" });
+  const deleteMessage = h("p", { role: "status", class: "muted" });
   const signInButton = h("button", { onclick: async () => {
     const r = await api.sign_in(); if (!r.started) { toast(r.message); return; }
     signInMessage.className = "muted"; signInMessage.textContent = "Finish signing in in your browser…";
     const end = await follow("sign_in", () => {});
     signInMessage.className = end.ok ? "good" : "bad"; signInMessage.textContent = end.output; } }, "Sign in to YouTube");
+  const deleteButton = h("button", { class: "danger", onclick: async () => {
+    if (!await confirmDialog("Disconnect YouTube and delete my data?",
+        "Shortlark signs out of your channel, asks Google to withdraw its access, deletes your sign-in from this PC, " +
+        "removes uploaded Shorts and their YouTube IDs from its list, and asks shortlark.in to delete your channel's " +
+        "name and usage counts. Nothing on YouTube is changed or deleted. Your clip files stay.", "Disconnect and delete")) return;
+    const r = await api.delete_my_data(); if (!r.started) { toast(r.message); return; }
+    deleteMessage.textContent = "Deleting…";
+    const end = await follow("delete_data", () => {});
+    deleteMessage.className = end.ok ? "good" : "bad"; deleteMessage.textContent = end.output; } }, "Disconnect and delete my data");
 
   function values() {
     const v = {};
     for (const [name, el] of Object.entries(inputs)) v[name] = el.value;
     v.shorts_window_enabled = windowToggle.checked;
+    v.ai_titles = aiToggle.checked;
     v.split = Number(inputs.split.value);
     if (obsPassword.value) v.password = obsPassword.value;
     return v;
@@ -358,11 +352,7 @@ async function settings() {
 
   async function save() {
     const result = await api.save_settings(values());
-    if (result.ok) {
-      const auto = await api.set_automation(autoToggle.checked, autoTime.value || "09:00");
-      if (!auto.ok) { message.className = "message bad"; message.textContent = auto.message; return; }
-      obsPassword.value = "";
-    }
+    if (result.ok) obsPassword.value = "";
     message.className = `message ${result.ok ? "good" : "bad"}`;
     message.textContent = result.message;
   }
@@ -379,26 +369,26 @@ async function settings() {
     s.problem ? h("div", { class: "note" }, s.problem) : null,
     message,
     h("div", { class: "settings-grid" },
-      h("section", { class: "card" }, h("h2", {}, "Automatic scheduling"),
-        h("label", { class: "switch" }, h("span", {}, "Schedule new Shorts every day"), autoToggle),
-        field("Daily run time", autoTime, "If the PC is off at that time, it runs as soon as you turn it on.")),
-      h("section", { class: "card" }, h("h2", {}, "When Shorts go public"),
+      h("section", { class: "card" }, h("h2", {}, "Suggested publish times"),
+        h("p", { class: "muted small" }, "When you review a Short, Shortlark suggests a time for it to go public. You can change it on each Short."),
         h("label", { class: "switch" }, h("span", {}, "Only between these times (India time)"), windowToggle),
         h("div", { class: "row" },
           field("From", text("shorts_window_start", { type: "time" })),
           field("Until", text("shorts_window_end", { type: "time" })),
-          field("Hours apart", text("shorts_gap_hours", { type: "number", min: "0.5", step: "0.5" }))),
-        field("Only Shorts uploaded after", text("shorts_cutoff", { type: "date" })),
-        field("Most Shorts per run", text("shorts_max_videos", { type: "number", min: "0" }), "0 means all of them.")),
+          field("Hours apart", text("shorts_gap_hours", { type: "number", min: "0.5", step: "0.5" })))),
       h("section", { class: "card" }, h("h2", {}, "AI titles and descriptions"),
-        h("p", {}, "Shortlark writes them for you, free, up to 10 Shorts per channel a day. Past that, the next Shorts wait until the next day."),
-        h("p", { class: "muted small" }, "To write them, Shortlark sends the Short's captions to shortlark.in, which uses Google's Gemini and doesn't keep them. Details: shortlark.in/legal/privacy."),
-        h("p", { class: "muted small" }, "Each description ends with a short note: scheduled with Shortlark, a free tool for streamers, and how to reach Shadow7en on Insta or YT for help.")),
+        h("label", { class: "switch" }, h("span", {}, "Suggest a title and description for each new Short"), aiToggle),
+        h("p", { class: "muted small" }, "Free, up to 10 Shorts per channel a day. To write them, Shortlark sends the clip's sound to shortlark.in, which uses Google's Gemini and doesn't keep it. You always check and edit the text before anything is uploaded. Details: shortlark.in/legal/privacy.")),
       h("section", { class: "card" }, h("h2", {}, "YouTube"),
-        h("p", {}, s.signed_in ? "Signed in to YouTube." : "Not signed in. Sign in to upload and schedule Shorts."),
+        h("p", {}, s.signed_in ? "Signed in to YouTube." : "Not signed in. Sign in to upload the Shorts you approve."),
         h("div", { class: "row" }, signInButton),
-        h("p", { class: "muted small" }, "One sign-in is used for both uploads and scheduling."),
-        signInMessage),
+        h("p", { class: "muted small" }, "Shortlark asks only to upload videos and to see your channel's name. It never edits or deletes your existing videos."),
+        signInMessage,
+        h("h3", {}, "Your data"),
+        h("p", { class: "muted small" }, "Disconnect Shortlark from your channel and delete the data it keeps, on this PC and on shortlark.in. This doesn't change or delete anything on YouTube."),
+        h("div", { class: "row" }, deleteButton,
+          h("a", { onclick: () => api.open("google_permissions") }, "Google account permissions")),
+        deleteMessage),
       h("section", { class: "card" }, h("h2", {}, "OBS and clips"),
         h("div", { class: "row" }, field("OBS host", text("host")), field("Port", text("port", { type: "number" }))),
         field("OBS WebSocket password", obsPassword),
@@ -422,18 +412,6 @@ async function settings() {
             const r = await api.check_setup(); if (!r.started) { toast(r.message); return; }
             const end = await follow("doctor", () => {}); textDialog("Setup check", end.output); } }, "Run setup check")),
         obsMessage),
-      h("section", { class: "card" }, h("h2", {}, "Caption downloader (yt-dlp)"),
-        h("p", {}, `Version ${s.ytdlp.version}${s.ytdlp.downloaded ? " (updated by you)" : " (built in)"}.`),
-        h("p", { class: "muted small" }, "If captions stop downloading, YouTube may have changed something. Updating yt-dlp usually fixes it, without a new Shortlark."),
-        h("div", { class: "row" },
-          h("button", { onclick: async () => {
-            const r = await api.update_ytdlp(); if (!r.started) { toast(r.message); return; }
-            ytdlpMessage.className = ""; ytdlpMessage.textContent = "Checking…";
-            const end = await follow("ytdlp", () => {});
-            ytdlpMessage.className = end.ok ? "good" : "bad"; ytdlpMessage.textContent = end.output; } }, "Check for update"),
-          s.ytdlp.downloaded ? h("button", { onclick: async () => {
-            const r = await api.use_built_in_ytdlp(); toast(r.message); render(); } }, "Use built-in version") : null),
-        ytdlpMessage),
       h("section", { class: "card" }, h("h2", {}, "Appearance"),
         h("div", { class: "row", role: "radiogroup", "aria-label": "Theme" }, themeRadios),
         h("p", { class: "muted small" }, "The tray icon (ShortlarkTray) keeps watching OBS when this window is closed."))),
@@ -444,9 +422,9 @@ async function settings() {
 async function openWizard() {
   const s = await api.settings();
   const f = s.form;
-  const steps = ["Welcome", "OBS", "YouTube", "Schedule"];
+  const steps = ["Welcome", "OBS", "YouTube", "Your Shorts"];
   let step = 0;
-  const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", automation: true, time: s.automation.time,
+  const state = { host: f.host, port: f.port, facecam: f.facecam, password: "", ai: f.ai_titles,
     start: f.shorts_window_start, end: f.shorts_window_end, gap: f.shorts_gap_hours };
   const overlay = h("div", { class: "overlay" });
   const box = h("div", { class: "dialog wizard", role: "dialog", "aria-modal": "true", "aria-label": "Setup" });
@@ -462,8 +440,8 @@ async function openWizard() {
     const say = (r) => { msg.className = `message ${r.ok ? "good" : "bad"}`; msg.textContent = r.message || r.output || ""; };
     switch (steps[step]) {
       case "Welcome": return [h("h1", {}, "Welcome to Shortlark"),
-        h("p", {}, "This takes about 3 minutes. You will connect OBS, sign in to YouTube and choose when your Shorts go public."),
-        h("p", { class: "muted" }, "Your clips and your sign-in stay on this PC. AI titles are written by shortlark.in from each Short's captions.")];
+        h("p", {}, "This takes about 3 minutes. You will connect OBS, sign in to YouTube and choose how your Shorts are prepared."),
+        h("p", { class: "muted" }, "Your clips and your sign-in stay on this PC. Nothing goes to YouTube until you approve it.")];
       case "OBS": return [h("h1", {}, "Connect OBS"),
         h("p", { class: "muted" }, "In OBS: Tools → WebSocket Server Settings → Enable. Copy the port and password here."),
         h("div", { class: "row" }, field("Host", bind("host")), field("Port", bind("port", { type: "number" }))),
@@ -473,30 +451,30 @@ async function openWizard() {
           say(await api.test_obs({ host: state.host, port: state.port, password: state.password })); } }, "Test connection")), msg];
       case "YouTube": return [h("h1", {}, "Sign in to YouTube"),
         h("p", {}, "Your browser opens. Pick your Google account, then the channel your Shorts are on."),
-        h("p", { class: "muted" }, "Google asks you to allow Shortlark to upload and manage your Shorts. If you signed in with an earlier version, sign in once more."),
+        h("p", { class: "muted" }, "Google asks you to allow Shortlark to upload videos and see your channel. It never edits or deletes your existing videos. If you signed in with an earlier version, sign in once more."),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
           const r = await api.sign_in(); if (!r.started) { say({ ok: false, message: r.message }); return; }
           msg.textContent = "Waiting for you to finish in the browser…";
           say(await follow("sign_in", () => {})); } }, "Sign in")), msg];
-      case "Schedule": return [h("h1", {}, "When should Shorts go public?"),
+      case "Your Shorts": return [h("h1", {}, "You approve every Short"),
+        h("p", {}, "Each new Short waits on the Review page. You check the title, description and when it goes public, then press Approve & upload. Nothing goes to YouTube until you do."),
+        h("label", { class: "switch" }, h("span", {}, "Suggest AI titles and descriptions"),
+          h("input", { type: "checkbox", class: "toggle", checked: state.ai, onchange: (e) => { state.ai = e.target.checked; } })),
+        h("p", { class: "muted small" }, "To write them, Shortlark sends the clip's sound to shortlark.in, which uses Google's Gemini and doesn't keep it. Free, up to 10 Shorts per channel a day."),
+        h("p", {}, "Suggested publish times (India time):"),
         h("div", { class: "row" }, field("From", bind("start", { type: "time" })), field("Until", bind("end", { type: "time" })),
           field("Hours apart", bind("gap", { type: "number", min: "0.5", step: "0.5" }))),
-        h("label", { class: "switch" }, h("span", {}, "Schedule new Shorts automatically every day"),
-          h("input", { type: "checkbox", class: "toggle", checked: state.automation, onchange: (e) => { state.automation = e.target.checked; } })),
-        field("Daily run time", bind("time", { type: "time" })),
-        h("p", { class: "muted small" }, "Each description ends with a short note: scheduled with Shortlark, a free tool for streamers, and how to reach Shadow7en for help."),
         msg];
     }
     return [];
   }
 
   async function finish() {
-    const values = { host: state.host, port: state.port, facecam: state.facecam, shorts_window_start: state.start, shorts_window_end: state.end, shorts_gap_hours: state.gap };
+    const values = { host: state.host, port: state.port, facecam: state.facecam, shorts_window_start: state.start,
+      shorts_window_end: state.end, shorts_gap_hours: state.gap, ai_titles: state.ai };
     if (state.password) values.password = state.password;
     const r = await api.save_settings(values);
     if (!r.ok) { toast(r.message); return; }
-    const a = await api.set_automation(state.automation, state.time || "09:00");
-    if (!a.ok) toast(a.message);
     overlay.remove();
     toast("Setup finished.");
     render();

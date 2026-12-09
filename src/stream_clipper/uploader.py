@@ -1,5 +1,8 @@
 """Background worker that drains the upload queue.
 
+Only clips the user approved ('pending') are uploaded, with exactly the approved title,
+description, tags, visibility and publish time. Nothing is added to them.
+
 Error handling:
   LIMIT      uploadLimitExceeded / quotaExceeded: pause ALL uploads (quota: until just after
              midnight Pacific; channel limit: limit_pause_hours) and resume by themselves.
@@ -56,7 +59,8 @@ class Uploader(Protocol):
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = ..., made_for_kids: bool = ...,
                notify_subscribers: bool = ...,
-               progress: Callable[[float], None] | None = ...) -> UploadResult: ...
+               progress: Callable[[float], None] | None = ...,
+               publish_at: str | None = ...) -> UploadResult: ...
 
 
 def limit_reason_text(reason: str | None) -> str:
@@ -154,7 +158,8 @@ class UploadWorker:
                 Path(job.clip_path), job.title, job.description, job.tags, job.privacy,
                 category_id=self.cfg.category_id, made_for_kids=self.cfg.made_for_kids,
                 notify_subscribers=self.cfg.notify_subscribers,
-                progress=lambda done: self._show_progress(job.id, done))
+                progress=lambda done: self._show_progress(job.id, done),
+                publish_at=job.publish_at)
         except Exception as exc:
             return self._handle_error(job, classify(exc))
         finally:
@@ -183,8 +188,11 @@ class UploadWorker:
         url = f"https://youtu.be/{res.video_id}"
         log.info("Uploaded #%d '%s' -> %s (%s)", job.id, job.title, url, res.privacy)
         note = ""
-        if res.privacy and res.privacy != job.privacy:
-            note = (f" YouTube set it to '{res.privacy}' instead of '{job.privacy}'. "
+        expected = "private" if job.publish_at else job.privacy
+        if job.publish_at:
+            note = f" It goes public {job.publish_at.replace('T', ' ').rstrip('Z')} UTC."
+        if res.privacy and res.privacy != expected:
+            note = (f" YouTube set it to '{res.privacy}' instead of '{expected}'. "
                     "If it says 'locked as private', the API project needs an audit or "
                     "the channel needs attention in YouTube Studio.")
             log.warning("Privacy mismatch for #%d:%s", job.id, note)

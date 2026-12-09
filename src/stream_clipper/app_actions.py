@@ -74,15 +74,11 @@ class SettingsForm:
     ffmpeg: str = ""
     aspect: str = "9:16"
     split: float = 60.0                 # gameplay share in percent
-    shorts_cutoff: str = ""
-    shorts_max_videos: str = ""
     shorts_window_enabled: bool = True
     shorts_window_start: str = ""
     shorts_window_end: str = ""
     shorts_gap_hours: str = ""
-    ai_provider: str = ""
-    ai_model: str = ""
-    ai_api_key: str = ""
+    ai_titles: bool = True
 
 
 def form_from_config(cfg: Config) -> SettingsForm:
@@ -95,15 +91,16 @@ def form_from_config(cfg: Config) -> SettingsForm:
         ffmpeg=cfg.paths.ffmpeg,
         aspect=cfg.clip.aspect_ratio,
         split=cfg.clip.gameplay_ratio * 100,
-        shorts_cutoff=cfg.youtube.shorts_cutoff_date,
-        shorts_max_videos=str(cfg.youtube.shorts_max_videos),
         shorts_window_enabled=cfg.youtube.shorts_window_enabled,
         shorts_window_start=cfg.youtube.shorts_window_start,
         shorts_window_end=cfg.youtube.shorts_window_end,
         shorts_gap_hours=str(cfg.youtube.shorts_gap_hours),
-        ai_provider=cfg.youtube.ai_provider,
-        ai_model=cfg.youtube.ai_model,
+        ai_titles=cfg.youtube.ai_titles,
     )
+
+
+def _truthy(value: object) -> bool:
+    return value is True or str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def config_from_form(cfg: Config, form: SettingsForm) -> Config:
@@ -122,18 +119,10 @@ def config_from_form(cfg: Config, form: SettingsForm) -> Config:
         cfg.youtube.shorts_gap_hours = float(form.shorts_gap_hours.strip())
     except ValueError:
         raise ConfigError(["Hours between Shorts must be a number."]) from None
-    try:
-        cfg.youtube.shorts_max_videos = int(form.shorts_max_videos.strip())
-    except ValueError:
-        raise ConfigError(["Maximum videos per run must be a whole number."]) from None
-    cfg.youtube.shorts_cutoff_date = form.shorts_cutoff.strip()
     cfg.youtube.shorts_window_enabled = form.shorts_window_enabled
     cfg.youtube.shorts_window_start = form.shorts_window_start.strip()
     cfg.youtube.shorts_window_end = form.shorts_window_end.strip()
-    cfg.youtube.ai_provider = form.ai_provider.strip()
-    cfg.youtube.ai_model = form.ai_model.strip()
-    if form.ai_api_key.strip():
-        cfg.youtube.ai_api_key = form.ai_api_key.strip()
+    cfg.youtube.ai_titles = _truthy(form.ai_titles)
     problems = validate(cfg)
     if problems:
         raise ConfigError(problems)
@@ -151,10 +140,6 @@ def settings_env_updates(cfg: Config, form: SettingsForm,
         "STREAMCLIPPER_PATHS_FFMPEG": cfg.paths.ffmpeg,
         "STREAMCLIPPER_CLIP_ASPECT_RATIO": cfg.clip.aspect_ratio,
         "STREAMCLIPPER_CLIP_GAMEPLAY_RATIO": f"{cfg.clip.gameplay_ratio:.2f}",
-        "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE":
-            cfg.youtube.shorts_cutoff_date,
-        "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS":
-            str(cfg.youtube.shorts_max_videos),
         "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_ENABLED":
             str(cfg.youtube.shorts_window_enabled).lower(),
         "STREAMCLIPPER_YOUTUBE_SHORTS_WINDOW_START":
@@ -163,16 +148,13 @@ def settings_env_updates(cfg: Config, form: SettingsForm,
             cfg.youtube.shorts_window_end,
         "STREAMCLIPPER_YOUTUBE_SHORTS_GAP_HOURS":
             str(cfg.youtube.shorts_gap_hours),
-        "STREAMCLIPPER_YOUTUBE_AI_PROVIDER": cfg.youtube.ai_provider,
-        "STREAMCLIPPER_YOUTUBE_AI_MODEL": cfg.youtube.ai_model,
+        "STREAMCLIPPER_YOUTUBE_AI_TITLES": str(cfg.youtube.ai_titles).lower(),
     }
     if oauth_override:
         updates["STREAMCLIPPER_YOUTUBE_CLIENT_SECRET_FILE"] = \
             str(paths.default_client_secret())
     if form.password:
         updates["STREAMCLIPPER_OBS_PASSWORD"] = form.password
-    if form.ai_api_key.strip():
-        updates["STREAMCLIPPER_YOUTUBE_AI_API_KEY"] = form.ai_api_key.strip()
     return updates
 
 
@@ -187,7 +169,7 @@ def doctor_report(cfg: Config) -> str:
 
 
 def youtube_login(cfg: Config) -> tuple[str, dict[str, Any]]:
-    """Browser sign-in, used for uploads and scheduling.
+    """Browser sign-in, used for uploads.
     Returns the printed guidance and the chosen channel; raises on failure."""
     from stream_clipper.youtube import login
 
@@ -218,80 +200,54 @@ def install_ffmpeg() -> bool:
     return result.returncode == 0
 
 
-# -------------------------------------------------------------------- Shorts scheduler
-def run_shorts_scheduler(cfg: Config, apply: bool) -> str:
-    """Run the scheduler once and return everything it printed. Never raises."""
-    output = io.StringIO()
-    try:
-        from stream_clipper.shorts_runner import run_scheduler
-
-        with redirect_stdout(output):
-            run_scheduler(cfg, apply=apply)
-    except Exception as exc:
-        log.exception("Shorts scheduler failed in the desktop UI")
-        output.write(f"\nShorts scheduler could not run: {exc}\n")
-    return output.getvalue().strip() or "Scheduler finished without output."
+# ------------------------------------------------------------------- delete my data
+GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/connections"
+PRIVACY_EMAIL = "shadow7en@shortlark.in"
 
 
-def format_shorts_history(store, video_id: str | None = None) -> str:
-    from datetime import UTC, datetime
+def delete_my_data(cfg: Config, revoke_post=None, service_delete=None) -> str:
+    """Disconnect YouTube and delete the data Shortlark keeps, here and on shortlark.in.
+    Returns what happened, in plain words. Videos and anything else on YouTube are not
+    touched. `revoke_post` and `service_delete` exist for tests."""
+    from stream_clipper import shortlark_service, youtube
+    from stream_clipper.queue_db import UploadQueue
 
-    counts = store.counts()
-    lines = [
-        "Queue order: new Shorts first, prepared jobs next, retries last.",
-        "Retries continue when there are no new due Shorts.",
-    ]
-    if counts:
-        lines.append(
-            "Counts: " + ", ".join(
-                f"{status}={count}" for status, count in sorted(counts.items())
-            )
-        )
-    if video_id:
-        job = store.get_job(video_id)
-        if job is None:
-            return "\n".join([*lines, f"No saved scheduler history for {video_id}."])
-        jobs = [job]
+    token_path = cfg.token_path()
+    lines: list[str] = []
+    if token_path.is_file():
+        server = "shortlark.in could not be reached"
+        try:
+            client = youtube.YouTubeClient(youtube.load_credentials(token_path))
+            delete = service_delete or shortlark_service.delete_channel_data
+            server = ("shortlark.in deleted your channel's name and usage counts"
+                      if delete(client.access_token()) else
+                      "shortlark.in did not confirm the deletion")
+        except Exception as exc:
+            log.warning("step=delete_data Could not ask shortlark.in to delete: %s", exc)
+        lines.append(server + ".")
+        revoked = youtube.revoke_saved_token(token_path, revoke_post)
+        lines.append("Google withdrew Shortlark's access to your channel." if revoked else
+                     "Google did not confirm withdrawing access; you can remove Shortlark "
+                     f"at {GOOGLE_PERMISSIONS_URL}.")
+        token_path.unlink(missing_ok=True)
+        lines.append("Your YouTube sign-in was deleted from this PC.")
     else:
-        jobs = store.jobs(limit=1000)
-        if not jobs:
-            return "\n".join([*lines, "No Shorts scheduler jobs have been recorded."])
-
-    for job in jobs:
-        lines.append(
-            f"\n{job['video_id']}  {job['status']}  "
-            f"empty_attempts={job['empty_attempts']}  "
-            f"retry_attempts={job['retry_attempts']}"
-        )
-        if job["publish_at"]:
-            lines.append(f"  publish_at: {job['publish_at']}")
-        if job["transcript_source"]:
-            lines.append(f"  transcript_source: {job['transcript_source']}")
-        if job["last_error"]:
-            lines.append(f"  last_error: {job['last_error']}")
-        events = store.events(job["video_id"], limit=1000 if video_id else 5)
-        for event in events:
-            occurred = datetime.fromtimestamp(
-                event["occurred_at"], UTC,
-            ).astimezone().isoformat(timespec="seconds")
-            detail = f" - {event['details']}" if event["details"] else ""
-            lines.append(f"  {occurred}  {event['event']}{detail}")
-    return "\n".join(lines)
-
-
-def shorts_history_text(video_id: str | None = None) -> str:
-    """History of one Short or all of them, or a plain error message. Never raises."""
-    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
-
-    store = None
+        lines.append("You were not signed in to YouTube on this PC.")
+    q = UploadQueue(paths.queue_db())
     try:
-        store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
-        return format_shorts_history(store, video_id)
-    except (OSError, sqlite3.Error) as exc:
-        return f"Could not read Shorts scheduler history: {exc}"
+        forgot = q.forget_youtube_data()
     finally:
-        if store is not None:
-            store.close()
+        q.close()
+    lines.append(f"Removed {forgot} uploaded Short(s) and their YouTube video IDs from "
+                 "Shortlark's list. Your clip files are kept.")
+    lines.append("Nothing on YouTube was changed or deleted: your videos, titles and "
+                 "schedules stay as they are.")
+    if not any("shortlark.in deleted" in line for line in lines):
+        lines.append("Anything shortlark.in still keeps about your channel is deleted "
+                     "automatically within 30 days. To have it deleted sooner, write to "
+                     f"{PRIVACY_EMAIL}.")
+    log.info("step=delete_data %s", " ".join(lines))
+    return "\n".join(lines)
 
 
 # ------------------------------------------------------------------------ upload queue
@@ -305,8 +261,9 @@ def upload_queue_text() -> str:
         lines = [f"#{j.id}  {j.status}  {j.title}\n    {j.clip_path}"
                  for j in jobs]
         counts = q.counts()
-        summary = (f"{counts['pending']} pending, {counts['uploading']} uploading, "
-                   f"{counts['done']} done, {counts['failed']} failed")
+        summary = (f"{counts['review']} to review, {counts['pending']} approved and waiting, "
+                   f"{counts['uploading']} uploading, {counts['done']} done, "
+                   f"{counts['failed']} failed")
         return summary + "\n\n" + ("\n\n".join(lines) if lines else "The upload queue is empty.")
     finally:
         q.close()
@@ -322,8 +279,8 @@ def upload_queue_status() -> str:
             counts = q.counts()
         finally:
             q.close()
-        return (f"Upload queue: {counts['pending']} pending, {counts['uploading']} uploading, "
-                f"{counts['failed']} failed")
+        return (f"{counts['review']} to review · upload queue: {counts['pending']} waiting, "
+                f"{counts['uploading']} uploading, {counts['failed']} failed")
     except (OSError, sqlite3.Error) as exc:
         return f"Upload queue unavailable: {exc}"
 

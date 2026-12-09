@@ -33,6 +33,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("stream_clipper.shortlark_service.BUILTIN_CLIENT_FILE",
                         tmp_path / "no-builtin-client.json")
     monkeypatch.delenv("SHORTLARK_SERVICE_URL", raising=False)
+    # Never query or change the real Windows Task Scheduler.
+    monkeypatch.setattr("stream_clipper.automation._schtasks", lambda _args, _runner: None)
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
