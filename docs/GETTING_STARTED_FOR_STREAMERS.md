@@ -145,41 +145,62 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
 
 ## 7. AI Shorts (preview)
 
-AI Shorts turns each replay into a finished Short: it listens to what you said, lets your
-AI pick the best part and write the title, cuts the pauses, adds word-by-word captions and a
-hook, uploads it as private and gives it a publish time. It is off until you turn it on.
+AI Shorts turns each replay you save into one edited Short, after your stream. It trims
+the replay to the best part, cuts long pauses, adds word-by-word captions, a short hook at
+the start and a few smooth zooms on the big moments, and keeps your face in frame. The
+finished Short then waits on the **Review** page like every other Short, with a title,
+description and tags written by AI. **Nothing is uploaded until you press Approve & upload
+on that Short.** It is off until you turn it on.
 
-1. Open **Settings > AI Shorts** and turn on **Make, upload and schedule each replay with
-   AI**. Your AI key from section 3 is used.
-2. Choose when Shorts may go public (default 10:00 to 22:00, one hour apart).
-3. If OBS records your mic and the game on separate tracks, pick them under **Microphone
-   track** and **Game audio track**. Then pauses are only cut when the game is quiet too.
-   For example, if OBS track 1 is everything mixed, track 2 your mic and track 3 the game,
-   pick 2 and 3. The Short itself keeps the same sound as your normal clips (track 1).
+1. Sign in to YouTube (section 4). AI Shorts uses that sign-in to ask shortlark.in for the
+   edit plan.
+2. Open **Settings > AI Shorts** and turn on **Edit each saved replay into a Short with
+   AI**.
+3. Pick a **Caption style**: **Bold** (big white words, the spoken word in yellow),
+   **Clean** (lighter, thinner outline) or **Boxed** (words on a dark box). Turn
+   captions, the hook or zooms off if you don't want them.
+4. If OBS records your mic and the game on separate tracks, type them under **Mic track**
+   and **Game track**. Then pauses are only cut when the game is quiet too. For example, if
+   OBS track 1 is everything mixed, track 2 your mic and track 3 the game, type 2 and 3.
    OBS sends every source to every track until you change it: in OBS open **Edit >
    Advanced Audio Properties**, tick only your mic on track 2 and only desktop/game audio
    on track 3 (keep both on track 1). Shortlark tells you if the two tracks still sound
    the same.
-   Shortlark listens for Hindi and English and writes captions in Roman letters.
-4. Optional: **Let me approve each Short before it is uploaded**. AI Shorts are saved in
-   their own folder, **Shortlark AI Shorts** on your Desktop; press **Browse…** under
-   **Save AI Shorts in** to pick another folder.
 5. Press **Save**, then **Stop** and **Start** on the Dashboard's Clipper card.
+
+During the stream just press **Save Replay**. Each replay waits until you stop streaming
+and recording, then it is edited. The **Review** page shows the ones being made: "Waiting
+for the stream to end", "Editing… Making the video", and so on. If one says what went wrong
+with a **Retry** button, read the message and press **Retry** when you're ready.
+
+When the Short is ready it appears in Review with an **AI edit** label that says what was
+done (for example "Edited to 38 s · captions · hook · 2 zooms"). Press **▶ Watch clip**,
+then:
+
+- **Approve & upload** to upload it with the title, description, tags and publish time you
+  see (change any of them first).
+- **Make the edit again** for a new AI edit of the same replay; the new one comes back to
+  Review.
+- **Discard** to never upload it.
+
+If you didn't speak in a replay, it becomes a plain Short (the whole replay, no captions)
+with your usual title.
+
+**Your face in frame.** When your cam is in a corner, the Short shows gameplay on top and
+your cam below. When your cam is full screen (a "Just Chatting" style scene), the Short
+keeps it full and crops a tall picture that follows your face, gliding smoothly like a
+camera operator and staying still for small head moves. If you switch scenes during the
+replay, the Short switches layout at that moment.
 
 The first AI Short takes longer: Shortlark downloads its speech model once (about 1.6 GB)
 and, if your PC has an NVIDIA graphics card, NVIDIA's GPU files (about 0.55 GB). After that
-each Short takes only seconds to understand.
+each Short takes only seconds to understand. Shortlark listens for Hindi and English and
+writes captions in Roman letters.
 
-During the stream just press **Save Replay**. The **AI Shorts** card on the Dashboard shows
-each one: saved, being made, waiting for you, or scheduled with its time. Shorts are made
-after you stop streaming, unless you turn on **Make Shorts during the stream**.
-
-If a Short says **Needs you**, read the message. **Retry** tries again. **Upload again**
-appears only when Shortlark cannot tell whether an upload finished: first look in YouTube
-Studio, and press it only if the Short is not there.
-
-Only the words you said, their timings, loudness numbers and the game name are sent to your
-AI. Never the video or your keys.
+**What is sent.** Speech recognition runs on your PC. Only the words you said, their
+timings, loudness numbers and the game name go to shortlark.in, with your YouTube sign-in,
+to get the edit plan. Never the video or the sound. AI Shorts are saved in their own folder,
+**Shortlark AI Shorts** on your Desktop.
 
 ## Troubleshooting
 

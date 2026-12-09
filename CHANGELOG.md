@@ -5,6 +5,25 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Added
+- **AI Shorts (preview, off by default).** Turn on **Settings > AI Shorts** and each replay
+  you save becomes one edited Short after the stream: trimmed to the best part, long pauses
+  cut, word-by-word captions, a hook and smooth zooms on the big moments. It then waits on
+  the **Review** page with an AI title, description and tags. Nothing uploads until you
+  approve it there. **Make the edit again** asks for a new edit of the same replay.
+- **Caption styles** for AI Shorts: Bold, Clean or Boxed.
+- **Full-screen cam Shorts follow your face.** When your cam fills the screen, the Short
+  keeps it full and the tall crop glides after your face like a camera operator, staying
+  still for small head moves. A replay that switches scenes changes layout at the switch.
+- The Review page shows the AI Shorts being made ("Waiting for the stream to end",
+  "Editing…") and any that need you, with a plain reason and **Retry**.
+
+### Notes
+- Speech recognition runs on your PC. Only the words, their timings, loudness numbers and
+  the game name go to shortlark.in for the edit plan, with your YouTube sign-in.
+- Finished AI Shorts edits are forgotten after 30 days; **Disconnect and delete my data**
+  forgets them at once.
+
 ## [1.6.1] - 2026-12-10
 
 ### Fixed

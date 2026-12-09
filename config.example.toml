@@ -74,6 +74,27 @@ ai_titles = true           # suggest a title from the clip's sound (sent to shor
 # "OBS scene name" = "Game name used in {game}"
 # "Valorant Main" = "Valorant"
 
+[ai_shorts]
+# Edit each saved replay into ONE Short with AI, after the stream. The finished Short waits
+# on the Review page like any other: nothing uploads until you approve it there.
+# Speech recognition runs on this PC; only the words (never sound or video) and loudness
+# numbers go to shortlark.in for the edit plan. Uses your YouTube sign-in, like AI titles.
+enabled = false
+process_when = "after_stream"   # after_stream | live (works during the stream, slower)
+language = "hi"                 # "hi" Hindi/Hinglish, "en" English, "" detect
+whisper_model = "large-v3-turbo"
+whisper_device = "auto"         # auto | cuda | cpu
+mic_track = 0                   # OBS track with only your mic (0 = clip.audio_tracks)
+game_track = 0                  # OBS track with only game sound (0 = none)
+quiet_db = -45.0                # quieter than this counts as a pause
+silence_seconds = 1.5           # shortest pause that is cut
+captions = true                 # word-by-word captions
+caption_style = "bold"          # bold | clean | boxed
+hook = true                     # hook text for the first seconds
+zooms = true                    # smooth punch-in zooms on the big moments
+max_attempts = 5
+output_dir = ""                 # empty = Desktop\Shortlark AI Shorts
+
 [general]
 timezone = "Asia/Calcutta"
 notifications = true

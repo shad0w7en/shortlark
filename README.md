@@ -330,6 +330,44 @@ Official references: [YouTube upload/audit guidance](https://developers.google.c
 [revoking a token](https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke),
 [Shorts length/aspect ratio](https://support.google.com/youtube/answer/15424877).
 
+### AI Shorts (preview)
+
+With `[ai_shorts] enabled = true` (**Settings > AI Shorts**), each replay saved with the OBS
+hotkey becomes one edited Short instead of a plain clip, and that Short goes to **Review**:
+
+1. **Wait.** With `process_when = "after_stream"` (the default) nothing runs while OBS is
+   streaming or recording; `live` works at once on a few CPU threads at low priority.
+2. **Transcribe** on this PC with faster-whisper (`whisper_model`, `language`), and measure
+   the loudness of the mic and game tracks (`mic_track`, `game_track`).
+3. **Plan.** The words with timings, loudness per second, quiet stretches and the game name
+   go to `POST https://shortlark.in/api/v1/ai/edit-plan` with your YouTube access token
+   (like AI titles; `SHORTLARK_SERVICE_URL` for a local server). The answer is checked: 1-3
+   kept ranges, a hook, title, description, 3-5 hashtags, Roman captions for Hindi, and up to
+   3 zooms. Anything unusable is replaced by a safe default (the whole replay, zooms on the
+   loudest game moments). No speech: the whole replay with the template title and no AI.
+4. **Render** once with FFmpeg: the kept parts, pauses cut, the layout (below), word-by-word
+   captions in `caption_style` `bold`, `clean` or `boxed`, the hook, and with `zooms = true`
+   smooth 1.0 → 1.15 punch-ins on the gameplay (the cam panel is not zoomed).
+5. **Review.** One item with the file, the AI title, description and tags, an **AI edit**
+   label and a suggested publish time. **Approve & upload** uploads exactly that, like any
+   Short; **Make the edit again** plans and renders it again; **Discard** never uploads it.
+
+Each step is saved, so a restart continues where it stopped. Temporary problems are retried
+with backoff (`max_attempts`); the AI's daily limit waits for its Retry-After; a refused
+sign-in or a missing speech engine holds the Short with a plain message and **Retry**. AI
+Shorts never upload, schedule or edit anything on YouTube themselves. With
+`clip.delete_source_after_clip` the replay is deleted only after its Short leaves Review, so
+it can be made again. Finished AI jobs are forgotten after 30 days, and **Disconnect and
+delete my data** forgets them at once. Files go to `output_dir` (default
+`Desktop\Shortlark AI Shorts`).
+
+**Full-screen cam.** In a scene where the cam covers the screen, the Short is the full cam
+cropped to 9:16, and the crop follows the face: positions are median-smoothed, small moves
+inside a dead zone (4% of the width) are ignored, and the crop glides to the face's new
+place with an eased start and stop, never faster than 25% of the width per second, always
+inside the picture. A replay that switches between a corner-cam scene and a full-screen cam
+scene uses each scene's own layout and cuts between them exactly at the switch.
+
 ### How the layout is chosen
 
 1. **Cam covers 50% or more** of the canvas: a full-height 9:16 crop centred on the cam.
