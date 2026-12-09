@@ -153,21 +153,55 @@ def clip_window(duration: float, cfg: ClipConfig) -> tuple[float, float]:
 
 
 def pan_expression(points: tuple[tuple[float, int], ...]) -> str:
-    """FFmpeg expression for a crop edge that moves in straight lines between points
-    (time in seconds, x in pixels), holding still before the first and after the last.
-    Commas are escaped for use inside a filter graph."""
+    """FFmpeg expression for a crop edge that glides between points (time in seconds, x in
+    pixels) with an eased start and stop (smoothstep), holding still before the first,
+    after the last and between two equal points. Commas are escaped for use inside a
+    filter graph."""
     expr = str(points[-1][1])
     for (ta, xa), (tb, xb) in reversed(list(itertools.pairwise(points))):
+        if xa == xb:
+            expr = f"if(lt(t,{tb:.3f}),{xa},{expr})"
+            continue
         span = max(tb - ta, 1e-3)
-        expr = f"if(lt(t,{tb:.3f}),{xa}+({xb - xa})*(t-{ta:.3f})/{span:.3f},{expr})"
+        u = f"((t-{ta:.3f})/{span:.3f})"
+        expr = f"if(lt(t,{tb:.3f}),{xa}+({xb - xa})*{u}*{u}*(3-2*{u}),{expr})"
     t0, x0 = points[0]
     return f"if(lt(t,{t0:.3f}),{x0},{expr})".replace(",", r"\,")
 
 
-def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
+ZOOM_AMOUNT = 0.15    # a punch-in goes from 1.0 to 1.15
+ZOOM_RAMP = 0.25      # seconds to ease in and out of a punch-in
+
+
+def zoom_expression(spans: tuple[tuple[float, float], ...], amount: float = ZOOM_AMOUNT,
+                    ramp: float = ZOOM_RAMP) -> str:
+    """zoompan zoom factor over the input time `it`: 1 outside the spans, easing up to
+    1 + amount at the start of each span and back down at its end. Commas escaped."""
+    terms = []
+    for a, b in spans:
+        r = max(min(ramp, (b - a) / 2), 0.01)
+        u = f"min(clip((it-{a:.3f})/{r:.3f},0,1),clip(({b:.3f}-it)/{r:.3f},0,1))"
+        terms.append(f"{u}*{u}*(3-2*{u})")
+    return f"1+{amount}*({'+'.join(terms)})".replace(",", r"\,")
+
+
+def zoom_filter(spans: tuple[tuple[float, float], ...], w: int, h: int, fps: float) -> str:
+    """A smooth punch-in on a w x h picture during each span (picture time), or "" for no
+    spans. The fps filter first keeps zoompan at one frame out per frame in."""
+    if not spans:
+        return ""
+    rate = f"{fps:.3f}".rstrip("0").rstrip(".") if fps > 0 else "30"
+    return (f",fps={rate},zoompan=z={zoom_expression(spans)}:"
+            f"x=iw/2-(iw/zoom/2):y=ih/2-(ih/zoom/2):d=1:s={w}x{h}:fps={rate}")
+
+
+def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "",
+                 zooms: tuple[tuple[float, float], ...] = (), fps: float = 0.0) -> str:
     """The layout part of the filter graph: [source] in, the laid-out picture out (no output
     label, so the caller adds what follows). `tag` keeps inner labels unique when several
-    layouts share one graph."""
+    layouts share one graph. `zooms` (picture time) punch in on the gameplay: the top
+    panel of a stacked layout (the cam stays as it is), otherwise the whole picture, on
+    top of any moving crop."""
     split = ""
     top_in = bottom_in = f"[{source}]"
     if source != "0:v":  # a filter output can only be used once
@@ -177,7 +211,7 @@ def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
         assert plan.gameplay and plan.facecam
         return split + (
             f"{top_in}{plan.gameplay.as_crop()},scale={plan.output_w}:{plan.top_h}:flags=lanczos,"
-            f"setsar=1[{tag}top];"
+            f"setsar=1{zoom_filter(zooms, plan.output_w, plan.top_h, fps)}[{tag}top];"
             f"{bottom_in}{plan.facecam.as_crop()},scale={plan.output_w}:{plan.bottom_h}:flags=lanczos,"
             f"setsar=1[{tag}bot];"
             f"[{tag}top][{tag}bot]vstack=inputs=2"
@@ -189,7 +223,7 @@ def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
             s = plan.single
             crop = f"crop={s.w}:{s.h}:{pan_expression(plan.pan)}:{s.y}"
         return (f"[{source}]{crop},scale={plan.output_w}:{plan.output_h}:"
-                "flags=lanczos,setsar=1")
+                "flags=lanczos,setsar=1" + zoom_filter(zooms, plan.output_w, plan.output_h, fps))
     if plan.kind == "blur":
         background_h = round(270 * plan.output_h / plan.output_w)
         return (
@@ -200,15 +234,17 @@ def layout_graph(plan: LayoutPlan, source: str = "0:v", tag: str = "") -> str:
             f"[{tag}fgsrc]scale={plan.output_w}:{plan.output_h}:force_original_aspect_ratio=decrease,"
             f"setsar=1[{tag}fg];"
             f"[{tag}bg][{tag}fg]overlay=(W-w)/2:(H-h)/2"
+            + zoom_filter(zooms, plan.output_w, plan.output_h, fps)
         )
     raise ValueError(plan.kind)  # pragma: no cover
 
 
 def video_filter(plan: LayoutPlan, cfg: ClipConfig, subtitles: str | None = None,
-                 source: str = "0:v", ass: str | None = None) -> str:
+                 source: str = "0:v", ass: str | None = None,
+                 zooms: tuple[tuple[float, float], ...] = (), fps: float = 0.0) -> str:
     """The layout filter graph ending in [v]. `source` is the picture to lay out (the
     replay, or a cut-and-joined stream); `ass` burns in an ASS subtitle file."""
-    graph = layout_graph(plan, source)
+    graph = layout_graph(plan, source, zooms=zooms, fps=fps)
     if subtitles:
         style = ("FontName=Arial,FontSize=13,Bold=1,PrimaryColour=&H00FFFFFF,"
                  "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,"

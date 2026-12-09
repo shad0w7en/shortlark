@@ -11,7 +11,7 @@ import json
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
-from datetime import date, time
+from datetime import time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,7 +24,18 @@ ENV_PREFIX = "STREAMCLIPPER_"
 RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG", "STREAMCLIPPER_DEV"}
 # Settings from older versions that are now ignored, so existing setups keep loading.
 # 1.3.x: scheduling had its own Google client; now it uses the upload sign-in.
-RETIRED = {"youtube": {"scheduler_client_secret_file", "scheduler_token_file"}}
+# 1.6: the scheduler for existing videos, caption downloads and own AI keys are gone.
+RETIRED = {"youtube": {
+    "scheduler_client_secret_file", "scheduler_token_file",
+    "shorts_cutoff_date", "shorts_max_videos", "shorts_transcript_sources",
+    "shorts_max_attempts", "shorts_caption_wait_hours",
+    "ai_provider", "ai_model", "ai_api_key", "ai_min_interval_seconds",
+}, "ai_shorts": {
+    # AI Shorts used to upload and schedule on their own; now every Short is reviewed and
+    # its publish time is chosen on the Review page (youtube.shorts_window_*).
+    "review_before_upload", "gap_hours", "window_start", "window_end", "min_lead_minutes",
+}}
+CAPTION_STYLES = ("bold", "clean", "boxed")
 
 
 class ConfigError(Exception):
@@ -102,20 +113,11 @@ class YouTubeConfig:
     limit_pause_hours: float = 6.0
     client_secret_file: str = ""
     token_file: str = ""
-    shorts_cutoff_date: str = "2026-01-01"
-    shorts_max_videos: int = 0
     shorts_window_enabled: bool = True
     shorts_window_start: str = "10:00"
     shorts_window_end: str = "22:00"
     shorts_gap_hours: float = 2.0
-    shorts_transcript_sources: list[str] = field(
-        default_factory=lambda: ["yt-dlp", "youtube_api"])
-    shorts_max_attempts: int = 3
-    shorts_caption_wait_hours: float = 48.0
-    ai_provider: str = "gemini"
-    ai_model: str = "gemini-3.5-flash-lite"
-    ai_api_key: str = ""
-    ai_min_interval_seconds: float = 4.0
+    ai_titles: bool = True   # draft titles from the clip's sound via shortlark.in
     dry_run: str = "auto"  # auto = on only in development (STREAMCLIPPER_DEV=1); on | off
 
 
@@ -131,15 +133,11 @@ AI_SHORTS_FOLDER = "Shortlark AI Shorts"
 
 @dataclass
 class AiShortsConfig:
-    """AI Shorts: transcribe locally, AI edit plan, one render, private upload with a
-    publish time. Off by default; when off, replays are handled exactly as before."""
+    """AI Shorts: after the stream, each saved replay is transcribed on this PC, edited by an
+    AI plan from shortlark.in and rendered once; the finished Short then waits on the Review
+    page like any other. Off by default; when off, replays are handled as plain clips."""
     enabled: bool = False
     process_when: str = "after_stream"  # after_stream | live
-    review_before_upload: bool = False
-    gap_hours: float = 1.0
-    window_start: str = "10:00"  # Asia/Kolkata
-    window_end: str = "22:00"
-    min_lead_minutes: int = 30  # a publish time is at least this far ahead
     whisper_model: str = "large-v3-turbo"
     whisper_device: str = "auto"  # auto | cuda | cpu
     language: str = "hi"  # Hindi + English speech; "en" for English only, "" = detect
@@ -148,7 +146,9 @@ class AiShortsConfig:
     quiet_db: float = -45.0  # audio below this (dBFS) counts as quiet
     silence_seconds: float = 1.5  # shortest quiet pause that is cut
     captions: bool = True
+    caption_style: str = "bold"  # bold (word highlight) | clean | boxed
     hook: bool = True
+    zooms: bool = True  # short punch-in zooms on the big moments
     max_attempts: int = 5
     output_dir: str = ""  # empty = Desktop\Shortlark AI Shorts (apart from the clipper's)
 
@@ -182,6 +182,13 @@ class Config:
         return ZoneInfo(self.general.timezone)
 
     def client_secret_path(self) -> Path:
+        """Shortlark's built-in Google client in release builds (1.5+). A client file of
+        your own is used only when running from source without one."""
+        from stream_clipper.shortlark_service import builtin_client
+
+        builtin = builtin_client()
+        if builtin is not None:
+            return builtin
         return Path(self.youtube.client_secret_file or paths.default_client_secret())
 
     def token_path(self) -> Path:
@@ -190,6 +197,7 @@ class Config:
 
     def output_dir_for(self, replay_dir: Path) -> Path:
         return Path(self.paths.output_dir) if self.paths.output_dir else replay_dir / "Shorts"
+
 
     def ai_shorts_dir(self) -> Path:
         """Where finished AI Shorts go: their own folder, never mixed with the clipper's.
@@ -202,7 +210,7 @@ class Config:
 
 
 def dry_run_active(youtube: YouTubeConfig) -> bool:
-    """Dry run: no uploads and no YouTube changes; what would be sent is only logged."""
+    """Dry run: no uploads; what would be sent is only logged."""
     if youtube.dry_run == "auto":
         return paths.dev_mode()
     return youtube.dry_run == "on"
@@ -415,31 +423,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("youtube.max_attempts must be at least 1")
     if y.limit_pause_hours <= 0:
         p.append("youtube.limit_pause_hours must be more than 0")
-    if y.shorts_max_videos < 0:
-        p.append("youtube.shorts_max_videos must be 0 (unlimited) or more")
     if y.shorts_gap_hours <= 0:
         p.append("youtube.shorts_gap_hours must be more than 0")
-    sources = y.shorts_transcript_sources
-    if (not sources or len(set(sources)) != len(sources)
-            or not set(sources) <= {"yt-dlp", "youtube_api"}):
-        p.append("youtube.shorts_transcript_sources must list yt-dlp and/or youtube_api "
-                 "once each, in the order to try them")
-    if y.shorts_max_attempts < 1:
-        p.append("youtube.shorts_max_attempts must be at least 1")
-    if y.shorts_caption_wait_hours <= 0:
-        p.append("youtube.shorts_caption_wait_hours must be more than 0")
-    if y.ai_min_interval_seconds < 0:
-        p.append("youtube.ai_min_interval_seconds must be 0 or more")
-    if y.dry_run not in {"auto", "on", "off"}:
-        p.append(f"youtube.dry_run must be auto, on or off, got {y.dry_run!r}")
-    if y.ai_provider not in {"gemini", "claude", "gpt"}:
-        p.append("youtube.ai_provider must be gemini, claude or gpt")
-    if not y.ai_model.strip():
-        p.append("youtube.ai_model must not be empty")
-    try:
-        date.fromisoformat(y.shorts_cutoff_date)
-    except ValueError:
-        p.append("youtube.shorts_cutoff_date must be an ISO date (YYYY-MM-DD)")
     try:
         start = time.fromisoformat(y.shorts_window_start)
         end = time.fromisoformat(y.shorts_window_end)
@@ -456,6 +441,8 @@ def validate(cfg: Config) -> list[str]:
         ZoneInfo(g.timezone)
     except (ZoneInfoNotFoundError, ValueError):
         p.append(f"general.timezone {g.timezone!r} is not a known time zone (try Asia/Kolkata)")
+    if y.dry_run not in {"auto", "on", "off"}:
+        p.append(f"youtube.dry_run must be auto, on or off, got {y.dry_run!r}")
     p.extend(_validate_ai_shorts(cfg.ai_shorts))
     if g.log_level.upper() not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
         p.append("general.log_level must be DEBUG, INFO, WARNING or ERROR")
@@ -466,16 +453,6 @@ def _validate_ai_shorts(a: AiShortsConfig) -> list[str]:
     p: list[str] = []
     if a.process_when not in {"after_stream", "live"}:
         p.append("ai_shorts.process_when must be after_stream or live")
-    if not 0.25 <= a.gap_hours <= 24:
-        p.append("ai_shorts.gap_hours must be between 0.25 and 24")
-    try:
-        start, end = time.fromisoformat(a.window_start), time.fromisoformat(a.window_end)
-        if start >= end:
-            p.append("ai_shorts.window_start must be earlier than window_end")
-    except ValueError:
-        p.append("ai_shorts.window_start and window_end must use HH:MM")
-    if not 15 <= a.min_lead_minutes <= 24 * 60:
-        p.append("ai_shorts.min_lead_minutes must be between 15 and 1440")
     if not a.whisper_model.strip():
         p.append("ai_shorts.whisper_model must not be empty")
     if a.whisper_device not in {"auto", "cuda", "cpu"}:
@@ -488,6 +465,9 @@ def _validate_ai_shorts(a: AiShortsConfig) -> list[str]:
         p.append("ai_shorts.quiet_db must be between -90 and -10")
     if not 0.5 <= a.silence_seconds <= 10:
         p.append("ai_shorts.silence_seconds must be between 0.5 and 10")
+    if a.caption_style not in CAPTION_STYLES:
+        p.append(f"ai_shorts.caption_style must be {', '.join(CAPTION_STYLES)}, "
+                 f"got {a.caption_style!r}")
     if a.max_attempts < 1:
         p.append("ai_shorts.max_attempts must be at least 1")
     return p

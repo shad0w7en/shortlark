@@ -1,4 +1,5 @@
-"""Edit plans: fake AI replies, including bad, extreme and hostile ones."""
+"""Edit plans: the request sent to shortlark.in and fake replies, including bad, extreme
+and hostile ones."""
 
 from __future__ import annotations
 
@@ -7,8 +8,8 @@ import json
 import pytest
 
 from stream_clipper import edit_plan as ep
+from stream_clipper.ai_titles import AIError
 from stream_clipper.audio_levels import Levels
-from stream_clipper.shorts_errors import SchedulerError
 from stream_clipper.transcribe import Transcript, Word
 
 TEMPLATE = ("Valorant | 06 Dec #Shorts", "Clipped live.\n\n#Shorts")
@@ -39,8 +40,8 @@ GOOD = {"keep": [{"start": 2, "end": 25}], "hook": "Ye clutch dekho!",
 def plan(reply, transcript=None, lv=None, duration=30.0, **kw):
     sent = {}
 
-    def ask(system, user):
-        sent.update(system=system, user=user)
+    def ask(body):
+        sent.update(body=body)
         return reply
 
     transcript = transcript or talk((3, 4, "bhai"), (4, 5, "dekho"), (20, 21, "clutch"))
@@ -58,13 +59,33 @@ def test_good_reply_trims_and_keeps_metadata():
     assert p.hashtags == ["#valorant", "#clutch", "#shorts"]
 
 
-def test_only_text_numbers_and_game_are_sent():
+def test_only_text_numbers_and_game_are_sent_as_the_contract_says():
     _, sent = plan(GOOD)
-    data = json.loads(sent["user"].split("\n", 1)[1])
+    data = sent["body"]
     assert set(data) == {"game", "clip_seconds", "transcript_phrases",
-                         "loudness_dbfs_per_second", "quiet_stretches"}
-    assert data["game"] == "Valorant" and data["transcript_phrases"][0]["text"] == "bhai dekho"
-    assert "untrusted" in sent["system"]
+                         "loudness_dbfs_per_second", "quiet_stretches", "want_roman"}
+    assert data["game"] == "Valorant" and data["clip_seconds"] == 30.0
+    assert data["transcript_phrases"][0] == {"id": 0, "start": 3, "end": 5,
+                                             "text": "bhai dekho"}
+    assert data["want_roman"] is False
+    assert all(len(pair) == 2 and -120 <= pair[0] <= 0 for pair in
+               data["loudness_dbfs_per_second"])
+    json.dumps(data, allow_nan=False)                     # plain JSON, no NaN
+
+
+def test_the_request_stays_inside_the_server_limits():
+    words = [Word(i * 0.5, i * 0.5 + 0.4, "x" * 400) for i in range(1300)]   # 650 s
+    lv = Levels(0.25, [-200.0] * 2800, [5.0] * 2800)
+    body, _ = ep.build_request(Transcript(words, "hi"), lv, 700.0, "G" * 300,
+                               [(i, i + 0.5) for i in range(300)])
+    assert len(body["game"]) == 100 and body["clip_seconds"] == 600.0
+    assert len(body["transcript_phrases"]) <= 400
+    assert all(len(p["text"]) <= 300 for p in body["transcript_phrases"])
+    assert sum(len(p["text"]) for p in body["transcript_phrases"]) <= 12000
+    assert len(body["loudness_dbfs_per_second"]) <= 600
+    assert all(-120 <= v <= 0 for pair in body["loudness_dbfs_per_second"] for v in pair)
+    assert len(body["quiet_stretches"]) <= 200
+    assert len(json.dumps(body).encode()) < 256 * 1024
 
 
 def test_silence_is_cut_only_when_mic_and_game_are_quiet():
@@ -120,7 +141,7 @@ def test_no_speech_uses_the_template_and_no_ai():
     ["not", "an", "object"],
 ])
 def test_unusable_metadata_is_an_error_to_retry(reply):
-    with pytest.raises(SchedulerError):
+    with pytest.raises(AIError):
         plan(reply)
 
 
@@ -140,7 +161,7 @@ def test_hook_can_be_turned_off():
 def test_devanagari_phrases_get_roman_captions_from_the_ai():
     t = talk((1, 2, "भाई"), (2, 3, "देखो"), (10, 11, "GG"))
     p, sent = plan({**GOOD, "roman": {"0": "bhai dekho"}}, transcript=t)
-    assert '"roman"' in sent["system"]
+    assert sent["body"]["want_roman"] is True
     assert [w.text for w in p.captions] == ["bhai", "dekho", "GG"]
     assert p.captions[0].start == 1 and p.captions[1].end == pytest.approx(3)
 
@@ -169,3 +190,46 @@ def test_hook_drops_emoji_the_caption_font_cannot_draw():
     assert clean_hook("1v1 CLUTCH 🔥🔥") == "1v1 CLUTCH"
     assert clean_hook("🔥") == ""
     assert clean_hook("Kya shot hai! ✨ 100%") == "Kya shot hai! 100%"
+
+
+# --- zooms -------------------------------------------------------------------------------
+
+def test_the_ais_zooms_are_used_when_they_fit():
+    p, _ = plan({**GOOD, "zooms": [{"at": 5, "seconds": 1.5}, {"at": 20, "seconds": 9}]})
+    assert p.zooms == [(5.0, 6.5), (20.0, 23.0)]           # 9 s is shortened to 3 s
+
+
+@pytest.mark.parametrize("zooms", [
+    [{"at": 24.5, "seconds": 2}],                 # runs past the kept part
+    [{"at": "5", "seconds": 1}],
+    [{"at": float("inf"), "seconds": 1}],
+    "zoom everywhere",
+])
+def test_unusable_zooms_fall_back_to_the_loudest_game_moments(zooms):
+    lv = levels(30, game_loud=[(12, 13)])
+    p, _ = plan({**GOOD, "zooms": zooms}, lv=lv)
+    assert len(p.zooms) == 1 and p.zooms[0][0] <= 12.5 <= p.zooms[0][1]
+    assert any("loudest" in n for n in p.notes)
+
+
+def test_no_more_than_three_zooms_and_none_when_turned_off():
+    many = [{"at": a, "seconds": 1} for a in (3, 6, 9, 12, 15)]
+    p, _ = plan({**GOOD, "zooms": many})
+    assert len(p.zooms) == 3
+    p, _ = plan({**GOOD, "zooms": many}, want_zooms=False)
+    assert p.zooms == []
+
+
+def test_a_quiet_game_gets_no_fallback_zooms():
+    p, _ = plan(GOOD)
+    assert p.zooms == []
+
+
+def test_no_speech_still_zooms_on_loud_moments():
+    p, sent = plan(GOOD, transcript=Transcript([], ""), lv=levels(30, game_loud=[(10, 11)]))
+    assert sent == {} and len(p.zooms) == 1
+
+
+def test_zooms_round_trip_through_json():
+    p, _ = plan({**GOOD, "zooms": [{"at": 5, "seconds": 1.5}]})
+    assert ep.EditPlan.from_json(json.loads(json.dumps(p.to_json()))).zooms == p.zooms

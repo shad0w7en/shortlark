@@ -210,3 +210,76 @@ def test_real_render_with_a_moving_crop(tmp_path):
                   [(0.0, 2.0), (2.0, 4.0)], [], "", tmp_path, layouts=[STACKED, moving])
     out = probe(find_ffprobe(Path(ffmpeg)), dst)
     assert (out.width, out.height) == (1080, 1920)
+
+
+# --- zoom punch-ins and caption looks ---------------------------------------------------
+
+def _zoom_at(expr: str, t: float) -> float:
+    plain = expr.replace(r"\,", ",").replace("it", "_t")
+    return eval(plain, {"min": min, "clip": lambda x, a, b: max(a, min(x, b)),
+                        "_t": t})
+
+
+def test_a_punch_in_eases_up_holds_and_eases_back():
+    from stream_clipper.ffmpeg import ZOOM_AMOUNT, zoom_expression
+
+    expr = zoom_expression(((1.0, 3.0),))
+    assert expr.count(r"\,") == expr.count(",")
+    assert _zoom_at(expr, 0.5) == 1.0 and _zoom_at(expr, 3.5) == 1.0
+    assert _zoom_at(expr, 2.0) == pytest.approx(1 + ZOOM_AMOUNT)
+    assert 1.0 < _zoom_at(expr, 1.1) < _zoom_at(expr, 1.2) < 1 + ZOOM_AMOUNT   # eased in
+    assert 1.0 < _zoom_at(expr, 2.9) < 1 + ZOOM_AMOUNT                         # eased out
+
+
+def test_zooms_move_onto_the_short_and_into_each_piece():
+    segs = [(2.0, 5.0), (8.0, 10.0)]
+    assert render.output_zooms([(3.0, 4.0), (4.5, 6.0), (6.0, 7.0), (8.5, 9.5)], segs) == [
+        (1.0, 2.0), (2.5, 3.0), (3.5, 4.5)]     # cut one dropped, one stops at the cut
+    assert render.piece_zooms([(1.0, 2.0), (3.5, 4.5)], 3.0, 5.0) == ((0.5, 1.5),)
+
+
+def test_zooms_punch_in_on_the_gameplay_panel_only(tmp_path):
+    from stream_clipper.ffmpeg import ProbeInfo
+
+    info = ProbeInfo(60.0, 1920, 1080, 2, 60)
+    cmd = render.build_command(tmp_path / "ffmpeg", tmp_path / "r.mkv", tmp_path / "o.part",
+                               STACKED, ClipConfig(), info, [(10.0, 20.0), (20.0, 30.0)],
+                               None, layouts=[STACKED, SINGLE], zooms=[(2.0, 3.5), (12.0, 13.0)])
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    top = graph[graph.index("[p0gsrc]crop"):graph.index("[p0top]")]
+    bottom = graph[graph.index("[p0csrc]crop"):graph.index("[p0bot]")]
+    assert "zoompan" in top and "s=1080x1152:fps=60" in top and "zoompan" not in bottom
+    single = graph[graph.index("[v1]crop"):graph.index("[l1]")]
+    assert "zoompan" in single and "2.000" in single      # 12 s in the Short is 2 s in piece 2
+
+
+@pytest.mark.parametrize("style", ["bold", "clean", "boxed"])
+def test_each_caption_look_writes_its_own_style(style):
+    doc = render.ass_document([Word(0.5, 0.9, "GG")], "", SINGLE, 5, caption_style=style)
+    line = next(x for x in doc.splitlines() if x.startswith("Style: Caption"))
+    look = render.CAPTION_LOOKS[style]
+    fields = line.split(",")
+    assert fields[15] == str(look.border_style) and fields[16] == str(look.outline)
+    assert look.highlight in doc
+
+
+def test_an_unknown_caption_look_falls_back_to_bold():
+    assert render.ass_document([], "", SINGLE, 5, caption_style="neon") == \
+        render.ass_document([], "", SINGLE, 5, caption_style="bold")
+
+
+@needs_ffmpeg
+def test_real_render_with_zooms_and_a_moving_crop_keeps_its_length(tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    src = make_replay(tmp_path / "Replay.mkv", seconds=6)
+    info = probe(find_ffprobe(Path(ffmpeg)), src)
+    moving = LayoutPlan("single", "face", single=IntBox(100, 0, 606, 1080),
+                        pan=((0.0, 100), (1.0, 100), (2.0, 1200)))
+    dst = tmp_path / "Short.mp4"
+    render.render(ffmpeg, src, dst, STACKED, ClipConfig(preset="ultrafast"), info,
+                  [(0.0, 3.0), (3.0, 6.0)], [Word(4.0, 4.5, "GG")], "", tmp_path,
+                  layouts=[STACKED, moving], zooms=[(1.0, 2.5), (3.5, 5.0)],
+                  caption_style="boxed")
+    out = probe(find_ffprobe(Path(ffmpeg)), dst)
+    assert (out.width, out.height) == (1080, 1920)
+    assert out.duration == pytest.approx(6.0, abs=0.15)

@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from pathlib import Path
 
-from stream_clipper import APP_NAME, automation, paths
+from stream_clipper import APP_NAME, paths
 from stream_clipper.desktop_api import DesktopApi
 from stream_clipper.log import get_logger, setup_logging
 
@@ -37,13 +38,32 @@ def bundle_problems() -> list[str]:
     return problems
 
 
-def _update_daily_task() -> None:
-    """Older versions made a daily task that opened a console window; fix it quietly."""
+def start_up_chores(config_path: str | None = None) -> None:
+    """Remove what older versions left (daily task, scheduler data, yt-dlp), forget old
+    finished clips, and re-check or forget a channel name older than 30 days."""
+    from stream_clipper import legacy, youtube
+    from stream_clipper.config import load_config
+    from stream_clipper.queue_db import UploadQueue
+
     try:
-        if automation.refresh():
-            log.info("step=automation Updated the daily task to run without a window.")
+        legacy.clean_up()
+        with UploadQueue(paths.queue_db()) as uploads:
+            uploads.purge_old()
+        from stream_clipper.ai_jobs import open_existing
+
+        ai_jobs = open_existing(paths.queue_db())
+        if ai_jobs is not None:
+            try:
+                ai_jobs.purge_old()
+            finally:
+                ai_jobs.close()
+        cfg = load_config(config_path)
+
+        def lookup() -> dict[str, str]:
+            return youtube.YouTubeClient(youtube.load_credentials(cfg.token_path())).channel()
+        youtube.forget_stale_channel(cfg.token_path(), time.time(), lookup)
     except Exception as exc:  # never stop the window opening
-        log.warning("step=automation Could not check the daily task: %s", exc)
+        log.warning("step=startup Could not finish start-up chores: %s", exc)
 
 
 def run(config_path: str | None = None) -> None:
@@ -58,7 +78,8 @@ def run(config_path: str | None = None) -> None:
     )
     api.attach(window)
     window.events.closed += api.shutdown
-    threading.Thread(target=_update_daily_task, name="update-daily-task", daemon=True).start()
+    threading.Thread(target=start_up_chores, args=(config_path,), name="start-up-chores",
+                     daemon=True).start()
     log.info("step=desktop Opening the %s window.", APP_NAME)
     webview.start(gui="edgechromium", storage_path=str(paths.app_dir() / "webview"),
                   icon=str(paths.icon_file("ico")))  # also when run from source

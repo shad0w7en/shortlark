@@ -88,12 +88,9 @@ def queue_db() -> Path:
     return app_dir() / "queue.sqlite3"
 
 
-def shorts_scheduler_db() -> Path:
-    return app_dir() / "shorts-scheduler.sqlite3"
-
-
-def shorts_scheduler_lock() -> Path:
-    return app_dir() / "shorts-scheduler.lock"
+def uploader_lock() -> Path:
+    """Held by whichever app (tray, window or command line) is uploading clips."""
+    return app_dir() / "uploader.lock"
 
 
 def icon_file(kind: str) -> Path:

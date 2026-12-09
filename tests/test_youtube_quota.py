@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from stream_clipper.cli import _print_youtube_quota_usage
 from stream_clipper.youtube_quota import YouTubeQuotaMeter
 
 
@@ -56,44 +55,3 @@ def test_meter_requires_timezone_aware_clock(tmp_path: Path):
 
     with pytest.raises(ValueError, match="timezone-aware"):
         meter.snapshot()
-
-
-def test_cli_quota_summary_reports_app_usage_and_unknown_project_balance(capsys, tmp_path: Path):
-    meter = YouTubeQuotaMeter(
-        tmp_path / "quota.sqlite3",
-        "project-a",
-        clock=lambda: datetime(2026, 12, 4, 20, 0, tzinfo=UTC),
-    )
-    meter.record("captions.list", 50)
-
-    class Client:
-        def quota_usage(self):
-            return meter.snapshot()
-
-    _print_youtube_quota_usage(Client())
-    output = capsys.readouterr().out
-    assert "50/10,000 default units recorded" in output
-    assert "Project-wide remaining quota is unknown locally" in output
-    assert "captions.list 1 call(s)/50 units" in output
-    assert "other apps" in output
-
-
-def test_cli_quota_summary_reports_server_confirmed_exhaustion(capsys, tmp_path: Path):
-    meter = YouTubeQuotaMeter(
-        tmp_path / "quota.sqlite3",
-        "project-a",
-        clock=lambda: datetime(2026, 12, 4, 20, 0, tzinfo=UTC),
-    )
-    meter.record("channels.list", 1)
-
-    class Client:
-        project_quota_exceeded = True
-
-        def quota_usage(self):
-            return meter.snapshot()
-
-    _print_youtube_quota_usage(Client())
-    output = capsys.readouterr().out
-    assert "quotaExceeded" in output
-    assert "0 remaining" in output
-    assert "1/10,000 default units recorded" in output

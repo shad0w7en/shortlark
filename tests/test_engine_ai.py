@@ -55,31 +55,33 @@ def test_feature_on_saves_a_job_at_once_with_the_snapshot_and_game(tmp_path, iso
     jobs = eng.ai_worker.jobs.list()
     assert len(jobs) == 1 and jobs[0]["game"] == "Valorant" and jobs[0]["scene"] == "Gameplay"
     assert eng._jobs.empty() and woken == [1]
-    assert eng.ai_worker.dry_run is False        # not a dev copy: real mode
+    assert eng.uploader.dry_run is False         # not a dev copy: real uploads after approval
     eng.ai_worker.jobs.close()
     eng.queue.close()
 
 
 @needs_ffmpeg
-def test_uploads_off_leaves_shorts_waiting_with_a_reason(tmp_path, isolated):
+def test_the_ai_worker_never_gets_a_youtube_client(tmp_path, isolated):
+    """AI Shorts only make Shorts for Review; uploading is the uploader's job after the
+    user approves, so the worker has nothing that could upload or set a publish time."""
     from stream_clipper.engine import Engine
 
-    cfg = _cfg(tmp_path, ai=True)
-    cfg.youtube.enabled = False
-    eng = Engine(cfg)
-    assert "turned off" in eng.ai_worker.paused()
-    eng.ai_worker.jobs.close()
+    eng = Engine(_cfg(tmp_path, ai=True))
+    worker = eng.ai_worker
+    assert not any(hasattr(worker, name) for name in
+                   ("youtube_factory", "_upload", "_schedule", "dry_run", "paused"))
+    worker.jobs.close()
     eng.queue.close()
 
 
 @needs_ffmpeg
-def test_dev_copy_runs_ai_shorts_as_a_dry_run(tmp_path, isolated, monkeypatch):
+def test_dev_copy_uploads_as_a_dry_run(tmp_path, isolated, monkeypatch):
     from stream_clipper.engine import Engine
 
     monkeypatch.setenv(paths.DEV_ENV, "1")
     monkeypatch.setattr(ObsSession, "record_directory", lambda self: str(tmp_path / "rec"))
     eng = Engine(_cfg(tmp_path, ai=True))
-    assert eng.ai_worker.dry_run is True
+    assert eng.uploader.dry_run is True
     eng.ai_worker.jobs.close()
     eng.queue.close()
 

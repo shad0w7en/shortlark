@@ -1,25 +1,23 @@
-"""AI Shorts in the window: settings, live status and the user's actions."""
+"""AI Shorts in the window: settings, the edits being made, and AI items in Review."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-import subprocess
 from datetime import UTC, datetime
 
 from stream_clipper import paths
-from stream_clipper.ai_jobs import HELD, REVIEW, UNCLEAR_UPLOAD, AiJobs
-from stream_clipper.ai_pipeline import KEY_AI_WORKING
+from stream_clipper.ai_jobs import DONE, HELD, AiJobs
+from stream_clipper.ai_pipeline import KEY_AI_GATED, KEY_AI_WORKING
 from stream_clipper.config import load_config
-from stream_clipper.desktop_api import DesktopApi, ai_job_view
-from stream_clipper.queue_db import UploadQueue
+from stream_clipper.desktop_api import DesktopApi
+from stream_clipper.queue_db import DISCARDED, REVIEW, UploadQueue
 
 NOW = datetime(2026, 12, 6, 8, 0, tzinfo=UTC).timestamp()
 
 
 def make_api() -> DesktopApi:
-    return DesktopApi(clock=lambda: NOW, opener=print,
-                      schtasks=lambda a, **k: subprocess.CompletedProcess(a, 1, "", ""))
+    return DesktopApi(clock=lambda: NOW, opener=print, file_opener=print)
 
 
 def _tables() -> set[str]:
@@ -33,207 +31,147 @@ def _tables() -> set[str]:
         con.close()
 
 
-def test_saving_settings_with_ai_shorts_off_writes_no_ai_shorts_lines():
-    api = make_api()
-    assert api.save_settings({"port": "4455"})["ok"]
-    assert "AI_SHORTS" not in paths.env_file().read_text()   # v1.3.0 can still read it
-
-
 def test_ai_shorts_settings_round_trip():
     api = make_api()
-    result = api.save_settings({"ai_shorts_enabled": True, "ai_shorts_live": True,
-                                "ai_shorts_review": True, "ai_shorts_gap_hours": "2",
-                                "ai_shorts_window_start": "11:00",
-                                "ai_shorts_window_end": "21:30", "ai_shorts_mic_track": "2",
-                                "ai_shorts_game_track": "3", "ai_shorts_hook": False})
+    result = api.save_settings({"ai_shorts_enabled": True, "ai_process_when": "live",
+                                "ai_caption_style": "boxed", "ai_zooms": False,
+                                "ai_hook": "false", "ai_mic_track": "2",
+                                "ai_game_track": "3", "ai_language": "en"})
     assert result["ok"], result
     a = load_config().ai_shorts
-    assert (a.enabled, a.process_when, a.review_before_upload, a.gap_hours) == \
-        (True, "live", True, 2.0)
-    assert (a.window_start, a.window_end, a.mic_track, a.game_track, a.hook) == \
-        ("11:00", "21:30", 2, 3, False)
+    assert (a.enabled, a.process_when, a.caption_style, a.zooms, a.hook) == \
+        (True, "live", "boxed", False, False)
+    assert (a.mic_track, a.game_track, a.language, a.captions) == (2, 3, "en", True)
     form = api.settings()["form"]
-    assert form["ai_shorts_enabled"] is True and form["ai_shorts_live"] is True
-    # turning it off again is written too, because the lines now exist
+    assert form["ai_shorts_enabled"] is True and form["ai_caption_style"] == "boxed"
     assert api.save_settings({"ai_shorts_enabled": False})["ok"]
     assert load_config().ai_shorts.enabled is False
 
 
 def test_bad_ai_shorts_values_are_refused_in_plain_words():
     api = make_api()
-    r = api.save_settings({"ai_shorts_gap_hours": "lots"})
-    assert not r["ok"] and "AI Shorts" in r["message"]
+    r = api.save_settings({"ai_caption_style": "neon"})
+    assert not r["ok"] and "caption_style" in r["message"]
+    r = api.save_settings({"ai_mic_track": "two"})
+    assert not r["ok"] and "track" in r["message"]
 
 
-def test_status_with_the_feature_never_used_writes_nothing():
-    assert make_api().ai_shorts() == {"enabled": False, "live": False, "now": [],
-                                      "items": [], "busy": False}
+def test_review_with_the_feature_never_used_writes_nothing():
+    assert make_api().review()["ai_shorts"] == []
     assert "ai_jobs" not in _tables()
 
 
-def _jobs(tmp_path):
+def _jobs(tmp_path, n=4):
     jobs = AiJobs(paths.queue_db())
-    ids = [jobs.add(tmp_path / f"Replay {i}.mkv", None, "Valorant", NOW - 600 + i)
-           for i in range(4)]
+    ids = []
+    for i in range(n):
+        replay = tmp_path / f"Replay {i}.mkv"
+        replay.write_bytes(b"x")
+        ids.append(jobs.add(replay, None, "Valorant", NOW - 600 + i))
     return jobs, ids
 
 
-def test_status_lists_jobs_with_plain_words_and_actions(tmp_path):
-    jobs, (saved, review, held, done) = _jobs(tmp_path)
-    clip = tmp_path / "Short.mp4"
-    clip.write_bytes(b"x")
-    jobs.update(review, step="rendered", status=REVIEW, output_path=str(clip),
-                plan=json.dumps({"title": "Clutch"}))
-    jobs.update(held, step="rendered", status=HELD, error_kind=UNCLEAR_UPLOAD,
-                last_error="It is unclear whether the upload finished.")
-    jobs.update(done, step="scheduled", status="done", video_id="vid1",
-                publish_at="2026-12-06T16:30:00+05:30")
+def _in_review(tmp_path, jobs, job_id, plan=None):
+    clip = tmp_path / f"Short {job_id}.mp4"
+    clip.write_bytes(b"mp4")
+    plan = plan or {"segments": [[0, 20.4]], "title": "Clutch", "description": "d",
+                    "hook": "Ye dekho", "used_ai": True, "zooms": [[1, 2], [5, 6]]}
+    jobs.update(job_id, step="rendered", status=DONE, output_path=str(clip),
+                transcript=json.dumps({"words": [], "language": "hi"}),
+                plan=json.dumps(plan))
+    with UploadQueue(paths.queue_db()) as q:
+        return q.add(clip, "Clutch", "d #shorts", ["valorant"], ai_job_id=job_id)
+
+
+def test_ai_items_in_review_carry_the_marker_and_what_was_done(tmp_path):
+    jobs, (first, second, *_rest) = _jobs(tmp_path)
+    _in_review(tmp_path, jobs, first)
+    _in_review(tmp_path, jobs, second, {"segments": [[0, 30]], "title": "Valorant | 06 Dec",
+                                        "description": "d", "used_ai": False})
     jobs.close()
-    queue = UploadQueue(paths.queue_db())
-    queue.set_state(KEY_AI_WORKING, json.dumps({"job": saved, "step": "render",
-                                                "name": "Replay 0.mkv", "since": NOW - 5}))
-    queue.close()
-
-    data = make_api().ai_shorts()
-    assert data["busy"] and data["now"][0]["text"] == "Making the Short from Replay 0.mkv"
-    by_id = {i["id"]: i for i in data["items"]}
-    assert "after OBS stops" in by_id[saved]["text"]
-    assert by_id[review]["actions"] == ["open", "approve"] and by_id[review]["title"] == "Clutch"
-    assert by_id[held]["actions"] == ["upload_again"] and by_id[held]["level"] == "bad"
-    assert by_id[done]["text"].startswith("Scheduled · goes public")
+    with UploadQueue(paths.queue_db()) as q:
+        q.add(tmp_path / "plain.mp4", "Plain clip")
+    items = {i["title"] if not i["ai_edit"] else i["ai_job_id"]: i
+             for i in make_api().review()["items"]}
+    assert items[first]["ai_note"] == "Edited to 20 s · captions · hook · 2 zooms"
+    assert items[second]["ai_note"].startswith("No speech found")
+    assert items["Plain clip"]["ai_edit"] is False and items["Plain clip"]["ai_note"] == ""
+    assert all(i["suggested_publish_at"] for i in items.values())
 
 
-def test_actions_move_the_job_and_refuse_stale_ones(tmp_path):
-    jobs, (_saved, review, held, _done) = _jobs(tmp_path)
-    jobs.update(review, step="rendered", status=REVIEW)
-    jobs.update(held, step="rendered", status=HELD, error_kind=UNCLEAR_UPLOAD)
+def test_edits_being_made_show_plain_words_and_retry(tmp_path):
+    jobs, (waiting, editing, held, done) = _jobs(tmp_path)
+    jobs.update(held, step="transcribed", status=HELD,
+                last_error="Shortlark couldn't do the AI edit: bad reply (gave up after 5 "
+                           "attempts)")
+    _in_review(tmp_path, jobs, done)
     jobs.close()
+    with UploadQueue(paths.queue_db()) as q:
+        q.set_state(KEY_AI_WORKING, json.dumps({"job": editing, "step": "render",
+                                                "name": "Replay 1.mkv", "since": NOW}))
+        q.set_state(KEY_AI_GATED, "1")
     api = make_api()
-    assert api.ai_action("approve", review)["ok"]
-    assert not api.ai_action("approve", review)["ok"]          # already approved
-    assert api.ai_action("upload_again", held)["ok"]
-    assert not api.ai_action("delete_everything", held)["ok"]
+    api._engine = object()                       # the clipper is on
+    rows = {r["id"]: r for r in api.review()["ai_shorts"]}
+    assert set(rows) == {waiting, editing, held}            # the one in Review is not here
+    assert rows[waiting]["text"] == "Waiting for the stream to end"
+    assert rows[editing]["text"] == "Editing… Making the video"
+    assert rows[editing]["level"] == "busy"
+    assert rows[held]["can_retry"] and "gave up" in rows[held]["text"]
+    assert make_api().review()["ai_shorts"][0]["text"].startswith("Waiting: it is edited")
+    assert api.ai_retry(held)["ok"] and not api.ai_retry(held)["ok"]
 
 
-def test_open_uses_the_saved_path_only(tmp_path, monkeypatch):
-    from stream_clipper import app_actions
-
-    opened = []
-    monkeypatch.setattr(app_actions, "open_path", opened.append)
-    jobs, (first, *_rest) = _jobs(tmp_path)
-    assert not make_api().ai_open(first)["ok"]                  # nothing made yet
-    clip = tmp_path / "Short.mp4"
-    clip.write_bytes(b"x")
-    jobs.update(first, output_path=str(clip))
+def test_make_the_edit_again_discards_the_item_and_resets_the_job(tmp_path):
+    jobs, (job_id, *_rest) = _jobs(tmp_path)
+    item = _in_review(tmp_path, jobs, job_id)
     jobs.close()
-    assert make_api().ai_open(first)["ok"] and opened == [clip]
+    r = make_api().remake(item)
+    assert r["ok"] and "comes back to Review" in r["message"]
+    with UploadQueue(paths.queue_db()) as q:
+        assert q.get(item).status == DISCARDED
+    jobs = AiJobs(paths.queue_db())
+    job = jobs.get(job_id)
+    assert (job["step"], job["status"], job["plan"]) == ("transcribed", "waiting", None)
+    assert jobs.events(job_id)[-1]["event"] == "remake"
+    jobs.close()
+    assert not make_api().remake(item)["ok"]                  # not in Review any more
 
 
-def test_job_view_retry_wait_and_dry_run():
-    base = {"id": 1, "replay_path": "C:/r/Replay.mkv", "saved_at": NOW, "game": "",
-            "plan": None, "output_path": None, "video_id": None}
-    retry = ai_job_view(base | {"status": "waiting", "step": "transcribed",
-                                "last_error": "AI problem: timeout",
-                                "next_attempt_at": NOW + 120}, NOW, False)
-    assert retry["level"] == "warn" and "Will try again" in retry["text"]
-    dry = ai_job_view(base | {"status": "done", "step": "scheduled",
-                              "publish_at": "2026-12-06T16:30:00+05:30"}, NOW, False)
-    assert dry["text"].startswith("Dry run")
+def test_make_the_edit_again_needs_the_replay_and_an_ai_item(tmp_path):
+    jobs, (job_id, *_rest) = _jobs(tmp_path)
+    item = _in_review(tmp_path, jobs, job_id)
+    jobs.close()
+    (tmp_path / "Replay 0.mkv").unlink()
+    r = make_api().remake(item)
+    assert not r["ok"] and "replay" in r["message"]
+    with UploadQueue(paths.queue_db()) as q:
+        assert q.get(item).status == REVIEW                     # left as it was
+        plain = q.add(tmp_path / "plain.mp4", "Plain")
+    assert not make_api().remake(plain)["ok"]
 
 
-def test_a_form_without_ai_shorts_fields_keeps_the_saved_ai_shorts_settings():
-    """The older tray dashboard builds its own form without AI Shorts fields."""
+def test_delete_my_data_forgets_finished_ai_edits(tmp_path):
     from stream_clipper import app_actions
     from stream_clipper.config import Config
 
-    cfg = Config()
-    cfg.ai_shorts.enabled, cfg.ai_shorts.gap_hours = True, 2.5
-    form = app_actions.form_from_config(cfg)
-    old_style = app_actions.SettingsForm(**{k: getattr(form, k) for k in (
-        "host", "port", "facecam", "replay_dir", "ffmpeg", "aspect", "split", "shorts_cutoff",
-        "shorts_max_videos", "shorts_window_enabled", "shorts_window_start",
-        "shorts_window_end", "shorts_gap_hours", "ai_provider", "ai_model")})
-    out = app_actions.config_from_form(cfg, old_style)
-    assert out.ai_shorts.enabled is True and out.ai_shorts.gap_hours == 2.5
-
-
-def test_ai_shorts_folder_is_saved_and_shown(tmp_path):
-    api = make_api()
-    assert api.settings()["ai_shorts_default_dir"].endswith("AI Shorts")
-    assert api.save_settings({"ai_shorts_enabled": True,
-                              "ai_shorts_output_dir": str(tmp_path / "AI")})["ok"]
-    assert load_config().ai_shorts.output_dir == str(tmp_path / "AI")
-    assert api.settings()["form"]["ai_shorts_output_dir"] == str(tmp_path / "AI")
-    assert api.save_settings({"ai_shorts_output_dir": ""})["ok"]   # back to the default
-    assert load_config().ai_shorts.output_dir == ""
-
-
-def _waiting_on_youtube(tmp_path):
-    """Two AI Shorts: one rendered and waiting on YouTube's daily uploads, one scheduled."""
-    from stream_clipper.uploader import KEY_LIMIT_REASON, KEY_LIMIT_UNTIL
-
-    jobs, (waiting, done, _a, _b) = _jobs(tmp_path)
-    jobs.update(waiting, step="rendered", status="waiting", next_attempt_at=NOW + 3600,
-                error_kind="youtube_quota", last_error="uploads for today are used up")
-    jobs.update(done, step="scheduled", status="done", video_id="vid1")
-    jobs.update(_a, step="scheduled", status="done", video_id="vid2")
-    jobs.update(_b, step="scheduled", status="done", video_id="vid3")
+    jobs, (job_id, working, *_rest) = _jobs(tmp_path)
+    _in_review(tmp_path, jobs, job_id)
+    jobs.update(working, video_id="old-test-build", publish_at="2026-12-07T10:00:00Z")
     jobs.close()
-    queue = UploadQueue(paths.queue_db())
-    queue.set_state(KEY_LIMIT_UNTIL, str(NOW + 3600))
-    queue.set_state(KEY_LIMIT_REASON, "quotaExceeded")
-    queue.close()
-    return waiting
-
-
-def test_ai_card_shows_the_scheduler_and_paused_uploads_too(tmp_path):
-    from stream_clipper.run_lock import single_instance
-    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
-
-    _waiting_on_youtube(tmp_path)
-    with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
-        store.event("abc123", "transcript_saved", "", NOW - 2)
-    with single_instance(paths.shorts_scheduler_lock()):
-        data = make_api().ai_shorts()
-    texts = [n["text"] for n in data["now"]]
-    assert "Scheduling “abc123”: writing the title" in texts and data["busy"] is True
-    paused = [n for n in data["now"] if n.get("action") == "resume_uploads"]
-    assert len(paused) == 1 and "uploads for today are used up" in paused[0]["text"]
-
-
-def test_try_uploads_now_also_wakes_ai_shorts_waiting_on_youtube(tmp_path):
-    waiting = _waiting_on_youtube(tmp_path)
-    api = make_api()
-    assert api.resume_uploads()["ok"] is True
+    text = app_actions.delete_my_data(Config())               # not signed in
+    assert "Forgot 1 finished AI Shorts edit" in text
     jobs = AiJobs(paths.queue_db())
-    assert jobs.get(waiting)["next_attempt_at"] == NOW
-    jobs.close()
-    assert [n for n in api.ai_shorts()["now"] if n.get("action")] == []
-
-
-def test_today_counts_ai_shorts_waiting_to_upload(tmp_path):
-    _waiting_on_youtube(tmp_path)
-    queue = UploadQueue(paths.queue_db())
-    queue.add("clip.mp4", "A clip")
-    queue.close()
-    today = make_api().dashboard()["today"]
-    assert (today["waiting_upload"], today["waiting_ai"]) == (1, 1)
-
-
-def test_signing_in_again_also_wakes_waiting_ai_shorts(tmp_path, monkeypatch):
-    from stream_clipper import cli, youtube
-
-    waiting = _waiting_on_youtube(tmp_path)
-    jobs = AiJobs(paths.queue_db())
-    jobs.update(waiting, next_attempt_at=9_999_999_999)     # far in the future
-    jobs.close()
-    monkeypatch.setattr(youtube, "login", lambda *args, **kwargs: None)
-    assert cli.main(["youtube-login", "--no-browser"]) == 0
-    jobs = AiJobs(paths.queue_db())
-    assert jobs.get(waiting)["next_attempt_at"] <= datetime.now(UTC).timestamp()
+    assert jobs.get(job_id) is None
+    assert jobs.get(working)["video_id"] is None and jobs.get(working)["publish_at"] is None
     jobs.close()
 
 
-def test_feature_never_used_resume_creates_no_ai_table():
-    assert make_api().resume_uploads()["ok"] is False
-    assert "ai_jobs" not in _tables()
+def test_finished_jobs_are_forgotten_after_30_days(tmp_path):
+    jobs, (old, recent, waiting, _x) = _jobs(tmp_path)
+    jobs.update(old, NOW - 31 * 86400, status=DONE)
+    jobs.update(recent, NOW - 5 * 86400, status=DONE)
+    assert jobs.purge_old(NOW) == 1
+    assert jobs.get(old) is None and jobs.get(recent) and jobs.get(waiting)
+    assert jobs.events(old) == []
+    jobs.close()

@@ -4,14 +4,18 @@ A job is saved the moment a replay appears, with the OBS snapshot (scene and fac
 position), and after every finished step, so a restart resumes from the last finished step.
 
 Steps, in order (`step` is the last one finished):
-  saved -> transcribed -> planned -> rendered -> uploaded -> scheduled
+  saved -> transcribed -> planned -> rendered -> (handed to Review: status done)
 Status:
   waiting   due at next_attempt_at
   working   being worked on (put back to waiting after a crash)
-  review    rendered; waiting for the user to approve the upload (review_before_upload)
-  held      needs the user: AI unavailable after retries, unclear upload, permanent error
-  done      scheduled on YouTube (or a dry run finished)
+  held      needs the user: AI unavailable after retries, sign-in refused, a problem that
+            retrying on its own did not fix
+  done      the rendered Short is in Review (see queue_db.review_for_ai_job); it is
+            uploaded only when the user approves that one Short there
   failed    cannot be made (the replay is missing or broken)
+
+Nothing here talks to YouTube: uploads and publish times belong to Review and the uploader.
+Finished jobs are forgotten after RETENTION_DAYS, like finished uploads.
 """
 
 from __future__ import annotations
@@ -30,12 +34,10 @@ from stream_clipper.obs import CamPlace, ObsSnapshot
 
 log = get_logger("ai_jobs")
 
-STEPS = ("saved", "transcribed", "planned", "rendered", "uploaded", "scheduled")
-WAITING, WORKING, REVIEW, HELD, DONE, FAILED = (
-    "waiting", "working", "review", "held", "done", "failed")
-OPEN = (WAITING, WORKING, REVIEW, HELD)
-UPLOAD_WAITS = ("youtube_limit", "youtube_quota", "youtube_auth")  # waiting on YouTube
-UNCLEAR_UPLOAD = "unclear_upload"
+STEPS = ("saved", "transcribed", "planned", "rendered")
+WAITING, WORKING, HELD, DONE, FAILED = ("waiting", "working", "held", "done", "failed")
+OPEN = (WAITING, WORKING, HELD)
+RETENTION_DAYS = 30
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_jobs (
@@ -125,6 +127,15 @@ class AiJobs:
             for name in ADDED_COLUMNS:          # tables made by an earlier version
                 if name not in columns:
                     self._db.execute(f"ALTER TABLE ai_jobs ADD COLUMN {name} TEXT")
+            # Test builds before 1.6 uploaded and scheduled from here. Their jobs waiting for
+            # a review of their own, or for an upload, go to the one Review list instead;
+            # nothing is uploaded from this table any more.
+            self._db.execute(
+                "UPDATE ai_jobs SET step='rendered', status=?, next_attempt_at=0, attempts=0,"
+                " upload_session=NULL WHERE status IN ('review',?,?) AND step='rendered' "
+                "AND video_id IS NULL AND upload_session IS NULL", (WAITING, WAITING, WORKING))
+            self._db.execute("UPDATE ai_jobs SET status=? WHERE step IN "
+                             "('uploaded','scheduled') AND status!=?", (DONE, DONE))
             self._db.commit()
 
     def close(self) -> None:
@@ -166,29 +177,13 @@ class AiJobs:
                 "SELECT status, COUNT(*) AS n FROM ai_jobs GROUP BY status").fetchall()
         return {r["status"]: int(r["n"]) for r in rows}
 
-    def waiting_to_upload(self) -> int:
-        """Open jobs not uploaded yet (made, being made, or waiting for review)."""
-        steps = STEPS[:STEPS.index("uploaded")]
-        marks = ",".join("?" * len(steps))
+    def in_progress(self) -> list[dict[str, Any]]:
+        """Jobs not handed to Review yet (waiting, being made or held), oldest first."""
+        marks = ",".join("?" * len(OPEN))
         with self._lock:
-            row = self._db.execute(
-                f"SELECT COUNT(*) FROM ai_jobs WHERE status IN ({','.join('?' * len(OPEN))}) "
-                f"AND step IN ({marks})", (*OPEN, *steps)).fetchone()
-        return int(row[0])
-
-    def resume_upload_waits(self, now: float) -> int:
-        """Jobs waiting on a YouTube limit or sign-in are tried now (Try uploads now, or a
-        new sign-in). If YouTube still refuses, they wait again."""
-        marks = ",".join("?" * len(UPLOAD_WAITS))
-        with self._lock, self._db:
-            cur = self._db.execute(
-                f"UPDATE ai_jobs SET next_attempt_at=?, updated_at=? WHERE status=? "
-                f"AND next_attempt_at>? AND error_kind IN ({marks})",
-                (now, now, WAITING, now, *UPLOAD_WAITS))
-        if cur.rowcount:
-            log.info("step=upload %d AI Short(s) waiting on YouTube will be tried now.",
-                     cur.rowcount)
-        return cur.rowcount
+            rows = self._db.execute(f"SELECT * FROM ai_jobs WHERE status IN ({marks}) "
+                                    "ORDER BY id", OPEN).fetchall()
+        return [dict(r) for r in rows]
 
     def claim_next(self, now: float | None = None) -> dict[str, Any] | None:
         """Take the oldest due job and mark it working."""
@@ -229,27 +224,52 @@ class AiJobs:
         return cur.rowcount
 
     # ---------------------------------------------------------------- user actions
-    def approve(self, job_id: int) -> bool:
-        return self._move(job_id, (REVIEW,), "approved", "Upload approved by the user.")
-
     def retry(self, job_id: int) -> bool:
         return self._move(job_id, (HELD, FAILED), "retry", "Retry asked for by the user.",
                           reset_attempts=True)
 
-    def upload_again(self, job_id: int) -> bool:
-        """For a Short held because it is unclear whether its upload finished: the user
-        checked YouTube Studio and it is not there, so upload it again."""
+    def remake(self, job_id: int) -> bool:
+        """Make the edit again: ask for a new plan and render again (the transcript is
+        kept). Only for a job whose Short was in Review; the caller discards that item."""
         now = time.time()
         with self._lock, self._db:
             cur = self._db.execute(
-                "UPDATE ai_jobs SET status=?, upload_session=NULL, upload_started_at=NULL, "
-                "next_attempt_at=0, last_error=NULL, attempts=0, updated_at=? "
-                "WHERE id=? AND status=? AND error_kind=? AND video_id IS NULL",
-                (WAITING, now, job_id, HELD, UNCLEAR_UPLOAD))
+                "UPDATE ai_jobs SET step='transcribed', status=?, plan=NULL, attempts=0, "
+                "next_attempt_at=0, last_error=NULL, error_kind=NULL, updated_at=? "
+                "WHERE id=? AND status=? AND transcript IS NOT NULL",
+                (WAITING, now, job_id, DONE))
             if cur.rowcount:
-                self._event_locked(job_id, now, "rendered", "upload_again",
-                                   "The user checked YouTube Studio; uploading again.")
+                self._event_locked(job_id, now, "transcribed", "remake",
+                                   "The user asked for the edit to be made again.")
         return bool(cur.rowcount)
+
+    def purge_old(self, now: float | None = None, days: int = RETENTION_DAYS) -> int:
+        """Forget finished jobs (in Review long ago, or failed) older than `days`, with their
+        transcripts and history. Files are kept."""
+        cutoff = (time.time() if now is None else now) - days * 86400
+        with self._lock, self._db:
+            ids = [r[0] for r in self._db.execute(
+                "SELECT id FROM ai_jobs WHERE status IN (?,?) AND updated_at<?",
+                (DONE, FAILED, cutoff))]
+            self._delete_locked(ids)
+        return len(ids)
+
+    def forget(self) -> int:
+        """'Delete my data': forget finished jobs (transcripts, titles, history) and any
+        YouTube video ID or publish time an old test build stored. Jobs still being made
+        keep their place."""
+        with self._lock, self._db:
+            ids = [r[0] for r in self._db.execute(
+                "SELECT id FROM ai_jobs WHERE status IN (?,?)", (DONE, FAILED))]
+            self._delete_locked(ids)
+            self._db.execute("UPDATE ai_jobs SET video_id=NULL, publish_at=NULL, "
+                             "upload_status=NULL, upload_session=NULL")
+        return len(ids)
+
+    def _delete_locked(self, ids: list[int]) -> None:
+        for job_id in ids:
+            self._db.execute("DELETE FROM ai_job_events WHERE job_id=?", (job_id,))
+            self._db.execute("DELETE FROM ai_jobs WHERE id=?", (job_id,))
 
     def _move(self, job_id: int, allowed: tuple[str, ...], event: str, details: str,
               reset_attempts: bool = False) -> bool:

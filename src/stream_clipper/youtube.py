@@ -7,7 +7,10 @@ Facts checked against Google's official docs (Dec 2026):
   quota. Verifying the channel's phone number raises it ("higher daily limit").
 - Google's upload guide says unverified projects aren't restricted to private for public or
   unlisted uploads and don't need an API Compliance Audit for those uploads.
-- Caption listing/download and video updates require the youtube.force-ssl OAuth scope.
+- Shortlark asks only for youtube.upload (videos.insert, including status.publishAt for a
+  scheduled Short) and youtube.readonly (channels.list mine=true, to show which channel is
+  signed in). It never edits or deletes existing videos and never reads captions.
+- status.publishAt can only be set when privacyStatus is private.
 - An OAuth consent screen in "Testing" with external users gets refresh tokens that expire
   after 7 days (error invalid_grant). Publishing the app to "In production" fixes that.
 """
@@ -37,8 +40,14 @@ log = get_logger("youtube")
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
-    "https://www.googleapis.com/auth/youtube.force-ssl",
 ]
+# Asked for by 1.5 and earlier. A saved sign-in with any of these must be replaced.
+RETIRED_SCOPES = {
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/youtube",
+}
+REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+CHANNEL_REFRESH_DAYS = 30   # the channel name kept on this PC is re-checked or dropped
 
 LIMIT, AUTH, TRANSIENT, PERMANENT = "LIMIT", "AUTH", "TRANSIENT", "PERMANENT"
 
@@ -147,6 +156,92 @@ def token_meta(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _token_data(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def has_retired_scope(path: Path) -> bool:
+    """True for a sign-in saved by 1.5 or earlier, which allowed editing videos."""
+    scopes = _token_data(path).get("scopes") or []
+    if isinstance(scopes, str):
+        scopes = scopes.split()
+    return any(scope in RETIRED_SCOPES for scope in scopes)
+
+
+def revoke(token: str, post: Callable[[str, bytes], int] | None = None) -> bool:
+    """Ask Google to withdraw Shortlark's access (the whole grant behind this token).
+    Best effort; returns whether Google confirmed it."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    body = urllib.parse.urlencode({"token": token}).encode("ascii")
+
+    def default_post(url: str, data: bytes) -> int:
+        request = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return response.status
+        except urllib.error.HTTPError as exc:
+            return exc.code
+
+    try:
+        status = (post or default_post)(REVOKE_URL, body)
+    except OSError as exc:
+        log.warning("Could not reach Google to withdraw the sign-in: %s", exc)
+        return False
+    if status == 200:
+        log.info("Google withdrew Shortlark's access to the channel.")
+        return True
+    log.warning("Google did not withdraw the sign-in (HTTP %s); it may already be gone.",
+                status)
+    return False
+
+
+def revoke_saved_token(path: Path, post: Callable[[str, bytes], int] | None = None) -> bool:
+    """Revoke the sign-in saved at `path` (refresh token, else access token)."""
+    data = _token_data(path)
+    token = data.get("refresh_token") or data.get("token")
+    return bool(token) and revoke(str(token), post)
+
+
+def forget_stale_channel(path: Path, now: float,
+                         lookup: Callable[[], dict[str, str]] | None = None) -> None:
+    """Keep the channel name saved with the sign-in no longer than CHANNEL_REFRESH_DAYS:
+    check it again with YouTube (`lookup`), or drop it if that isn't possible."""
+    if not path.is_file():
+        return
+    meta = token_meta(path)
+    checked = float(meta.get("channel_checked_at") or meta.get("logged_in_at") or 0)
+    if not meta.get("channel_title") or now - checked < CHANNEL_REFRESH_DAYS * 86400:
+        return
+    data = _token_data(path)
+    channel = None
+    if lookup is not None:
+        try:
+            channel = lookup()
+        except Exception as exc:
+            log.info("Could not re-check the channel name (%s); forgetting it.", exc)
+    if channel:
+        meta.update(channel_id=channel["id"], channel_title=channel["title"],
+                    channel_checked_at=now)
+    else:
+        for key in ("channel_id", "channel_title", "channel_checked_at"):
+            meta.pop(key, None)
+    data["_stream_clipper"] = meta
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    _restrict_permissions(tmp)
+    os.replace(tmp, path)
+    _restrict_permissions(path)
+
+
 def load_credentials(token_path: Path, refresh: bool = True) -> Any:
     """Load saved credentials, refreshing if needed. Raises YouTubeError(AUTH)."""
     from google.auth.exceptions import RefreshError, TransportError
@@ -155,6 +250,10 @@ def load_credentials(token_path: Path, refresh: bool = True) -> Any:
 
     if not token_path.is_file():
         raise YouTubeError(AUTH, "noToken", f"Not logged in to YouTube. Run:  {LOGIN_COMMAND}")
+    if has_retired_scope(token_path):
+        raise YouTubeError(AUTH, "oldSignIn", "Shortlark now asks for less access to your "
+                           "channel. Sign in to YouTube once more (Settings > Sign in to "
+                           f"YouTube, or run:  {LOGIN_COMMAND}).")
     try:
         creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     except (ValueError, json.JSONDecodeError):
@@ -186,6 +285,10 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     check_client_secret(client_secret)
+    if token_path.is_file():
+        # Withdraw the old sign-in first, so Google no longer holds any wider access an
+        # earlier version asked for. The new sign-in below replaces it.
+        revoke_saved_token(token_path)
     flow = InstalledAppFlow.from_client_secrets_file(str(client_secret), SCOPES)
     print("A browser window will open. Pick your Google account, then the CHANNEL you want "
           "(for a brand account like 'Shadow7eN Reacts', choose it on the channel screen).")
@@ -203,8 +306,9 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
     client = YouTubeClient(creds)
     channel = client.channel()
     extra["channel_id"], extra["channel_title"] = channel["id"], channel["title"]
+    extra["channel_checked_at"] = time.time()
     save_token(creds, token_path, extra)
-    print("Logged in. Uploads and scheduling will use channel: "
+    print("Logged in. Uploads will go to channel: "
           f"{channel['title']} ({channel['id']})")
     print(f"Login saved to {token_path} (readable only by you).")
     if expected_channel and channel["title"].strip().lower() != expected_channel.strip().lower():
@@ -226,7 +330,6 @@ def login(client_secret: Path, token_path: Path, expected_channel: str = "",
 class UploadResult:
     video_id: str
     privacy: str | None
-    status: dict[str, Any] | None = None  # the video's status as YouTube returned it
 
 
 def project_key(client_id: str) -> str:
@@ -263,6 +366,24 @@ class YouTubeClient:
         except (OSError, sqlite3.Error) as exc:
             self._quota_meter = None
             log.warning("Could not initialize YouTube API quota tracking: %s", exc)
+
+    def access_token(self) -> str:
+        """A current access token, refreshed when needed, for requests to shortlark.in.
+        It is sent only as an Authorization header and never logged."""
+        from google.auth.exceptions import RefreshError, TransportError
+        from google.auth.transport.requests import Request
+
+        creds = self._creds
+        if not creds.valid:
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                raise YouTubeError(AUTH, "refresh", "YouTube login could not be refreshed. "
+                                   f"Run:  {LOGIN_COMMAND}") from None
+            except TransportError as exc:
+                raise YouTubeError(TRANSIENT, "network",
+                                   f"No connection to Google: {exc}") from None
+        return str(creds.token)
 
     def _record_quota(self, method: str, units: int) -> None:
         meter = getattr(self, "_quota_meter", None)
@@ -305,88 +426,14 @@ class YouTubeClient:
                                "pick the channel (brand account) on the chooser screen.")
         return {"id": items[0]["id"], "title": items[0]["snippet"]["title"]}
 
-    def uploaded_videos(self) -> list[dict[str, Any]]:
-        """Return the authenticated channel's uploads with owner-only video details."""
-        try:
-            self._record_quota("channels.list", 1)
-            response = self._yt.channels().list(
-                part="contentDetails", mine=True).execute()
-            items = response.get("items") or []
-            if not items:
-                raise YouTubeError(PERMANENT, "noChannel",
-                                   "This Google account has no YouTube channel.")
-            playlist_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-            ids: list[str] = []
-            page_token = None
-            while True:
-                self._record_quota("playlistItems.list", 1)
-                page = self._yt.playlistItems().list(
-                    part="contentDetails", playlistId=playlist_id, maxResults=50,
-                    pageToken=page_token).execute()
-                ids.extend(item["contentDetails"]["videoId"]
-                           for item in page.get("items") or [])
-                page_token = page.get("nextPageToken")
-                if not page_token:
-                    break
-            videos: list[dict[str, Any]] = []
-            for start in range(0, len(ids), 50):
-                self._record_quota("videos.list", 1)
-                page = self._yt.videos().list(
-                    part="snippet,status,contentDetails,fileDetails",
-                    id=",".join(ids[start:start + 50])).execute()
-                videos.extend(page.get("items") or [])
-            return videos
-        except Exception as exc:
-            raise self._classify_api_error(exc) from None
-
-    def auto_transcript(self, video_id: str) -> tuple[str, str] | None:
-        """Download a serving, autogenerated caption track through the Data API."""
-        try:
-            self._record_quota("captions.list", 50)
-            response = self._yt.captions().list(
-                part="id,snippet", videoId=video_id).execute()
-            tracks = [
-                item for item in response.get("items") or []
-                # The docs spell it "ASR"; compare without case so "asr" also matches.
-                if str((item.get("snippet") or {}).get("trackKind", "")).upper() == "ASR"
-                and str((item.get("snippet") or {}).get("status", "serving")).lower()
-                == "serving"
-            ]
-            if not tracks:
-                return None
-            tracks.sort(key=lambda item: (
-                (item.get("snippet") or {}).get("language", "").split("-")[0]
-                not in {"hi", "en"},
-                (item.get("snippet") or {}).get("language", ""),
-            ))
-            track = tracks[0]
-            self._record_quota("captions.download", 200)
-            body = self._yt.captions().download(id=track["id"], tfmt="vtt").execute()
-            text = body.decode("utf-8-sig", errors="replace") if isinstance(body, bytes) \
-                else str(body)
-            return text, (track.get("snippet") or {}).get("language", "")
-        except Exception as exc:
-            raise self._classify_api_error(exc) from None
-
-    def update_video(self, resource: dict[str, Any]) -> dict[str, Any]:
-        try:
-            self._record_quota("videos.update", 50)
-            return self._yt.videos().update(
-                part="snippet,status", body=resource).execute()
-        except Exception as exc:
-            raise self._classify_api_error(exc) from None
-
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = "20", made_for_kids: bool = False,
                notify_subscribers: bool = False,
                progress: Callable[[float], None] | None = None,
-               session_uri: str | None = None, start_offset: int = 0,
-               on_session: Callable[[str], None] | None = None) -> UploadResult:
+               publish_at: str | None = None) -> UploadResult:
         """Resumable upload in 8 MB chunks; `progress` gets 0.0-1.0 after each chunk.
-
-        `on_session` receives the upload session's address once YouTube has created it, so
-        it can be saved; passing it back as `session_uri` (with `start_offset` from
-        upload_status) continues that upload instead of starting a second video."""
+        With `publish_at` (RFC 3339, UTC) the Short is uploaded private and YouTube makes it
+        public at that time."""
         from googleapiclient.http import MediaFileUpload
 
         if not path.is_file():
@@ -396,69 +443,22 @@ class YouTubeClient:
                         "categoryId": category_id},
             "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": made_for_kids},
         }
+        if publish_at:
+            body["status"].update(privacyStatus="private", publishAt=publish_at)
         media = MediaFileUpload(str(path), mimetype="video/mp4", chunksize=8 * 1024 * 1024,
                                 resumable=True)
         try:
             self._record_quota("videos.insert", 0)
             req = self._yt.videos().insert(part="snippet,status", body=body, media_body=media,
                                            notifySubscribers=notify_subscribers)
-            if session_uri:
-                req.resumable_uri = session_uri
-                req.resumable_progress = start_offset
-            told = bool(session_uri)
             resp = None
             while resp is None:
                 status, resp = req.next_chunk(num_retries=3)
-                uri = getattr(req, "resumable_uri", None)
-                if on_session is not None and uri and not told:
-                    on_session(uri)
-                    told = True
                 if progress is not None:
                     progress(1.0 if resp is not None else status.progress() if status else 0.0)
         except Exception as exc:
             raise self._classify_api_error(exc) from None
-        return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"),
-                            resp.get("status"))
-
-    def upload_status(self, session_uri: str, size: int) -> tuple[str, Any]:
-        """Ask an upload session how far it got: ("done", video resource),
-        ("partial", next byte to send) or ("gone", None) if YouTube no longer knows it."""
-        from google.auth.transport.requests import AuthorizedSession
-
-        try:
-            reply = AuthorizedSession(self._creds).put(
-                session_uri, data=b"", timeout=60,
-                headers={"Content-Range": f"bytes */{size}", "Content-Length": "0"})
-        except Exception as exc:
-            raise self._classify_api_error(exc) from None
-        if reply.status_code in (200, 201):
-            return "done", reply.json()
-        if reply.status_code == 308:
-            got = reply.headers.get("Range", "")
-            return "partial", int(got.rsplit("-", 1)[1]) + 1 if "-" in got else 0
-        if reply.status_code in (404, 410):
-            return "gone", None
-        kind = TRANSIENT if reply.status_code in (429, 500, 502, 503, 504) else PERMANENT
-        raise YouTubeError(kind, str(reply.status_code),
-                           f"YouTube did not say how far the upload got (HTTP "
-                           f"{reply.status_code}).")
-
-    def set_publish_time(self, video_id: str, status: dict[str, Any] | None,
-                         publish_at: datetime) -> dict[str, Any]:
-        """Make an uploaded video private with a scheduled publish time. Only the status
-        part is sent; its other writable settings are kept from `status`."""
-        keep = ("license", "embeddable", "publicStatsViewable", "selfDeclaredMadeForKids",
-                "containsSyntheticMedia")
-        new_status = {k: v for k, v in (status or {}).items() if k in keep}
-        new_status["privacyStatus"] = "private"
-        new_status["publishAt"] = publish_at.astimezone(ZoneInfo("UTC")).isoformat().replace(
-            "+00:00", "Z")
-        try:
-            self._record_quota("videos.update", 50)
-            return self._yt.videos().update(
-                part="status", body={"id": video_id, "status": new_status}).execute()
-        except Exception as exc:
-            raise self._classify_api_error(exc) from None
+        return UploadResult(resp["id"], (resp.get("status") or {}).get("privacyStatus"))
 
 
 # ---------------------------------------------------------------------------

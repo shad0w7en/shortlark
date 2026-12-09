@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stream-clipper"
-version = "1.4.0"
-description = "Turn OBS replay-buffer saves into vertical YouTube Shorts automatically."
+version = "1.6.1"
+description = "Turn OBS replay-buffer saves into vertical YouTube Shorts you review and approve."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -22,7 +22,6 @@ dependencies = [
     "google-auth-oauthlib>=1.2",
     "google-auth-httplib2>=0.2",
     "python-dotenv>=1.0",
-    "yt-dlp>=2024.1",
     "tzdata>=2024.1",
     "winotify>=1.1; sys_platform == 'win32'",
 ]

@@ -1,5 +1,8 @@
 """Background worker that drains the upload queue.
 
+Only clips the user approved ('pending') are uploaded, with exactly the approved title,
+description, tags, visibility and publish time. Nothing is added to them.
+
 Error handling:
   LIMIT      uploadLimitExceeded / quotaExceeded: pause ALL uploads (quota: until just after
              midnight Pacific; channel limit: limit_pause_hours) and resume by themselves.
@@ -10,8 +13,12 @@ Error handling:
              youtube.max_attempts, then failed.
   PERMANENT  mark failed immediately (e.g. invalid title, file deleted).
 
-Dry run (youtube.dry_run): YouTube is never contacted; the job is logged with what would
-have been sent and marked done with privacy "dry-run" and no video ID.
+Dry run (youtube.dry_run, on by default only in a development copy): YouTube is never
+contacted; the approved Short is logged with what would have been sent and marked done.
+
+Only one app on the PC uploads at a time (an OS file lock, released if the app crashes).
+A clip marked 'uploading' is only put back in the queue by the app that holds the lock,
+so an upload in progress in another app is never reset and uploaded twice.
 """
 
 from __future__ import annotations
@@ -23,10 +30,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from stream_clipper import paths
 from stream_clipper.config import YouTubeConfig
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
 from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS, Job, UploadQueue
+from stream_clipper.run_lock import AlreadyRunning, single_instance
 from stream_clipper.youtube import (
     AUTH,
     LIMIT,
@@ -46,13 +55,15 @@ KEY_LIMIT_UNTIL = "youtube.limit_until"
 KEY_LIMIT_REASON = "youtube.limit_reason"
 KEY_AUTH_PAUSED = "youtube.auth_paused"
 KEY_AUTH_TOKEN_MTIME = "youtube.auth_token_mtime"
+OTHER_APP_CHECK_SECONDS = 30.0   # how often a waiting app checks if the other one stopped
 
 
 class Uploader(Protocol):
     def upload(self, path: Path, title: str, description: str, tags: list[str],
                privacy: str, category_id: str = ..., made_for_kids: bool = ...,
                notify_subscribers: bool = ...,
-               progress: Callable[[float], None] | None = ...) -> UploadResult: ...
+               progress: Callable[[float], None] | None = ...,
+               publish_at: str | None = ...) -> UploadResult: ...
 
 
 def limit_reason_text(reason: str | None) -> str:
@@ -92,6 +103,7 @@ class UploadWorker:
         notifier: Notifier | None = None,
         token_path: Path | None = None,
         clock: Callable[[], float] = time.time,
+        lock_path: Path | None = None,
         dry_run: bool = False,
     ):
         self.dry_run = dry_run
@@ -101,6 +113,7 @@ class UploadWorker:
         self.notifier = notifier or Notifier(False)
         self.token_path = token_path
         self.clock = clock
+        self.lock_path = lock_path or paths.uploader_lock()
         self._client: Any = None
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -152,7 +165,8 @@ class UploadWorker:
                 Path(job.clip_path), job.title, job.description, job.tags, job.privacy,
                 category_id=self.cfg.category_id, made_for_kids=self.cfg.made_for_kids,
                 notify_subscribers=self.cfg.notify_subscribers,
-                progress=lambda done: self._show_progress(job.id, done))
+                progress=lambda done: self._show_progress(job.id, done),
+                publish_at=job.publish_at)
         except Exception as exc:
             return self._handle_error(job, classify(exc))
         finally:
@@ -160,9 +174,11 @@ class UploadWorker:
         return self._handle_success(job, res)
 
     def _dry_run(self, job: Job) -> str:
-        log.info("step=upload source=dry-run job=%d DRY RUN: would upload %s as %s with "
+        log.info("step=upload source=dry-run job=%d DRY RUN: would upload %s as %s%s with "
                  "title %r and %d tag(s). Nothing was sent to YouTube.", job.id,
-                 Path(job.clip_path).name, job.privacy, job.title, len(job.tags))
+                 Path(job.clip_path).name, job.privacy,
+                 f" (public at {job.publish_at})" if job.publish_at else "", job.title,
+                 len(job.tags))
         self.queue.mark_done(job.id, None, "dry-run")
         return "done"
 
@@ -171,13 +187,28 @@ class UploadWorker:
         self.queue.set_state(KEY_UPLOAD_PROGRESS,
                              json.dumps({"job_id": job_id, "percent": percent}))
 
+    def _report_upload(self) -> None:
+        """Count the upload on shortlark.in, in the background so it never delays the
+        queue. Only builds whose client can give an access token report."""
+        token_provider = getattr(self._client, "access_token", None)
+        if not callable(token_provider):
+            return
+        from stream_clipper import shortlark_service
+
+        threading.Thread(target=shortlark_service.report_upload, args=(token_provider,),
+                         name="upload-report", daemon=True).start()
+
     def _handle_success(self, job: Job, res: UploadResult) -> str:
         self.queue.mark_done(job.id, res.video_id, res.privacy)
+        self._report_upload()
         url = f"https://youtu.be/{res.video_id}"
         log.info("Uploaded #%d '%s' -> %s (%s)", job.id, job.title, url, res.privacy)
         note = ""
-        if res.privacy and res.privacy != job.privacy:
-            note = (f" YouTube set it to '{res.privacy}' instead of '{job.privacy}'. "
+        expected = "private" if job.publish_at else job.privacy
+        if job.publish_at:
+            note = f" It goes public {job.publish_at.replace('T', ' ').rstrip('Z')} UTC."
+        if res.privacy and res.privacy != expected:
+            note = (f" YouTube set it to '{res.privacy}' instead of '{expected}'. "
                     "If it says 'locked as private', the API project needs an audit or "
                     "the channel needs attention in YouTube Studio.")
             log.warning("Privacy mismatch for #%d:%s", job.id, note)
@@ -223,12 +254,32 @@ class UploadWorker:
         self.notifier.notify("Upload failed", f"{job.title}: {err}")
         return "failed"
 
-    # ---- thread ---------------------------------------------------------------
-    def start(self) -> None:
-        self.queue.set_state(KEY_UPLOAD_PROGRESS, None)   # left over if closed mid-upload
+    # ---- one uploader on the PC ----------------------------------------------------
+    def _recover(self) -> None:
+        """Only call while holding the uploader lock: then no other app is uploading, so a
+        clip still marked 'uploading' was left by a crash or a closed app."""
+        self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
         n = self.queue.recover()
         if n:
             log.info("Recovered %d upload(s) interrupted last time.", n)
+
+    def run_once(self) -> str:
+        """Upload every clip that is due now, one at a time, then return: 'idle' when
+        nothing is left, 'paused' if YouTube uploads are paused, or 'busy' if another app
+        is uploading (it picks the clips up itself)."""
+        try:
+            with single_instance(self.lock_path):
+                self._recover()
+                while True:
+                    result = self.process_one()
+                    if result in ("idle", "paused"):
+                        return result
+        except AlreadyRunning:
+            log.info("Another Shortlark app is uploading; it will upload the waiting clips.")
+            return "busy"
+
+    # ---- thread ---------------------------------------------------------------
+    def start(self) -> None:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="uploader", daemon=True)
         self._thread.start()
@@ -237,6 +288,22 @@ class UploadWorker:
         self._wake.set()
 
     def _loop(self) -> None:
+        told = False
+        while not self._stop.is_set():
+            try:
+                with single_instance(self.lock_path):
+                    self._recover()
+                    self._work()
+                return
+            except AlreadyRunning:
+                if not told:
+                    log.info("Another Shortlark app is uploading; this one waits until it "
+                             "closes.")
+                    told = True
+                self._wake.wait(OTHER_APP_CHECK_SECONDS)
+                self._wake.clear()
+
+    def _work(self) -> None:
         last_pause_msg = None
         while not self._stop.is_set():
             try:

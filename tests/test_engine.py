@@ -1,4 +1,5 @@
-"""Full pipeline: new replay file -> snapshot -> real FFmpeg encode -> queued -> uploaded."""
+"""Full pipeline: new replay file -> snapshot -> real FFmpeg encode -> review -> the user
+approves -> uploaded. Nothing uploads before the approval."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from stream_clipper.config import Config
 from stream_clipper.engine import Engine
 from stream_clipper.notify import Notifier
 from stream_clipper.obs import take_snapshot
-from stream_clipper.queue_db import DONE
+from stream_clipper.queue_db import DONE, REVIEW
 from stream_clipper.youtube import UploadResult
 
 
@@ -35,6 +36,7 @@ def test_engine_end_to_end(tmp_path, replay_file):
     cfg.watch.min_bytes = 1000
     cfg.youtube.delete_clip_after_upload = True
     cfg.general.notifications = False
+    cfg.youtube.ai_titles = False
 
     eng = Engine(cfg, Notifier(False))
     scene_at_detection = {"scene": "Gameplay"}
@@ -48,6 +50,13 @@ def test_engine_end_to_end(tmp_path, replay_file):
         time.sleep(0.15)
         scene_at_detection["scene"] = "Talking"  # streamer switches scene right after
         deadline = time.time() + 60
+        while time.time() < deadline and not eng.queue.list(REVIEW):
+            time.sleep(0.1)
+        time.sleep(0.5)
+        assert yt.uploads == [], "nothing uploads before the user approves it"
+        [job] = eng.queue.list(REVIEW)
+        eng.queue.approve(job.id, job.title, job.description, job.tags, "unlisted", None)
+        eng.uploader.wake()
         while time.time() < deadline and not yt.uploads:
             time.sleep(0.1)
     finally:

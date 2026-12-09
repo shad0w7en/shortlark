@@ -1,7 +1,9 @@
-"""Runs everything together: watcher -> clip worker -> upload worker.
+"""Runs everything together: watcher -> clip worker -> AI drafts -> (user approves) ->
+upload worker.
 
-With AI Shorts on, each replay is saved as an AI Shorts job instead and the AI Shorts
-worker makes, uploads and schedules it (the hotkey clip path is not used).
+With AI Shorts on, each replay becomes an AI Shorts job instead: the AI Shorts worker
+transcribes, plans, renders and adds ONE item to the same Review list. It uploads only after
+the user approves it there, like every other clip.
 
 Used by `shortlark run` and the tray app.
 """
@@ -30,17 +32,6 @@ from stream_clipper.watcher import ReplayWatcher
 from stream_clipper.youtube import YouTubeClient, load_credentials
 
 log = get_logger("engine")
-
-
-def resolve_replay_dir(cfg: Config, obs: ObsSession | None = None) -> Path:
-    if cfg.paths.replay_dir:
-        return Path(cfg.paths.replay_dir)
-    obs = obs or ObsSession.from_config(cfg)
-    try:
-        return Path(obs.record_directory())
-    except ObsError as exc:
-        raise ObsError(f"paths.replay_dir is not set and OBS could not be asked for its "
-                       f"Recording Path: {exc}") from None
 
 
 class DevFolderError(ClipError):
@@ -77,23 +68,47 @@ def check_dev_replay_dir(cfg: Config, obs: ObsSession | None) -> None:
             "replay folder.")
 
 
+def resolve_replay_dir(cfg: Config, obs: ObsSession | None = None) -> Path:
+    if cfg.paths.replay_dir:
+        return Path(cfg.paths.replay_dir)
+    obs = obs or ObsSession.from_config(cfg)
+    try:
+        return Path(obs.record_directory())
+    except ObsError as exc:
+        raise ObsError(f"paths.replay_dir is not set and OBS could not be asked for its "
+                       f"Recording Path: {exc}") from None
+
+
 def youtube_client_factory(cfg: Config):
     def factory() -> YouTubeClient:
         return YouTubeClient(load_credentials(cfg.token_path()))
     return factory
 
 
+def token_provider_factory(cfg: Config):
+    """For AI drafts: a function that returns a current YouTube access token."""
+    def factory():
+        return youtube_client_factory(cfg)().access_token
+    return factory
+
+
+def draft_writer(cfg: Config, queue: UploadQueue, ffmpeg: Path, notifier: Notifier | None):
+    from stream_clipper.ai_titles import DraftWriter
+
+    return DraftWriter(queue, ffmpeg, token_provider_factory(cfg),
+                       notify=notifier.notify if notifier else None)
+
+
 def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Path,
-                     output_dir: Path, obs: ObsSession, notifier: Notifier,
-                     uploader: UploadWorker):
-    """Build the AI Shorts worker from the app's own config, AI client and YouTube client."""
+                     output_dir: Path, obs: ObsSession, notifier: Notifier):
+    """Build the AI Shorts worker: local speech recognition and face finding, and the AI
+    edit plan from shortlark.in (with the YouTube sign-in, like AI drafts)."""
     from stream_clipper.ai_jobs import AiJobs
     from stream_clipper.ai_pipeline import AiShortsWorker
-    from stream_clipper.shorts_metadata import MetadataGenerator
     from stream_clipper.speech_helper import HelperTranscriber, helper_faces, helper_path
     from stream_clipper.transcribe import Transcriber
 
-    a, y = cfg.ai_shorts, cfg.youtube
+    a = cfg.ai_shorts
     helper = helper_path()   # the installed app runs speech recognition as its own program
 
     def transcriber(live: bool) -> Transcriber | HelperTranscriber:
@@ -112,20 +127,12 @@ def ai_shorts_worker(cfg: Config, queue: UploadQueue, ffmpeg: Path, ffprobe: Pat
             found["finder"] = faces.FaceFinder()
         return faces.find_faces(ffmpeg, replay, info.width, info.height, found["finder"])
 
-    def paused() -> str | None:
-        if not y.enabled:
-            return "YouTube uploads are turned off. Turn them on in Settings."
-        return uploader.paused_reason()
-
     return AiShortsWorker(
-        cfg, AiJobs(paths.queue_db()), queue, paths.shorts_scheduler_db(), ffmpeg, ffprobe,
-        output_dir,
+        cfg, AiJobs(paths.queue_db()), queue, ffmpeg, ffprobe, output_dir,
         transcriber_factory=transcriber,
+        token_provider_factory=token_provider_factory(cfg),
         face_finder=helper_faces(helper, ffmpeg) if helper is not None else faces_here,
-        ai_factory=lambda: MetadataGenerator(y.ai_provider, y.ai_model, y.ai_api_key,
-                                             y.ai_min_interval_seconds),
-        youtube_factory=youtube_client_factory(cfg), paused=paused, obs_busy=obs.busy,
-        notifier=notifier, dry_run=dry_run_active(y), token_path=cfg.token_path())
+        obs_busy=obs.busy, notifier=notifier)
 
 
 def wait_for_engine(cfg: Config, stop: threading.Event, on_wait=None,
@@ -173,8 +180,9 @@ class Engine:
                                      dry_run=dry_run_active(cfg.youtube))
         self.ai_worker = (ai_shorts_worker(cfg, self.queue, self.clipper.ffmpeg,
                                            self.clipper.ffprobe, cfg.ai_shorts_dir(), self.obs,
-                                           self.notifier, self.uploader)
+                                           self.notifier)
                           if cfg.ai_shorts.enabled else None)
+        self.drafts = draft_writer(cfg, self.queue, self.clipper.ffmpeg, self.notifier)
         self._jobs: _queue.Queue[tuple[Path, ObsSnapshot | None] | None] = _queue.Queue()
         self._clip_thread: threading.Thread | None = None
         self.running = False
@@ -203,10 +211,13 @@ class Engine:
             try:
                 res = self.clipper.process(path, snap, self.output_dir)
                 self.last_clip = res.output
-                self.notifier.notify("Short ready", f"{res.output.name} ({res.plan.kind}, "
-                                     f"{res.seconds:.0f}s)", res.output)
-                if res.job_id is not None:
-                    self.uploader.wake()
+                if res.job_id is not None and self.cfg.youtube.ai_titles:
+                    self.drafts.request(res.job_id)   # notifies when the draft is ready
+                else:
+                    self.notifier.notify(
+                        "Short ready — review it in Shortlark",
+                        f"{res.output.name} ({res.seconds:.0f}s). It uploads only after you "
+                        "approve it.", res.output)
             except ClipError as exc:
                 log.error("%s", exc)
                 self.notifier.notify("Clip failed", str(exc))
@@ -217,23 +228,31 @@ class Engine:
                 self.queue.set_state(KEY_MAKING, None)
 
     def start(self) -> None:
+        from stream_clipper.legacy import clean_up
+
+        clean_up()
         self.queue.set_state(KEY_MAKING, None)   # left over if the app was closed mid-clip
+        purged = self.queue.purge_old()
+        if purged:
+            log.info("Forgot %d finished clip(s) older than 30 days (files are kept).", purged)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        if self.ai_worker is not None:
+            gone = self.ai_worker.jobs.purge_old()
+            if gone:
+                log.info("Forgot %d finished AI Shorts job(s) older than 30 days.", gone)
+            self.ai_worker.output_dir.mkdir(parents=True, exist_ok=True)
+            self.ai_worker.start()
+            log.info("AI Shorts are made after the stream and go to %s, then to Review.",
+                     self.ai_worker.output_dir)
         self._clip_thread = threading.Thread(target=self._clip_loop, name="clipper", daemon=True)
         self._clip_thread.start()
         self.watcher.start()
         if self.cfg.youtube.enabled:
             self.uploader.start()
-        if self.ai_worker is not None:
-            resumed = self.ai_worker.jobs.recover()
-            if resumed:
-                log.info("step=resume AI Shorts: resuming %d Short(s) left mid-step.", resumed)
-            self.ai_worker.start()
+            if self.cfg.youtube.ai_titles:
+                self.drafts.start()
         self.running = True
         log.info("Clips go to %s", self.output_dir)
-        if self.ai_worker is not None:
-            self.ai_worker.output_dir.mkdir(parents=True, exist_ok=True)
-            log.info("AI Shorts go to %s", self.ai_worker.output_dir)
         log.info("Press the OBS 'Save Replay' hotkey to make a Short. Ctrl+C to stop.")
 
     def stop(self) -> None:
@@ -241,9 +260,10 @@ class Engine:
         self._jobs.put(None)
         if self._clip_thread is not None:
             self._clip_thread.join(timeout=600)
-        self.uploader.stop()
         if self.ai_worker is not None:
             self.ai_worker.stop()
             self.ai_worker.jobs.close()
+        self.uploader.stop()
+        self.drafts.stop()
         self.running = False
         log.info("Stopped.")

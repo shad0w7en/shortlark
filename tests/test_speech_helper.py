@@ -167,7 +167,7 @@ def test_the_engine_uses_the_helper_in_the_installed_app(tmp_path, monkeypatch):
     queue = UploadQueue(tmp_path / "q.sqlite3")
     worker = ai_shorts_worker(cfg, queue, Path("ffmpeg"), Path("ffprobe"), tmp_path,
                               obs=SimpleNamespace(busy=lambda: False),
-                              notifier=Notifier(False), uploader=None)
+                              notifier=Notifier(False))
     after, live = worker.transcriber_factory(False), worker.transcriber_factory(True)
     assert isinstance(after, speech_helper.HelperTranscriber)
     assert after.helper == tmp_path / "speech" / "ShortlarkSpeech.exe"

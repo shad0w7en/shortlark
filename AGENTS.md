@@ -19,7 +19,6 @@ Users are streamers who may not know any coding. The app must be simple to insta
 - Persist queue state, attempts and next retry time so a restart resumes safely.
 - Retry only temporary errors, with capped exponential backoff and jitter, honouring Retry-After. Do not retry permanent errors.
 - Actions must be safe to repeat: no duplicate uploads or schedules.
-- yt-dlp: at least 20 seconds between requests, one at a time, long cooldown on HTTP 429 or a bot check.
 
 ## Logging
 - Log every state change, external request, retry, delay and failure with time, video ID, step, source, attempt and reason.
@@ -28,12 +27,15 @@ Users are streamers who may not know any coding. The app must be simple to insta
 
 ## Tests
 - Add tests with each change. For a bug, write the failing test first.
-- Use fake YouTube, yt-dlp, AI clients and clock. No real network calls or real waits.
+- Use fake YouTube, shortlark.in/AI clients, schtasks and clock. No real network calls or real waits.
 - Run the full suite before every commit.
 
 ## External services
 - Check current official documentation before relying on API behaviour, quotas, scopes or model names.
-- During development, never change a real video without approval. In the app, automatic publishing runs only after the user turns it on.
+- During development, never change a real video without approval.
+- In the app, every upload needs the user's approval of that one Short (title, description, tags, visibility, publish time). No automatic or bulk publishing.
+- Request only the Google scopes in use (`youtube.upload`, `youtube.readonly`). Never edit or delete videos already on YouTube.
+- Keep user data no longer than 30 days unless it is needed to run the app, and keep **Disconnect and delete my data** working.
 
 ## Secrets
 - Never commit or bundle secrets. Run `scripts/secret_scan.py`.

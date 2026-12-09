@@ -2,68 +2,10 @@
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 
-from stream_clipper import automation, paths
+from stream_clipper import paths
 from stream_clipper.config import Config, dry_run_active, load_config, validate
-
-
-class RealLooking:
-    """Stands in for subprocess.run; the guard treats the real runner specially, so tests
-    patch automation's default runner with this and record every call."""
-
-    def __init__(self, xml: str | None = None):
-        self.calls: list[list[str]] = []
-        self.xml = xml
-
-    def __call__(self, args, **kwargs):
-        self.calls.append(list(args[1:]))
-        if "/Query" in args and self.xml is not None:
-            return subprocess.CompletedProcess(args, 0, self.xml, "")
-        return subprocess.CompletedProcess(args, 1 if "/Query" in args else 0, "", "")
-
-
-@pytest.fixture
-def real_runner(monkeypatch):
-    runner = RealLooking(automation.task_xml(
-        r"C:\Apps\Shortlark\Shortlark.exe", "--run-shorts", "09:00", "C:/x", "me"))
-    monkeypatch.setattr(automation, "REAL_RUNNER", runner)
-    return runner
-
-
-def _writes(runner: RealLooking) -> list[list[str]]:
-    return [c for c in runner.calls if c and c[0] in ("/Create", "/Delete", "/Change")]
-
-
-def test_dev_home_never_creates_or_removes_the_daily_task(real_runner):
-    # conftest sets STREAMCLIPPER_HOME, as a development run does
-    with pytest.raises(automation.AutomationError, match="development copy"):
-        automation.enable("08:00")
-    with pytest.raises(automation.AutomationError, match="development copy"):
-        automation.disable()
-    assert _writes(real_runner) == []
-
-
-def test_dev_home_never_repoints_the_installed_apps_task(real_runner):
-    assert automation.refresh() is False
-    assert _writes(real_runner) == []
-
-
-def test_reading_the_task_is_still_allowed_in_dev(real_runner):
-    assert automation.is_enabled() is True
-    assert automation.start_time() == "09:00"
-
-
-def test_source_run_never_repoints_an_installed_exe_task(monkeypatch):
-    """Even without STREAMCLIPPER_HOME, running from source must not take over a task that
-    runs the installed Shortlark.exe."""
-    monkeypatch.delenv(paths.HOME_ENV)
-    task = RealLooking(automation.task_xml(
-        r"C:\Apps\Shortlark\Shortlark.exe", "--run-shorts", "09:00", "C:/x", "me"))
-    assert automation.refresh(task) is False
-    assert _writes(task) == []
 
 
 def test_dev_mode_needs_its_own_home(monkeypatch):
@@ -108,6 +50,7 @@ def test_dry_run_upload_never_calls_youtube(tmp_path):
     clip.write_bytes(b"x")
     q = UploadQueue(tmp_path / "q.sqlite3")
     job_id = q.add(clip, "Title", "Desc", ["a"], "unlisted")
+    assert q.approve(job_id, "Title", "Desc", ["a"], "unlisted", None)   # approved in Review
 
     def no_client():
         raise AssertionError("YouTube must not be contacted in a dry run")
@@ -117,17 +60,6 @@ def test_dry_run_upload_never_calls_youtube(tmp_path):
     job = q.get(job_id)
     assert job.status == DONE and job.video_id is None and job.final_privacy == "dry-run"
     assert clip.exists()
-
-
-def test_dry_run_scheduler_only_previews(monkeypatch):
-    from stream_clipper import shorts_runner
-
-    monkeypatch.setenv(paths.DEV_ENV, "1")
-    seen = {}
-    monkeypatch.setattr(shorts_runner, "_run",
-                        lambda cfg, apply, *a, **k: seen.setdefault("apply", apply) and 0)
-    shorts_runner.run_scheduler(Config(), apply=True)
-    assert seen["apply"] is False
 
 
 def test_dev_copy_needs_its_own_replay_folder(monkeypatch):

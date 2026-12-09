@@ -11,22 +11,13 @@ from dataclasses import fields
 from pathlib import Path
 
 from stream_clipper import __version__, paths
-from stream_clipper.cli_shorts import (
-    STATUS_WORDS,
-    _cmd_automation,
-    _print_youtube_quota_usage,
-    _when,
-    cmd_schedule_shorts,
-    cmd_shorts,
-)
 from stream_clipper.config import SECTIONS, Config, ConfigError, load_config
 from stream_clipper.log import get_logger, setup_logging
 
-__all__ = ["STATUS_WORDS", "_cmd_automation", "_print_youtube_quota_usage", "_when",
-           "cmd_schedule_shorts", "cmd_shorts", "main"]
+__all__ = ["main"]
 
 log = get_logger("cli")
-SECRET_KEYS = {"obs.password", "youtube.ai_api_key"}
+SECRET_KEYS = {"obs.password"}
 
 
 def _load(args: argparse.Namespace) -> Config:
@@ -123,10 +114,13 @@ def cmd_youtube_login(args: argparse.Namespace) -> int:
     except (ClientSecretError, YouTubeError) as exc:
         print(exc)
         return 1
-    from stream_clipper.app_actions import resume_uploads
+    from stream_clipper.queue_db import UploadQueue
+    from stream_clipper.uploader import resume_paused_uploads
 
-    if resume_uploads(time.time()):
+    q = UploadQueue(paths.queue_db())
+    if resume_paused_uploads(q, time.time()):
         print("Paused uploads will be tried again now.")
+    q.close()
     return 0
 
 
@@ -155,7 +149,8 @@ def cmd_clip(args: argparse.Namespace) -> int:
         q.close()
     print(f"Saved {res.output} ({res.plan.kind}: {res.plan.reason})")
     if res.job_id:
-        print(f"Queued upload #{res.job_id}: {res.title} (uploads happen in 'run')")
+        print(f"Short #{res.job_id} waits for your review: {res.title}\n"
+              f"Approve it to upload:  shortlark queue approve {res.job_id}")
     return 0
 
 
@@ -177,7 +172,44 @@ def cmd_queue(args: argparse.Namespace) -> int:
                 print(f"#{j.id:<4} {j.status:<9} tries={j.attempts:<2} {j.title}{extra}"
                       f"\n      {j.clip_path}{err}")
             c = q.counts()
-            print(f"\n{c['pending']} pending, {c['done']} done, {c['failed']} failed")
+            print(f"\n{c['review']} to review, {c['pending']} approved and waiting, "
+                  f"{c['done']} done, {c['failed']} failed")
+        elif args.action == "review":
+            from stream_clipper.review import review_items
+
+            items = review_items(q, cfg, time.time())
+            if not items:
+                print("Nothing to review.")
+            for item in items:
+                print(f"#{item['job_id']}  {item['file_name']}\n  title: {item['title']}\n"
+                      f"  description: {item['description']!r}\n  tags: {item['tags']}\n"
+                      f"  suggested publish time: {item['suggested_text']}\n"
+                      f"  {item['settings_line']}")
+            if items:
+                print("\nApprove one:  shortlark queue approve ID [--title ...] "
+                      "[--publish-at 'YYYY-MM-DD HH:MM' | --privacy unlisted]")
+        elif args.action == "approve":
+            from stream_clipper.review import ReviewError, approve
+
+            job = q.get(args.id)
+            if job is None:
+                print(f"No clip #{args.id}.")
+                return 1
+            visibility = args.privacy or ("schedule" if args.publish_at else cfg.youtube.privacy)
+            try:
+                print(approve(q, args.id, cfg, time.time(),
+                              title=job.title if args.title is None else args.title,
+                              description=job.description if args.description is None
+                              else args.description,
+                              tags=job.tags if args.tags is None else args.tags,
+                              visibility=visibility, publish_at=args.publish_at or ""))
+            except ReviewError as exc:
+                print(exc)
+                return 1
+            print("It uploads while 'shortlark run' (or the app) is running.")
+        elif args.action == "discard":
+            print("Discarded; nothing was uploaded." if q.discard(args.id) else
+                  f"Clip #{args.id} isn't waiting for review.")
         elif args.action == "retry":
             from stream_clipper.uploader import resume_paused_uploads
 
@@ -196,7 +228,8 @@ def cmd_queue(args: argparse.Namespace) -> int:
             meta = build_metadata(cfg.youtube, when, args.scene)
             title = args.title or meta.title
             jid = q.add(p.resolve(), title, meta.description, meta.tags, cfg.youtube.privacy)
-            print(f"Queued #{jid}: {title}")
+            print(f"Added #{jid} for review: {title}\nApprove it to upload:  "
+                  f"shortlark queue approve {jid}")
         elif args.action == "clear":
             n = q.clear(args.which)
             print(f"Removed {n} {args.which} job(s) from the queue (clip files untouched).")
@@ -220,6 +253,20 @@ def cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_delete_my_data(args: argparse.Namespace) -> int:
+    from stream_clipper.app_actions import delete_my_data
+
+    cfg = _load(args)
+    if not args.yes:
+        answer = input("Disconnect YouTube and delete the data Shortlark keeps (here and on "
+                       "shortlark.in)? Nothing on YouTube is changed. Type yes: ")
+        if answer.strip().lower() != "yes":
+            print("Nothing was deleted.")
+            return 1
+    print(delete_my_data(cfg))
+    return 0
+
+
 def cmd_tray(args: argparse.Namespace) -> int:
     from stream_clipper.gui import main as tray_main
 
@@ -233,6 +280,7 @@ MENU = [
     ("Setup wizard", ["setup"]),
     ("Show OBS sources in the live scene", ["sources"]),
     ("Log in to YouTube", ["youtube-login"]),
+    ("Show Shorts waiting for review", ["queue", "review"]),
     ("Show upload queue", ["queue", "list"]),
     ("Retry failed uploads", ["queue", "retry"]),
     ("Show effective settings", ["config"]),
@@ -280,71 +328,51 @@ def build_parser() -> argparse.ArgumentParser:
     yl.add_argument("--no-browser", action="store_true", help="print the URL instead")
     yl.set_defaults(func=cmd_youtube_login)
 
-    ss = sub.add_parser(
-        "schedule-shorts",
-        help="preview metadata and schedule eligible unlisted Shorts (use --apply to write)",
-    )
-    ss.add_argument("--apply", action="store_true",
-                    help="write title, description and publish schedule to YouTube")
-    ss.add_argument(
-        "--max-videos", type=int,
-        help="optional per-run cap; 0 means process all eligible Shorts",
-    )
-    ss.add_argument(
-        "--video", action="append", metavar="VIDEO_ID",
-        help="only handle this Short (repeat for more); uses its saved preview text",
-    )
-    ss.add_argument(
-        "--history", nargs="?", const="", metavar="VIDEO_ID",
-        help="show scheduler job status; include a video ID to show its event history",
-    )
-    ss.set_defaults(func=cmd_schedule_shorts)
-
-    sh = sub.add_parser("shorts", help="list, retry, skip or remove scheduler jobs; "
-                                       "turn daily automation on or off")
-    shs = sh.add_subparsers(dest="action", required=True)
-    shl = shs.add_parser("list", help="show every Short in the scheduler queue")
-    shl.add_argument("--status", choices=["queued", "ready", "retry", "waiting", "scheduled",
-                                          "manual_review", "skipped"])
-    shr = shs.add_parser("retry", help="retry waiting or failed Shorts now")
-    shr.add_argument("video_ids", nargs="*", metavar="VIDEO_ID")
-    shr.add_argument("--all", action="store_true", help="every waiting or failed Short")
-    shs.add_parser("skip", help="leave one Short alone").add_argument("video_id")
-    shs.add_parser("remove", help="forget one Short and its history").add_argument("video_id")
-    sha = shs.add_parser("automation", help="daily automatic scheduling")
-    sha.add_argument("state", choices=["on", "off", "status"])
-    sha.add_argument("--time", default="09:00", help="daily start time, HH:MM (default 09:00)")
-    sh.set_defaults(func=cmd_shorts)
-
     c = sub.add_parser("clip", help="make a Short from one file")
     c.add_argument("file")
     c.add_argument("--no-obs", action="store_true", help="don't ask OBS for the layout")
     c.add_argument("--output", help="output folder")
     up = c.add_mutually_exclusive_group()
     up.add_argument("--upload", dest="upload", action="store_true", default=None,
-                    help="queue for upload")
+                    help="add it for review (it uploads after you approve it)")
     up.add_argument("--no-upload", dest="upload", action="store_false", help="don't upload")
     c.set_defaults(func=cmd_clip)
 
     q = sub.add_parser("queue", help="manage the upload queue")
     qs = q.add_subparsers(dest="action", required=True)
     ql = qs.add_parser("list")
-    ql.add_argument("--status", choices=["pending", "uploading", "done", "failed"])
+    ql.add_argument("--status", choices=["review", "pending", "uploading", "done", "failed",
+                                         "discarded"])
+    qs.add_parser("review", help="show Shorts waiting for your approval")
+    qp = qs.add_parser("approve", help="approve one Short so it uploads, with these values")
+    qp.add_argument("id", type=int)
+    qp.add_argument("--title")
+    qp.add_argument("--description")
+    qp.add_argument("--tags", help="comma separated")
+    qp.add_argument("--privacy", choices=["unlisted", "private", "public", "schedule"])
+    qp.add_argument("--publish-at", help="go public at 'YYYY-MM-DD HH:MM' (your time zone "
+                    "setting); uploads as private until then")
+    qd = qs.add_parser("discard", help="don't upload this Short (the file is kept)")
+    qd.add_argument("id", type=int)
     qr = qs.add_parser("retry", help="retry failed jobs (or one job id)")
     qr.add_argument("id", nargs="?", type=int)
     qr.add_argument("--now", action="store_true", help="also lift limit/login pauses")
-    qa = qs.add_parser("add", help="queue an existing video file")
+    qa = qs.add_parser("add", help="add an existing video file for review")
     qa.add_argument("file")
     qa.add_argument("--title")
     qa.add_argument("--scene", help="scene name used for {scene}/{game}")
     qc = qs.add_parser("clear", help="remove finished jobs from the list")
     qc.add_argument("which", nargs="?", default="done",
-                    choices=["done", "failed", "pending", "all"])
+                    choices=["done", "failed", "discarded", "pending", "all"])
     q.set_defaults(func=cmd_queue)
 
     sub.add_parser("config", help="show effective settings and where each came from") \
         .set_defaults(func=cmd_config)
     sub.add_parser("tray", help="system tray app").set_defaults(func=cmd_tray)
+    dd = sub.add_parser("delete-my-data", help="disconnect YouTube and delete the data "
+                        "Shortlark keeps (nothing on YouTube changes)")
+    dd.add_argument("--yes", action="store_true", help="don't ask first")
+    dd.set_defaults(func=cmd_delete_my_data)
     return p
 
 

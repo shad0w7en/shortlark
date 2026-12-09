@@ -1,10 +1,14 @@
-"""AI Shorts worker end to end with a fake clock, transcriber, AI and YouTube."""
+"""AI Shorts worker end to end with a fake clock, transcriber and shortlark.in.
+
+The worker transcribes, plans, renders and hands ONE Short to Review. It never talks to
+YouTube: uploading is for Review and the uploader, after the user approves.
+"""
 
 from __future__ import annotations
 
 import json
 import shutil
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -12,25 +16,24 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from conftest import FakeObs, make_replay, needs_ffmpeg
-from stream_clipper import ai_jobs, ai_pipeline
+from stream_clipper import ai_jobs, ai_pipeline, ai_titles
+from stream_clipper import shortlark_service as service
 from stream_clipper.ai_jobs import AiJobs
+from stream_clipper.ai_titles import AIConfigError, AIError, LimitedError
 from stream_clipper.config import Config
 from stream_clipper.ffmpeg import find_ffprobe
 from stream_clipper.notify import Notifier
 from stream_clipper.obs import take_snapshot
-from stream_clipper.publish_slots import AI_SHORTS, PublishSlots
-from stream_clipper.queue_db import UploadQueue
-from stream_clipper.shorts_errors import AIConfigError, SchedulerError
+from stream_clipper.queue_db import REVIEW, UploadQueue
 from stream_clipper.transcribe import Transcript, Word
-from stream_clipper.uploader import KEY_LIMIT_UNTIL
-from stream_clipper.youtube import LIMIT, PERMANENT, TRANSIENT, UploadResult, YouTubeError
 
 IST = ZoneInfo("Asia/Kolkata")
 START = datetime(2026, 12, 6, 14, 0, tzinfo=IST).timestamp()
 
 AI_REPLY = {"keep": [{"start": 0.5, "end": 5.5}], "hook": "Ye dekho!",
             "title": "Crazy clutch", "description": "What a round.",
-            "hashtags": ["#valorant", "#clutch", "#shorts"]}
+            "hashtags": ["#valorant", "#clutch", "#shorts"],
+            "zooms": [{"at": 1.0, "seconds": 1.5}], "remainingToday": 9}
 
 
 class Clock:
@@ -52,63 +55,25 @@ class FakeTranscriber:
         return Transcript(list(self.words), "hi", "cpu", "fake", 0.1)
 
 
-class FakeAI:
+class FakeShortlark:
+    """Stands in for ask_shortlark: records each request, answers or raises."""
+
     def __init__(self, replies):
-        self.replies, self.calls, self.checked = list(replies), 0, 0
+        self.replies, self.requests = list(replies), []
 
-    def check_model(self):
-        self.checked += 1
-
-    def ask_json(self, system, user):
-        self.calls += 1
+    def __call__(self, path, body, token_provider, what, sleep=None, timeout=60):
+        self.requests.append((path, body, token_provider()))
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(reply, Exception):
             raise reply
         return reply
 
 
-class FakeYT:
-    def __init__(self):
-        self.uploads, self.updates, self.sessions = [], [], {}
-        self.fail_upload: Exception | None = None
-        self.crash_after_session = False
-        self.session_state = ("gone", None)
-        self.channel = []
-        self.update_error: Exception | None = None
-
-    def upload(self, path, title, description, tags, privacy, session_uri=None,
-               start_offset=0, on_session=None, **kw):
-        if not session_uri and on_session:
-            on_session("https://upload/session-1")
-        if self.crash_after_session:
-            self.crash_after_session = False
-            raise ConnectionError("PC lost power")
-        if self.fail_upload:
-            raise self.fail_upload
-        self.uploads.append(dict(path=path, title=title, description=description, tags=tags,
-                                 privacy=privacy, session=session_uri, offset=start_offset))
-        return UploadResult("vid1", "private", {"privacyStatus": "private",
-                                                "license": "youtube"})
-
-    def upload_status(self, uri, size):
-        return self.session_state
-
-    def uploaded_videos(self):
-        return self.channel
-
-    def set_publish_time(self, video_id, status, publish_at):
-        if self.update_error:
-            err, self.update_error = self.update_error, None
-            raise err
-        self.updates.append((video_id, status, publish_at))
-        return {"status": {"privacyStatus": "private", "publishAt": publish_at.isoformat()}}
-
-
 WORDS = [Word(1.0, 1.4, "bhai"), Word(1.5, 2.0, "dekho"), Word(4.0, 4.5, "clutch")]
 
 
 @pytest.fixture
-def rig(tmp_path, isolated):
+def rig(tmp_path, isolated, monkeypatch):
     clock = Clock()
     cfg = Config()
     cfg.ai_shorts.enabled = True
@@ -118,7 +83,8 @@ def rig(tmp_path, isolated):
     replays.mkdir()
     queue = UploadQueue(isolated / "queue.sqlite3")
     jobs = AiJobs(isolated / "queue.sqlite3")
-    yt, ai = FakeYT(), FakeAI([AI_REPLY])
+    ai = FakeShortlark([AI_REPLY])
+    monkeypatch.setattr(ai_pipeline, "ask_shortlark", ai)
     transcriber = FakeTranscriber(WORDS)
     busy = {"value": False}
     notifier = Notifier(False)
@@ -126,18 +92,18 @@ def rig(tmp_path, isolated):
 
     def build(**kw):
         return ai_pipeline.AiShortsWorker(
-            cfg, jobs, queue, isolated / "shorts-scheduler.sqlite3", ffmpeg,
-            find_ffprobe(ffmpeg) or ffmpeg, tmp_path / "out",
-            transcriber_factory=lambda live: transcriber, ai_factory=lambda: ai,
-            youtube_factory=lambda: yt, paused=lambda: None, obs_busy=lambda: busy["value"],
-            notifier=notifier, clock=clock, rng=lambda: 0.0, **kw)
+            cfg, jobs, queue, ffmpeg, find_ffprobe(ffmpeg) or ffmpeg, tmp_path / "out",
+            transcriber_factory=lambda live: transcriber,
+            token_provider_factory=lambda: (lambda: "yt-token"),
+            obs_busy=lambda: busy["value"], notifier=notifier, clock=clock,
+            rng=lambda: 0.0, sleep=lambda s: None, **kw)
 
     def add_replay(name="Replay 2026-12-06 13-59-00.mkv", seconds=6):
         path = make_replay(replays / name, seconds=seconds)
         snap = take_snapshot(lambda: FakeObs("Gameplay"), "Dslr")
         return jobs.add(path, snap, "Valorant", clock()), path
 
-    rig = SimpleNamespace(clock=clock, cfg=cfg, jobs=jobs, queue=queue, yt=yt, ai=ai,
+    rig = SimpleNamespace(clock=clock, cfg=cfg, jobs=jobs, queue=queue, ai=ai,
                           transcriber=transcriber, busy=busy, notifier=notifier, build=build,
                           add_replay=add_replay, home=isolated)
     yield rig
@@ -160,44 +126,82 @@ def run_all(worker, clock, limit=20, step_seconds=0.0):
 
 
 @needs_ffmpeg
-def test_happy_path_makes_one_private_scheduled_short(rig):
+def test_happy_path_hands_one_short_to_review(rig):
     job_id, replay = rig.add_replay()
     worker = rig.build()
     run_all(worker, rig.clock)
     job = rig.jobs.get(job_id)
-    assert job["status"] == ai_jobs.DONE and job["step"] == "scheduled"
-    assert len(rig.yt.uploads) == 1
-    up = rig.yt.uploads[0]
-    assert up["privacy"] == "private" and up["title"] == "Crazy clutch"
-    assert "Scheduled with Shortlark" in up["description"]
-    assert [t.lower() for t in up["tags"]].count("valorant") == 1
-    (video_id, status, publish_at), = rig.yt.updates
-    assert video_id == "vid1" and status["license"] == "youtube"
-    assert publish_at >= datetime.fromtimestamp(START, IST) + timedelta(minutes=30)
-    assert job["publish_at"] == publish_at.isoformat()
-    with PublishSlots(rig.home / "shorts-scheduler.sqlite3") as slots:
-        assert slots.get(AI_SHORTS, str(job_id))["state"] == "confirmed"
-        assert slots.video_ids() == {"vid1"}
-    assert replay.exists()                       # delete_source_after_clip is off
+    assert job["status"] == ai_jobs.DONE and job["step"] == "rendered"
+    (item,) = rig.queue.list(REVIEW)
+    assert item.ai_job_id == job_id and item.clip_path == job["output_path"]
+    assert item.title == "Crazy clutch"
+    assert item.description.endswith("#valorant #clutch #shorts")
+    assert "Scheduled with Shortlark" not in item.description     # nothing added
+    assert [t.lower() for t in item.tags].count("valorant") == 1
+    assert item.publish_at is None and item.video_id is None       # the user decides
+    ((path, body, token),) = rig.ai.requests
+    assert path == "/api/v1/ai/edit-plan" and token == "yt-token"
+    assert body["game"] == "Valorant" and body["transcript_phrases"]
+    assert replay.exists()                       # kept for "Make the edit again"
     out = Path(job["output_path"])
     assert out.is_file() and out.name == "Short 2026-12-06 13-59-00.mp4"
-    assert rig.ai.checked == 1 and rig.transcriber.calls == 1
+    plan = json.loads(job["plan"])
+    assert plan["zooms"] == [[1.0, 2.5]]
     steps = [e["event"] for e in rig.jobs.events(job_id)]
-    assert steps[:5] == ["saved", "transcribed", "planned", "rendered", "upload_session"]
-    assert steps[-1] == "scheduled"
-    assert rig.notifier.sent[-1][:1] == ("Short scheduled", )
+    assert steps == ["saved", "transcribed", "planned", "rendered", "rendered"]
+    assert rig.notifier.sent[-1][0] == "Short ready to review"
 
 
 @needs_ffmpeg
-def test_source_is_deleted_only_after_the_render(rig):
-    rig.cfg.clip.delete_source_after_clip = True
-    job_id, replay = rig.add_replay()
+def test_the_handoff_happens_once_even_after_a_crash(rig):
+    job_id, _ = rig.add_replay()
     worker = rig.build()
-    worker.process_one()                 # transcribe
-    worker.process_one()                 # plan
-    assert replay.exists()
-    worker.process_one()                 # render
-    assert not replay.exists() and Path(rig.jobs.get(job_id)["output_path"]).is_file()
+    for _ in range(3):
+        worker.process_one()                     # transcribe, plan, render
+    job = rig.jobs.get(job_id)
+    rig.queue.add(job["output_path"], "t", ai_job_id=job_id)   # added, then a crash
+    worker.process_one()
+    assert len(rig.queue.list(REVIEW)) == 1 and rig.jobs.get(job_id)["status"] == ai_jobs.DONE
+
+
+@needs_ffmpeg
+def test_a_missing_render_is_made_again_before_review(rig):
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+    for _ in range(3):
+        worker.process_one()
+    Path(rig.jobs.get(job_id)["output_path"]).unlink()
+    run_all(worker, rig.clock)
+    assert rig.jobs.get(job_id)["status"] == ai_jobs.DONE
+    assert Path(rig.queue.list(REVIEW)[0].clip_path).is_file()
+
+
+@needs_ffmpeg
+def test_make_the_edit_again_plans_and_renders_again(rig):
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+    run_all(worker, rig.clock)
+    first = rig.queue.list(REVIEW)[0]
+    rig.ai.replies = [{**AI_REPLY, "title": "Second try"}]
+    assert rig.jobs.remake(job_id)
+    rig.queue.discard(first.id)
+    run_all(worker, rig.clock)
+    (item,) = rig.queue.list(REVIEW)
+    assert item.title == "Second try" and item.id != first.id
+    assert rig.transcriber.calls == 1                       # the transcript is kept
+    assert len(rig.ai.requests) == 2
+
+
+@needs_ffmpeg
+def test_source_is_deleted_only_once_the_short_leaves_review(rig):
+    rig.cfg.clip.delete_source_after_clip = True
+    _job_id, replay = rig.add_replay()
+    worker = rig.build()
+    run_all(worker, rig.clock)
+    assert worker.tidy() == 0 and replay.exists()         # still in Review
+    item = rig.queue.list(REVIEW)[0]
+    rig.queue.approve(item.id, item.title, item.description, item.tags, "private", None)
+    assert worker.tidy() == 1 and not replay.exists()
 
 
 @needs_ffmpeg
@@ -219,9 +223,11 @@ def test_waits_while_obs_streams_or_records(rig):
     rig.busy["value"] = True
     worker = rig.build()
     assert worker.process_one() == "gated"
+    assert rig.queue.get_state(ai_pipeline.KEY_AI_GATED) == "1"
     assert rig.jobs.get(job_id)["step"] == "saved" and rig.transcriber.calls == 0
     rig.busy["value"] = False
     assert worker.process_one() == "progress"
+    assert rig.queue.get_state(ai_pipeline.KEY_AI_GATED) is None
 
 
 @needs_ffmpeg
@@ -234,74 +240,8 @@ def test_live_mode_works_during_the_stream(rig):
 
 
 @needs_ffmpeg
-def test_crash_mid_upload_resumes_without_a_second_upload(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(3):
-        worker.process_one()
-    rig.yt.crash_after_session = True
-    assert worker.process_one() == "problem"          # power lost after the session began
-    job = rig.jobs.get(job_id)
-    assert job["upload_session"] == "https://upload/session-1" and job["video_id"] is None
-    # restart: a new worker; YouTube says the session finished
-    rig.jobs.recover()
-    rig.yt.session_state = ("done", {"id": "vid1", "status": {"privacyStatus": "private"}})
-    run_all(rig.build(), rig.clock)
-    assert rig.yt.uploads == []                       # never uploaded twice
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.DONE
-
-
-@needs_ffmpeg
-def test_partial_upload_continues_the_same_session(rig):
-    _job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(3):
-        worker.process_one()
-    rig.yt.crash_after_session = True
-    worker.process_one()
-    rig.yt.session_state = ("partial", 4096)
-    run_all(worker, rig.clock)
-    assert [(u["session"], u["offset"]) for u in rig.yt.uploads] == [
-        ("https://upload/session-1", 4096)]
-
-
-@needs_ffmpeg
-def test_unclear_upload_is_held_until_the_user_says_upload_again(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(3):
-        worker.process_one()
-    rig.yt.crash_after_session = True
-    worker.process_one()
-    rig.yt.session_state = ("gone", None)
-    run_all(worker, rig.clock)
-    job = rig.jobs.get(job_id)
-    assert job["status"] == ai_jobs.HELD and job["error_kind"] == ai_jobs.UNCLEAR_UPLOAD
-    assert rig.yt.uploads == [] and "YouTube Studio" in job["last_error"]
-    assert rig.jobs.upload_again(job_id)
-    run_all(worker, rig.clock)
-    assert len(rig.yt.uploads) == 1 and rig.jobs.get(job_id)["status"] == ai_jobs.DONE
-
-
-@needs_ffmpeg
-def test_unclear_upload_found_on_the_channel_is_adopted(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(3):
-        worker.process_one()
-    rig.yt.crash_after_session = True
-    worker.process_one()
-    published = datetime.fromtimestamp(rig.clock.now, IST).isoformat()
-    rig.yt.channel = [{"id": "vidX", "snippet": {"title": "Crazy clutch",
-                                                 "publishedAt": published},
-                       "status": {"privacyStatus": "private"}}]
-    run_all(worker, rig.clock)
-    assert rig.yt.uploads == [] and rig.jobs.get(job_id)["video_id"] == "vidX"
-
-
-@needs_ffmpeg
 def test_ai_unavailable_retries_with_backoff_then_holds(rig):
-    rig.ai.replies = [SchedulerError("Could not reach Gemini API")]
+    rig.ai.replies = [AIError("Could not reach Shortlark (timed out).")]
     job_id, _ = rig.add_replay()
     worker = rig.build()
     worker.process_one()                          # transcribe
@@ -317,17 +257,45 @@ def test_ai_unavailable_retries_with_backoff_then_holds(rig):
     job = rig.jobs.get(job_id)
     assert job["status"] == ai_jobs.HELD and "gave up after 5 attempts" in job["last_error"]
     assert rig.notifier.sent[-1][0] == "Short needs you"
+    assert rig.queue.list(REVIEW) == []
     assert rig.jobs.retry(job_id) and rig.jobs.get(job_id)["attempts"] == 0
 
 
 @needs_ffmpeg
-def test_bad_ai_key_holds_at_once(rig):
-    rig.ai.replies = [AIConfigError("No AI key is set.")]
+def test_a_refused_sign_in_holds_at_once(rig):
+    rig.ai.replies = [AIConfigError("Shortlark couldn't confirm your YouTube sign-in for the "
+                                    "AI edit: expired. Sign in to YouTube again in Settings.")]
     job_id, _ = rig.add_replay()
     worker = rig.build()
     worker.process_one()
     worker.process_one()
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.HELD
+    job = rig.jobs.get(job_id)
+    assert job["status"] == ai_jobs.HELD and "Sign in to YouTube again" in job["last_error"]
+
+
+@needs_ffmpeg
+def test_not_signed_in_yet_waits_without_counting_an_attempt(rig):
+    rig.ai.replies = [AIConfigError("Shortlark couldn't use your YouTube sign-in: no token")]
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+    worker.process_one()
+    worker.process_one()
+    job = rig.jobs.get(job_id)
+    assert job["status"] == ai_jobs.WAITING and job["attempts"] == 0
+    assert job["next_attempt_at"] == rig.clock.now + ai_pipeline.SIGN_IN_WAIT
+    assert "sign in to YouTube" in job["last_error"]
+
+
+@needs_ffmpeg
+def test_the_daily_ai_limit_waits_for_retry_after(rig):
+    rig.ai.replies = [LimitedError("Daily limit reached.", retry_after=7200)]
+    job_id, _ = rig.add_replay()
+    worker = rig.build()
+    worker.process_one()
+    worker.process_one()
+    job = rig.jobs.get(job_id)
+    assert job["status"] == ai_jobs.WAITING and job["attempts"] == 0
+    assert job["next_attempt_at"] == rig.clock.now + 7200 and job["error_kind"] == "ai_limit"
 
 
 @needs_ffmpeg
@@ -335,134 +303,58 @@ def test_no_speech_uses_the_template_title_without_ai(rig):
     rig.transcriber.words = []
     _job_id, _ = rig.add_replay()
     run_all(rig.build(), rig.clock)
-    assert rig.ai.calls == 0
-    assert rig.yt.uploads[0]["title"].startswith("Valorant | ") or \
-        rig.yt.uploads[0]["title"].startswith("Gameplay | ")
+    assert rig.ai.requests == []
+    title = rig.queue.list(REVIEW)[0].title
+    assert title.startswith("Valorant | ") or title.startswith("Gameplay | ")
 
 
 @needs_ffmpeg
-def test_quota_pauses_uploads_without_counting_an_attempt(rig):
-    rig.yt.fail_upload = YouTubeError(LIMIT, "quotaExceeded", "The API project's daily "
-                                      "quota is used up.")
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(4):
-        worker.process_one()
-    job = rig.jobs.get(job_id)
-    assert job["status"] == ai_jobs.WAITING and job["attempts"] == 0
-    assert float(rig.queue.get_state(KEY_LIMIT_UNTIL)) == job["next_attempt_at"]
+def test_caption_style_and_zoom_settings_reach_the_render(rig, monkeypatch):
+    from stream_clipper import render
 
+    seen = {}
 
-@needs_ffmpeg
-def test_project_upload_quota_pauses_until_midnight_whatever_youtube_wrote(rig):
-    # Since 1.4.0 YouTube's "Video Uploads per day" reply becomes quotaExceeded with a
-    # message that doesn't say "quota"; the reason code decides, not the words.
-    from stream_clipper.uploader import KEY_LIMIT_REASON
-    from stream_clipper.youtube import next_pacific_midnight
-
-    rig.yt.fail_upload = YouTubeError(LIMIT, "quotaExceeded", "This Google project's uploads "
-                                      "for today are used up.")
+    def fake_render(*args, zooms=None, caption_style="bold", **kw):
+        seen.update(zooms=zooms, style=caption_style)
+        args[2].parent.mkdir(parents=True, exist_ok=True)
+        args[2].write_bytes(b"mp4")
+        return args[2]
+    monkeypatch.setattr(render, "render", fake_render)
+    rig.cfg.ai_shorts.caption_style = "boxed"
     rig.add_replay()
     worker = rig.build()
-    for _ in range(4):
-        worker.process_one()
-    assert rig.queue.get_state(KEY_LIMIT_REASON) == "quotaExceeded"
-    assert float(rig.queue.get_state(KEY_LIMIT_UNTIL)) == next_pacific_midnight(worker.clock())
-
-
-@needs_ffmpeg
-def test_channel_upload_limit_pauses_for_the_set_hours(rig):
-    from stream_clipper.uploader import KEY_LIMIT_REASON
-
-    rig.yt.fail_upload = YouTubeError(LIMIT, "uploadLimitExceeded", "Channel limit reached.")
-    rig.add_replay()
-    worker = rig.build()
-    for _ in range(4):
-        worker.process_one()
-    assert rig.queue.get_state(KEY_LIMIT_REASON) == "uploadLimitExceeded"
-    assert float(rig.queue.get_state(KEY_LIMIT_UNTIL)) == worker.clock() + 6 * 3600
-
-
-@needs_ffmpeg
-def test_paused_uploads_leave_the_short_waiting(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    worker.paused = lambda: "upload limit reached"
     for _ in range(3):
         worker.process_one()
-    assert worker.process_one() == "paused"
-    assert rig.jobs.get(job_id)["step"] == "rendered" and rig.yt.uploads == []
-
-
-@needs_ffmpeg
-def test_passed_publish_time_is_replaced_never_published_now(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    for _ in range(4):
-        worker.process_one()                      # uploaded; slot booked for 14:30
-    booked = rig.jobs.get(job_id)["publish_at"]
-    rig.clock.now += 3 * 3600                     # PC asleep for three hours
-    worker.process_one()
-    (_, _, publish_at), = rig.yt.updates
-    assert publish_at.isoformat() != booked
-    assert publish_at >= datetime.fromtimestamp(rig.clock.now, IST) + timedelta(minutes=30)
-
-
-@needs_ffmpeg
-def test_invalid_publish_time_from_youtube_picks_a_new_one(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    rig.yt.update_error = YouTubeError(PERMANENT, "invalidPublishAt", "bad time")
-    run_all(worker, rig.clock)
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.DONE and len(rig.yt.updates) == 1
-
-
-@needs_ffmpeg
-def test_youtube_refusal_holds_for_the_user(rig):
-    rig.yt.fail_upload = YouTubeError(PERMANENT, "invalidTitle", "bad title")
-    job_id, _ = rig.add_replay()
-    run_all(rig.build(), rig.clock)
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.HELD
-
-
-@needs_ffmpeg
-def test_network_trouble_retries(rig):
-    rig.yt.fail_upload = YouTubeError(TRANSIENT, "backendError", "try later")
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
+    assert seen == {"zooms": [(1.0, 2.5)], "style": "boxed"}
+    rig.cfg.ai_shorts.zooms = False
+    rig.add_replay("Replay 2026-12-06 14-01-00.mkv")
     for _ in range(4):
         worker.process_one()
-    job = rig.jobs.get(job_id)
-    assert job["status"] == ai_jobs.WAITING and job["attempts"] == 1
-    rig.yt.fail_upload = None
-    rig.yt.session_state = ("partial", 0)      # YouTube still has the session
-    run_all(worker, rig.clock)
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.DONE
-    assert [u["session"] for u in rig.yt.uploads] == ["https://upload/session-1"]
+    assert seen["zooms"] == []
 
 
-@needs_ffmpeg
-def test_review_before_upload_waits_for_approval(rig):
-    rig.cfg.ai_shorts.review_before_upload = True
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    run_all(worker, rig.clock)
-    assert rig.jobs.get(job_id)["status"] == ai_jobs.REVIEW and rig.yt.uploads == []
-    assert rig.jobs.approve(job_id)
-    run_all(worker, rig.clock)
-    assert len(rig.yt.uploads) == 1
+def test_the_real_request_maps_service_errors(monkeypatch):
+    """ask_shortlark against fake HTTP answers, with the contract's error envelope."""
+    answers = []
 
-
-@needs_ffmpeg
-def test_dry_run_contacts_nothing_and_keeps_no_booking(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build(dry_run=True)
-    worker.youtube_factory = lambda: pytest.fail("no YouTube in a dry run")
-    run_all(worker, rig.clock)
-    job = rig.jobs.get(job_id)
-    assert job["status"] == ai_jobs.DONE and job["publish_at"]
-    with PublishSlots(rig.home / "shorts-scheduler.sqlite3") as slots:
-        assert slots.get(AI_SHORTS, str(job_id)) is None
+    def post(path, token, body, timeout):
+        answers.append(path)
+        status, payload, retry = replies.pop(0)
+        return service.ServiceResponse(status, payload, retry)
+    monkeypatch.setattr(ai_titles.service, "post", post)
+    err = {"error": {"code": "quota_exceeded", "message": "Daily limit reached."}}
+    replies = [(429, err, 3600.0)]
+    with pytest.raises(LimitedError) as limit:
+        ai_titles.ask_shortlark("/api/v1/ai/edit-plan", {}, lambda: "t", "the AI edit",
+                                sleep=lambda s: None)
+    assert limit.value.retry_after == 3600.0
+    replies = [(401, {"error": {"code": "unauthorized", "message": "Token expired."}}, None)]
+    with pytest.raises(AIConfigError):
+        ai_titles.ask_shortlark("/api/v1/ai/edit-plan", {}, lambda: "t", "the AI edit")
+    replies = [(503, {}, 1.0), (200, AI_REPLY, None)]
+    assert ai_titles.ask_shortlark("/api/v1/ai/edit-plan", {}, lambda: "t", "the AI edit",
+                                   sleep=lambda s: None) == AI_REPLY
+    assert set(answers) == {"/api/v1/ai/edit-plan"}
 
 
 def test_missing_replay_fails_plainly(rig, tmp_path):
@@ -523,16 +415,6 @@ def test_missing_speech_recognition_holds_with_a_plain_message(rig):
     worker.process_one()
     job = rig.jobs.get(job_id)
     assert job["status"] == ai_jobs.HELD and "not installed" in job["last_error"]
-
-
-@needs_ffmpeg
-def test_paused_reason_is_shown_on_the_job(rig):
-    job_id, _ = rig.add_replay()
-    worker = rig.build()
-    worker.paused = lambda: "YouTube uploads are turned off."
-    for _ in range(4):
-        worker.process_one()
-    assert rig.jobs.get(job_id)["last_error"] == "YouTube uploads are turned off."
 
 
 @needs_ffmpeg
@@ -608,8 +490,8 @@ def test_the_short_follows_the_cam_when_the_scene_changes(rig, monkeypatch):
     seen = {}
 
     def fake_render(ffmpeg, src, dst, plan, cfg, info, segments, words, hook, workdir,
-                    low_priority=False, layouts=None):
-        seen.update(segments=segments, layouts=layouts)
+                    low_priority=False, layouts=None, zooms=None, caption_style="bold"):
+        seen.update(segments=segments, layouts=layouts, zooms=zooms, style=caption_style)
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(b"mp4")
         return dst
@@ -632,7 +514,7 @@ def test_one_layout_all_through_renders_as_before(rig, monkeypatch):
 
     seen = {}
 
-    def fake_render(*args, layouts=None, **kw):
+    def fake_render(*args, layouts=None, zooms=None, **kw):
         seen.update(segments=args[6], layouts=layouts)
         args[2].parent.mkdir(parents=True, exist_ok=True)
         args[2].write_bytes(b"mp4")
@@ -655,3 +537,26 @@ def test_the_camera_path_is_timed_from_each_piece():
     assert moving.pan == ((-3.0, 272), (1.0, 272), (3.0, 848), (6.0, 848))
     still = ai_pipeline.with_pan(lay, pan, 0.0, 3.5, 1920)
     assert still.pan == () and still.single.x == 272
+
+
+def test_jobs_from_old_test_builds_go_to_the_one_review_list(rig, tmp_path):
+    """Test builds before 1.6 had their own review and uploaded from ai_jobs. Those jobs
+    now wait to be handed to Review; nothing uploads from ai_jobs."""
+    own_review = rig.jobs.add(tmp_path / "Replay a.mkv", None, "", rig.clock())
+    to_upload = rig.jobs.add(tmp_path / "Replay b.mkv", None, "", rig.clock())
+    half_sent = rig.jobs.add(tmp_path / "Replay c.mkv", None, "", rig.clock())
+    uploaded = rig.jobs.add(tmp_path / "Replay d.mkv", None, "", rig.clock())
+    rig.jobs.update(own_review, step="rendered", status="review")
+    rig.jobs.update(to_upload, step="rendered", status="waiting", next_attempt_at=9e9)
+    rig.jobs.update(half_sent, step="rendered", status="held", upload_session="https://u/1")
+    rig.jobs.update(uploaded, step="uploaded", status="waiting", video_id="v1")
+    again = AiJobs(rig.home / "queue.sqlite3")
+    try:
+        for job_id in (own_review, to_upload):
+            job = again.get(job_id)
+            assert (job["step"], job["status"], job["next_attempt_at"]) == \
+                ("rendered", "waiting", 0)
+        assert again.get(half_sent)["status"] == "held"      # the user decides (Retry)
+        assert again.get(uploaded)["status"] == "done"       # never uploaded again
+    finally:
+        again.close()

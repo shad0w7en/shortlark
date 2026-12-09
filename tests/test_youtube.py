@@ -130,8 +130,60 @@ def test_load_credentials_without_token(tmp_path):
     assert ei.value.kind == AUTH and "shortlark youtube-login" in str(ei.value)
 
 
-def test_youtube_edit_scope_is_requested():
-    assert "https://www.googleapis.com/auth/youtube.force-ssl" in yt.SCOPES
+def test_only_upload_and_read_only_access_is_requested():
+    assert yt.SCOPES == ["https://www.googleapis.com/auth/youtube.upload",
+                         "https://www.googleapis.com/auth/youtube.readonly"]
+    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
+    for gone in ("auto_transcript", "update_video", "uploaded_videos"):
+        assert not hasattr(client, gone)
+
+
+def test_a_sign_in_with_the_old_wider_access_must_be_replaced(tmp_path):
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"refresh_token": "1//r", "scopes": [
+        "https://www.googleapis.com/auth/youtube.upload",
+        "https://www.googleapis.com/auth/youtube.force-ssl"]}))
+    assert yt.has_retired_scope(token)
+    with pytest.raises(yt.YouTubeError) as caught:
+        yt.load_credentials(token)
+    assert caught.value.kind == "AUTH" and "Sign in to YouTube once more" in str(caught.value)
+    token.write_text(json.dumps({"scopes": "https://www.googleapis.com/auth/youtube.upload"}))
+    assert not yt.has_retired_scope(token)
+
+
+def test_revoking_sends_the_refresh_token_to_google(tmp_path):
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"token": "ya29.a", "refresh_token": "1//r"}))
+    sent = []
+    assert yt.revoke_saved_token(token, lambda url, body: sent.append((url, body)) or 200)
+    assert sent == [("https://oauth2.googleapis.com/revoke", b"token=1%2F%2Fr")]
+    assert not yt.revoke_saved_token(token, lambda url, body: 400)
+
+    def offline(url, body):
+        raise OSError("no network")
+
+    assert not yt.revoke_saved_token(token, offline)
+    assert not yt.revoke_saved_token(tmp_path / "missing.json", offline)
+
+
+def test_the_saved_channel_name_is_rechecked_or_forgotten_after_30_days(tmp_path):
+    token = tmp_path / "token.json"
+    meta = {"channel_id": "UC1", "channel_title": "Old name", "channel_checked_at": 0.0}
+    token.write_text(json.dumps({"refresh_token": "r", "_stream_clipper": meta}))
+    day = 86400
+
+    yt.forget_stale_channel(token, 29 * day, lambda: {"id": "UC1", "title": "New"})
+    assert yt.token_meta(token)["channel_title"] == "Old name"      # still fresh
+    yt.forget_stale_channel(token, 31 * day, lambda: {"id": "UC1", "title": "New name"})
+    assert yt.token_meta(token)["channel_title"] == "New name"
+    assert yt.token_meta(token)["channel_checked_at"] == 31 * day
+
+    def broken():
+        raise yt.YouTubeError(yt.AUTH, "x", "signed out")
+
+    yt.forget_stale_channel(token, 62 * day, broken)
+    assert "channel_title" not in yt.token_meta(token)
+    assert json.loads(token.read_text())["refresh_token"] == "r"
 
 
 def test_quota_tracking_separates_oauth_clients(monkeypatch, tmp_path):
@@ -186,104 +238,28 @@ def test_upload_reports_progress_after_each_chunk(tmp_path):
     assert result.video_id == "vid1" and seen == [0.5, 1.0]
 
 
-def test_upload_shares_its_session_and_can_continue_one(tmp_path):
+def test_a_scheduled_upload_is_private_with_its_publish_time(tmp_path):
     clip = tmp_path / "Short.mp4"
-    clip.write_bytes(b"x" * 100)
-    made = []
+    clip.write_bytes(b"x")
+    bodies = []
 
     class Request:
-        def __init__(self):
-            self.resumable_uri = None
-            self.resumable_progress = 0
-            self.calls = 0
-            made.append(self)
-
         def next_chunk(self, num_retries=0):
-            self.calls += 1
-            self.resumable_uri = self.resumable_uri or "https://upload/session-1"
-            if self.calls == 1:
-                return SimpleNamespace(progress=lambda: 0.5), None
-            return None, {"id": "vid1", "status": {"privacyStatus": "private",
-                                                   "license": "youtube"}}
+            return None, {"id": "vid1", "status": {"privacyStatus": "private"}}
 
+    videos = SimpleNamespace(insert=lambda **kw: bodies.append(kw["body"]) or Request())
     client = yt.YouTubeClient.__new__(yt.YouTubeClient)
-    client._yt = SimpleNamespace(videos=lambda: SimpleNamespace(insert=lambda **kw: Request()))
-    sessions = []
-    first = client.upload(clip, "t", "d", [], "private", on_session=sessions.append)
-    assert sessions == ["https://upload/session-1"]
-    assert first.status == {"privacyStatus": "private", "license": "youtube"}
+    client._yt = SimpleNamespace(videos=lambda: videos)
 
-    client.upload(clip, "t", "d", [], "private", session_uri="https://upload/old",
-                  start_offset=40, on_session=sessions.append)
-    assert made[1].resumable_uri == "https://upload/old" and made[1].resumable_progress == 40
-    assert sessions == ["https://upload/session-1"]  # a continued session is not re-reported
+    client.upload(clip, "t", "d", ["a"], "unlisted", publish_at="2026-12-24T13:00:00Z")
+    client.upload(clip, "t", "d", [], "unlisted")
 
-
-@pytest.mark.parametrize(("code", "headers", "body", "expected"), [
-    (200, {}, {"id": "v9"}, ("done", {"id": "v9"})),
-    (308, {"Range": "bytes=0-1023"}, None, ("partial", 1024)),
-    (308, {}, None, ("partial", 0)),
-    (404, {}, None, ("gone", None)),
-])
-def test_upload_status_reads_the_session(monkeypatch, code, headers, body, expected):
-    import google.auth.transport.requests as gtr
-
-    sent = {}
-
-    class Session:
-        def __init__(self, creds):
-            pass
-
-        def put(self, uri, data, timeout, headers):
-            sent.update(uri=uri, headers=headers)
-            return SimpleNamespace(status_code=code, headers=reply_headers, json=lambda: body)
-
-    reply_headers = headers
-    monkeypatch.setattr(gtr, "AuthorizedSession", Session)
-    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
-    client._creds = object()
-    assert client.upload_status("https://upload/s", 2048) == expected
-    assert sent["headers"]["Content-Range"] == "bytes */2048"
-
-
-def test_upload_status_server_trouble_is_temporary(monkeypatch):
-    import google.auth.transport.requests as gtr
-
-    class Session:
-        def __init__(self, creds):
-            pass
-
-        def put(self, *a, **kw):
-            return SimpleNamespace(status_code=503, headers={}, json=dict)
-
-    monkeypatch.setattr(gtr, "AuthorizedSession", Session)
-    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
-    client._creds = object()
-    with pytest.raises(yt.YouTubeError) as err:
-        client.upload_status("https://upload/s", 1)
-    assert err.value.kind == yt.TRANSIENT
-
-
-def test_set_publish_time_sends_private_status_and_keeps_settings():
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    sent = {}
-
-    class Videos:
-        def update(self, part, body):
-            sent.update(part=part, body=body)
-            return SimpleNamespace(execute=lambda: body)
-
-    client = yt.YouTubeClient.__new__(yt.YouTubeClient)
-    client._yt = SimpleNamespace(videos=Videos)
-    when = datetime(2026, 12, 6, 18, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
-    client.set_publish_time("vid1", {"privacyStatus": "private", "license": "youtube",
-                                     "embeddable": True, "uploadStatus": "uploaded"}, when)
-    assert sent["part"] == "status"
-    assert sent["body"] == {"id": "vid1", "status": {
-        "license": "youtube", "embeddable": True, "privacyStatus": "private",
-        "publishAt": "2026-12-06T13:00:00Z"}}
+    assert bodies[0]["status"]["privacyStatus"] == "private"
+    assert bodies[0]["status"]["publishAt"] == "2026-12-24T13:00:00Z"
+    assert bodies[0]["snippet"] == {"title": "t", "description": "d", "tags": ["a"],
+                                    "categoryId": "20"}
+    assert bodies[1]["status"] == {"privacyStatus": "unlisted",
+                                   "selfDeclaredMadeForKids": False}
 
 
 def test_daily_upload_quota_sent_as_rate_limit_is_a_daily_limit():

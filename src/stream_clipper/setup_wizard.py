@@ -160,8 +160,12 @@ def run_wizard(ask: Ask = input, secret_ask: Ask = getpass.getpass) -> int:
     env["STREAMCLIPPER_OBS_FACECAM_SOURCE"] = cam
 
     print("\nStep 5/5: YouTube")
-    target = paths.default_client_secret()
-    if target.is_file():
+    from stream_clipper.shortlark_service import builtin_client
+
+    target = builtin_client() or paths.default_client_secret()
+    if builtin_client():
+        print("  This version signs in through Shortlark's own Google app.")
+    elif target.is_file():
         print(f"  client_secret.json already at {target}")
     else:
         print("  You need a Google OAuth client of type 'Desktop app' (see README > YouTube "

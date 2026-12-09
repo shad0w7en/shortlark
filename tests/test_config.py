@@ -21,8 +21,7 @@ def test_defaults_without_files():
     assert cfg.clip.aspect_ratio == "9:16"
     assert cfg.clip.audio_tracks == [1]
     assert cfg.youtube.privacy == "unlisted"
-    assert cfg.youtube.shorts_max_videos == 0  # no cap: every due Short
-    assert cfg.youtube.ai_model == "gemini-3.5-flash-lite"
+    assert cfg.youtube.ai_titles is True
     assert cfg.general.timezone == "Asia/Calcutta"
     assert cfg.tz.key == "Asia/Calcutta"
 
@@ -42,6 +41,21 @@ def test_old_separate_scheduler_client_settings_still_load_and_are_ignored(tmp_p
     })
     assert not hasattr(cfg.youtube, "scheduler_client_secret_file")
     assert cfg.token_path().name == "token.json"  # one sign-in for uploads and scheduling
+
+
+def test_settings_retired_in_1_6_still_load_and_are_ignored(tmp_path):
+    toml = write(tmp_path / "c.toml", '[youtube]\nshorts_cutoff_date = "2026-01-01"\n'
+                 'shorts_max_videos = 0\nshorts_transcript_sources = ["yt-dlp"]\n'
+                 'shorts_max_attempts = 3\nshorts_caption_wait_hours = 48.0\n'
+                 'ai_provider = "gemini"\nai_model = "x"\nai_api_key = ""\n'
+                 'ai_min_interval_seconds = 4.0\n')
+    cfg = load_config(toml, environ={
+        "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE": "2026-01-01",
+        "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS": "0",
+        "STREAMCLIPPER_YOUTUBE_AI_API_KEY": "old-key",
+    })
+    for gone in ("shorts_cutoff_date", "shorts_transcript_sources", "ai_api_key"):
+        assert not hasattr(cfg.youtube, gone)
 
 
 def test_precedence_env_over_dotenv_over_toml(tmp_path):
@@ -77,16 +91,14 @@ def test_env_value_types():
         "STREAMCLIPPER_CLIP_AUDIO_TRACKS": "1,2",
         "STREAMCLIPPER_YOUTUBE_TAGS": '["a", "b c"]',
         "STREAMCLIPPER_YOUTUBE_ENABLED": "no",
-        "STREAMCLIPPER_YOUTUBE_SHORTS_CUTOFF_DATE": "2025-08-15",
-        "STREAMCLIPPER_YOUTUBE_SHORTS_MAX_VIDEOS": "0",
+        "STREAMCLIPPER_YOUTUBE_AI_TITLES": "off",
         "STREAMCLIPPER_CLIP_FALLBACK_FACECAM": "1350, 750, 550, 310",
         "STREAMCLIPPER_YOUTUBE_SCENE_GAMES": '{"Main": "Valorant"}',
     })
     assert cfg.clip.audio_tracks == [1, 2]
     assert cfg.youtube.tags == ["a", "b c"]
     assert cfg.youtube.enabled is False
-    assert cfg.youtube.shorts_cutoff_date == "2025-08-15"
-    assert cfg.youtube.shorts_max_videos == 0
+    assert cfg.youtube.ai_titles is False
     assert cfg.clip.fallback_facecam == [1350, 750, 550, 310]
     assert cfg.youtube.scene_games == {"Main": "Valorant"}
 
@@ -116,18 +128,13 @@ def test_invalid_toml_is_reported(tmp_path):
 def test_scheduler_settings_are_validated(tmp_path):
     config = write(
         tmp_path / "c.toml",
-        '[youtube]\nshorts_cutoff_date = "not-a-date"\n'
-        'shorts_max_videos = -1\nshorts_gap_hours = 0\n'
-        'ai_provider = "unknown"\nshorts_window_start = "22:00"\n'
+        '[youtube]\nshorts_gap_hours = 0\nshorts_window_start = "22:00"\n'
         'shorts_window_end = "10:00"\n',
     )
     with pytest.raises(ConfigError) as ei:
         load_config(config, environ={})
     text = "\n".join(ei.value.problems)
-    assert "shorts_cutoff_date" in text
-    assert "shorts_max_videos" in text
     assert "shorts_gap_hours" in text
-    assert "ai_provider" in text
     assert "shorts_window_start" in text
 
 
@@ -143,9 +150,20 @@ def test_cwd_config_is_found():
 def test_ai_shorts_is_off_by_default_and_has_safe_defaults():
     cfg = load_config()
     a = cfg.ai_shorts
-    assert a.enabled is False and a.review_before_upload is False
-    assert a.process_when == "after_stream" and a.gap_hours == 1.0
-    assert (a.window_start, a.window_end, a.min_lead_minutes) == ("10:00", "22:00", 30)
+    assert a.enabled is False and a.process_when == "after_stream"
+    assert (a.captions, a.hook, a.zooms, a.caption_style) == (True, True, True, "bold")
+
+
+def test_retired_ai_shorts_settings_still_load(tmp_path):
+    """Test builds had their own review, schedule and publish window; Review and its
+    suggested times replace them, so the old keys are read and ignored."""
+    (tmp_path / "config.toml").write_text(
+        "[ai_shorts]\nenabled = true\nreview_before_upload = false\ngap_hours = 2\n"
+        "window_start = '09:00'\nwindow_end = '23:00'\nmin_lead_minutes = 45\n",
+        encoding="utf-8")
+    cfg = load_config(tmp_path / "config.toml")
+    assert cfg.ai_shorts.enabled is True
+    assert not hasattr(cfg.ai_shorts, "review_before_upload")
 
 
 def test_ai_shorts_listens_for_hindi_by_default():
@@ -157,20 +175,18 @@ def test_ai_shorts_listens_for_hindi_by_default():
 
 def test_ai_shorts_settings_load_from_env_and_toml(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text(
-        "[ai_shorts]\nenabled = true\ngap_hours = 1.5\nmic_track = 2\n", encoding="utf-8")
+        "[ai_shorts]\nenabled = true\ncaption_style = 'boxed'\nmic_track = 2\n",
+        encoding="utf-8")
     monkeypatch.setenv("STREAMCLIPPER_AI_SHORTS_GAME_TRACK", "3")
     cfg = load_config(tmp_path / "config.toml")
-    assert cfg.ai_shorts.enabled is True and cfg.ai_shorts.gap_hours == 1.5
+    assert cfg.ai_shorts.enabled is True and cfg.ai_shorts.caption_style == "boxed"
     assert (cfg.ai_shorts.mic_track, cfg.ai_shorts.game_track) == (2, 3)
     assert cfg.sources["ai_shorts.game_track"] == "environment"
 
 
 @pytest.mark.parametrize(("key", "value", "words"), [
     ("process_when", "sometimes", "process_when"),
-    ("gap_hours", 0.0, "gap_hours"),
-    ("window_start", "23:00", "earlier than"),
-    ("window_end", "late", "HH:MM"),
-    ("min_lead_minutes", 5, "min_lead_minutes"),
+    ("caption_style", "neon", "caption_style"),
     ("whisper_device", "tpu", "whisper_device"),
     ("game_track", 9, "OBS tracks"),
     ("quiet_db", 0.0, "quiet_db"),

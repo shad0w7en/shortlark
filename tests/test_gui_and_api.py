@@ -10,7 +10,6 @@ import pytest
 from googleapiclient.discovery import build
 from googleapiclient.http import HttpMockSequence
 
-from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
 from stream_clipper.youtube import LIMIT, YouTubeClient, YouTubeError
 
 
@@ -56,32 +55,6 @@ def test_channel_missing_explained():
     assert "brand account" in str(ei.value)
 
 
-def test_gui_shorts_history_formats_retry_status_and_events(tmp_path):
-    queue = ShortsSchedulerQueue(tmp_path / "shorts-scheduler.sqlite3")
-    try:
-        queue.discover(
-            [{"id": "video123", "snippet": {"publishedAt": "2026-12-01T10:00:00Z"}}],
-            now=100,
-        )
-        queue.mark_retry(
-            "video123", 120, "No transcript returned.", 1, 1,
-            "no_caption_retry_scheduled", now=101,
-        )
-
-        from stream_clipper.app_actions import format_shorts_history as _format_shorts_history
-
-        text = _format_shorts_history(queue, "video123")
-        all_jobs = _format_shorts_history(queue)
-
-        assert "new Shorts first" in text
-        assert "video123  retry" in text
-        assert "empty_attempts=1" in text
-        assert "no_caption_retry_scheduled" in text
-        assert "retry=1" in all_jobs
-    finally:
-        queue.close()
-
-
 def test_tray_menu_and_wait_for_obs(monkeypatch):
     monkeypatch.setenv("PYSTRAY_BACKEND", "dummy")  # must be set before pystray is imported
     pytest.importorskip("pystray")
@@ -93,6 +66,7 @@ def test_tray_menu_and_wait_for_obs(monkeypatch):
     app = TrayApp()
     labels = [i.text if isinstance(i.text, str) else i.text(i) for i in app.icon.menu.items]
     assert "Start watching" in labels and "Check setup (doctor)" in labels
+    assert "Review Shorts (open Shortlark)" in labels
     t = threading.Thread(target=app._start, daemon=True)
     t.start()
     for _ in range(50):
@@ -103,20 +77,3 @@ def test_tray_menu_and_wait_for_obs(monkeypatch):
     app.toggle()  # cancels the wait
     t.join(10)
     assert app.status == "Stopped" and not t.is_alive()
-
-
-@pytest.mark.parametrize("track_kind", ["ASR", "asr"])
-def test_auto_transcript_accepts_asr_track_kind_in_any_case(track_kind):
-    listing = {"items": [
-        {"id": "manual", "snippet": {"trackKind": "standard", "language": "en",
-                                     "status": "serving"}},
-        {"id": "auto", "snippet": {"trackKind": track_kind, "language": "hi",
-                                   "status": "serving"}},
-    ]}
-    vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nnamaste"
-    client = mocked_client([
-        ({"status": "200"}, json.dumps(listing)),
-        ({"status": "200"}, vtt),
-    ])
-
-    assert client.auto_transcript("video") == (vtt, "hi")

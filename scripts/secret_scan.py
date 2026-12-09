@@ -19,6 +19,7 @@ from pathlib import Path
 FORBIDDEN_NAMES = [
     re.compile(r"(^|/)client_secret[^/]*\.json$", re.I),
     re.compile(r"(^|/)token\.json$", re.I),
+    re.compile(r"(^|/)google_client\.json$", re.I),
     re.compile(r"(^|/)\.env$"),
     re.compile(r"(^|/)\.env\.[^/]*$"),
     re.compile(r"(^|/)[^/]*\.(pem|p12|pfx|key)$", re.I),

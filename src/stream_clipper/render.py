@@ -3,6 +3,9 @@
 Cuts and joins the kept parts, lays them out (gameplay over facecam, or a single crop),
 burns in word-by-word highlighted captions and the hook text, and encodes once.
 
+Captions come in three looks (CAPTION_LOOKS: bold, clean, boxed). Zoom punch-ins ease the
+gameplay from 1.0 to about 1.15 and back at the plan's moments, on top of any moving crop.
+
 Captions never cover the facecam: in the stacked layout they sit at the bottom of the
 gameplay panel, just above the cam. The hook sits at the top of the frame.
 """
@@ -36,6 +39,24 @@ LINE_GAP = 0.6           # a pause this long starts a new caption line
 HOOK_SECONDS = 2.5
 HIGHLIGHT = "&H0000E5FF&"  # ASS colours are &HBBGGRR: warm yellow
 Span = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class CaptionLook:
+    bold: bool
+    border_style: int      # 1: outline and shadow, 3: a box behind the text
+    outline: int           # outline width, or the box padding with border_style 3
+    shadow: int
+    back: str              # shadow or box colour (&HAABBGGRR, AA 00 = solid)
+    highlight: str         # the word being spoken
+    size: float = 1.0      # times the normal caption size
+
+
+CAPTION_LOOKS = {
+    "bold": CaptionLook(True, 1, 6, 2, "&H80000000", HIGHLIGHT),
+    "clean": CaptionLook(False, 1, 3, 1, "&HA0000000", "&H0080E0FF&", 0.92),
+    "boxed": CaptionLook(True, 3, 14, 0, "&H50000000", HIGHLIGHT, 0.9),
+}
 
 
 # ------------------------------------------------------------------ timeline
@@ -127,12 +148,15 @@ def hook_lines(hook: str, per_line: int) -> list[str]:
 
 def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float,
                  hook_seconds: float = HOOK_SECONDS,
-                 layout_at: Callable[[float], LayoutPlan] | None = None) -> str:
+                 layout_at: Callable[[float], LayoutPlan] | None = None,
+                 caption_style: str = "bold") -> str:
     """Captions and hook. With `layout_at` (the layout changes during the Short), each
-    caption sits where the layout on screen at that moment leaves room."""
+    caption sits where the layout on screen at that moment leaves room. `caption_style`
+    picks a look from CAPTION_LOOKS (an unknown name gets bold)."""
     w, h = plan.output_w, plan.output_h
     where = placement(plan)
     size = caption_size(plan)
+    look = CAPTION_LOOKS.get(caption_style, CAPTION_LOOKS["bold"])
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
         "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
@@ -140,8 +164,9 @@ def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
         "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Caption,Arial,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,"
-        f"100,100,0,0,1,6,2,2,40,40,{where.caption_margin},1",
+        f"Style: Caption,Arial,{round(size * look.size)},&H00FFFFFF,&H00FFFFFF,&H00000000,"
+        f"{look.back},{-1 if look.bold else 0},0,0,0,100,100,0,0,{look.border_style},"
+        f"{look.outline},{look.shadow},2,40,40,{where.caption_margin},1",
         f"Style: Hook,Arial,{round(size * 1.1)},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,"
         f"-1,0,0,0,100,100,0,0,3,{HOOK_BOX},0,8,{HOOK_SIDE_MARGIN},{HOOK_SIDE_MARGIN},"
         f"{where.hook_margin},1",
@@ -156,7 +181,7 @@ def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float
     for line in caption_lines(words):
         for i, word in enumerate(line):
             end = line[i + 1].start if i + 1 < len(line) else word.end
-            parts = [(f"{{\\c{HIGHLIGHT}}}{ass_text(x.text)}{{\\c&H00FFFFFF&}}" if x is word
+            parts = [(f"{{\\c{look.highlight}}}{ass_text(x.text)}{{\\c&H00FFFFFF&}}" if x is word
                       else ass_text(x.text)) for x in line]
             margin = placement(layout_at(word.start)).caption_margin if layout_at else 0
             events.append(f"Dialogue: 0,{_ass_time(word.start)},{_ass_time(max(end, word.end))},"
@@ -167,9 +192,13 @@ def ass_document(words: list[Word], hook: str, plan: LayoutPlan, duration: float
 # ------------------------------------------------------------------ FFmpeg
 def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg: ClipConfig,
                   info: ProbeInfo, segments: list[Span], ass_name: str | None,
-                  layouts: list[LayoutPlan] | None = None) -> list[str]:
+                  layouts: list[LayoutPlan] | None = None,
+                  zooms: list[Span] | None = None) -> list[str]:
     """One FFmpeg run. With `layouts` (one per segment) each piece is laid out on its own
-    before the pieces are joined, so the layout can change when the cam moves."""
+    before the pieces are joined, so the layout can change when the cam moves. `zooms`
+    are punch-ins in the Short's time."""
+    zooms = zooms or []
+    fps = cfg.fps if cfg.fps > 0 else info.fps
     offset = segments[0][0]  # seek near the first kept part; times are then relative to it
     parts: list[str] = []
     afilters, amap = audio_args(cfg, info.audio_streams)
@@ -181,11 +210,15 @@ def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg
         parts.append(f"{source}asplit={n}" + "".join(f"[as{i}]" for i in range(n)))
     parts.append("[0:v]split=" + str(n) + "".join(f"[vs{i}]" for i in range(n)))
     joined = ""
+    done = 0.0
     for i, (a, b) in enumerate(segments):
+        here = piece_zooms(zooms, done, done + b - a)
+        done += b - a
         a, b = a - offset, b - offset
         parts.append(f"[vs{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
         if layouts is not None:
-            parts.append(layout_graph(layouts[i], f"v{i}", tag=f"p{i}") + f"[l{i}]")
+            parts.append(layout_graph(layouts[i], f"v{i}", tag=f"p{i}", zooms=here, fps=fps)
+                         + f"[l{i}]")
             joined += f"[l{i}]"
         else:
             joined += f"[v{i}]"
@@ -197,7 +230,8 @@ def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg
     if layouts is not None:
         parts.append("[vc]null" + finish_filter(cfg, ass_name))
     else:
-        parts.append(video_filter(plan, cfg, source="vc", ass=ass_name))
+        parts.append(video_filter(plan, cfg, source="vc", ass=ass_name,
+                                  zooms=tuple(zooms), fps=fps))
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
     if offset > 0:
         cmd += ["-ss", f"{offset:.3f}"]
@@ -208,6 +242,27 @@ def build_command(ffmpeg: Path, src: Path, dst_part: Path, plan: LayoutPlan, cfg
         cmd += ["-an"]
     cmd += encoder_args(cfg)
     return [*cmd, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(dst_part)]
+
+
+def piece_zooms(zooms: list[Span], start: float, end: float) -> tuple[Span, ...]:
+    """The punch-ins (Short time) that fall in one piece, in the piece's own time."""
+    return tuple((round(max(a, start) - start, 3), round(min(b, end) - start, 3))
+                 for a, b in zooms if min(b, end) - max(a, start) >= 0.3)
+
+
+def output_zooms(zooms: list[Span], segments: list[Span]) -> list[Span]:
+    """Punch-ins moved from replay time onto the Short's timeline; a punch-in stops where
+    its part of the replay ends, and one that was cut is dropped."""
+    out = []
+    for a, b in zooms:
+        start = to_output_time(a, segments)
+        if start is None:
+            continue
+        seg_end = next(e for s, e in segments if s <= a < e)
+        end = start + min(b, seg_end) - a
+        if end - start >= 0.3:
+            out.append((round(start, 3), round(end, 3)))
+    return out
 
 
 def _layout_at(segments: list[Span], layouts: list[LayoutPlan]
@@ -227,7 +282,8 @@ def _layout_at(segments: list[Span], layouts: list[LayoutPlan]
 def render(ffmpeg: Path, src: Path, dst: Path, plan: LayoutPlan, cfg: ClipConfig,
            info: ProbeInfo, segments: list[Span], words: list[Word], hook: str,
            workdir: Path, low_priority: bool = False,
-           layouts: list[LayoutPlan] | None = None) -> Path:
+           layouts: list[LayoutPlan] | None = None, zooms: list[Span] | None = None,
+           caption_style: str = "bold") -> Path:
     """Write the Short to `dst` (through a .part file and a rename, so a half-written file
     is never mistaken for a finished one)."""
     if not segments:
@@ -239,12 +295,13 @@ def render(ffmpeg: Path, src: Path, dst: Path, plan: LayoutPlan, cfg: ClipConfig
         ass_name = "short.ass"
         (workdir / ass_name).write_text(
             ass_document(shown, hook, plan, total,
-                         layout_at=_layout_at(segments, layouts) if layouts else None),
+                         layout_at=_layout_at(segments, layouts) if layouts else None,
+                         caption_style=caption_style),
             encoding="utf-8")
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     cmd = build_command(ffmpeg, src.resolve(), part.resolve(), plan, cfg, info, segments,
-                        ass_name, layouts)
+                        ass_name, layouts, output_zooms(zooms or [], segments))
     flags = CREATE_NO_WINDOW | (BELOW_NORMAL_PRIORITY if low_priority else 0)
     try:
         run(cmd, cwd=workdir, timeout=max(600.0, info.duration * 10), creationflags=flags)

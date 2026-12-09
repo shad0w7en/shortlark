@@ -29,6 +29,12 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("STREAMCLIPPER_HOME", str(home))
     monkeypatch.setitem(sys.modules, "winotify", None)  # never show real toasts in tests
     monkeypatch.setattr("stream_clipper.run_lock._sleep", lambda _seconds: None)  # no real waits
+    # A developer's own copy of Shortlark's Google client must not change test results.
+    monkeypatch.setattr("stream_clipper.shortlark_service.BUILTIN_CLIENT_FILE",
+                        tmp_path / "no-builtin-client.json")
+    monkeypatch.delenv("SHORTLARK_SERVICE_URL", raising=False)
+    # Never query or change the real Windows Task Scheduler.
+    monkeypatch.setattr("stream_clipper.automation._schtasks", lambda _args, _runner: None)
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)

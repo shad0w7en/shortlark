@@ -11,9 +11,10 @@ obs.take_snapshot), and faces.py finds faces twice a second. Here the two are co
   answer at all the scene at saving time is used.
 - Changes shorter than MIN_RUN_SECONDS are ignored, so a missed face does not flicker the
   layout.
-- In a full-screen cam the crop follows the face like a camera operator: it stays still
-  for small head moves (DEAD_ZONE) and glides, never faster than MAX_PAN, when the face
-  moves, so the face is not cut off and the picture does not jump.
+- In a full-screen cam the whole picture stays (no stacked split) and a 9:16 crop follows
+  the face like a camera operator: it holds still for small head moves (DEAD_ZONE), then
+  glides with an eased start and stop, never faster than MAX_PAN, so the face is not cut
+  off and the picture does not jump. The only hard cuts are at scene changes.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ FACE_IN_CAM = (0.2, 1.1)    # face height / cam height for a face that belongs t
 FULL_FACE_MIN = 0.15        # face height / picture height for a full-screen cam
 DEAD_ZONE = 0.04            # face moves smaller than this (share of the width) are ignored
 MAX_PAN = 0.25              # fastest camera move, share of the width per second
+MIN_GLIDE_SECONDS = 0.6     # even a small reframe takes this long
+SMOOTH_SAMPLES = 5          # face positions are median-smoothed over this many samples
+EASE_PEAK = 1.5             # an eased glide's top speed is 1.5 x its average speed
 
 
 @dataclass(frozen=True)
@@ -91,8 +95,11 @@ def _same(a: CamPlace | None, b: CamPlace | None) -> bool:
 
 
 def cam_runs(snap: ObsSnapshot | None, track: FaceTrack | None, duration: float,
-             full_threshold: float) -> list[CamRun]:
-    """The cam's place through the replay, as runs that cover 0..duration."""
+             full_threshold: float, crop_share: float = 0.0) -> list[CamRun]:
+    """The cam's place through the replay, as runs that cover 0..duration. Runs split at
+    scene changes, so the picture cuts there and nowhere else. `crop_share` is how much of
+    the picture width a full-screen cam's 9:16 crop takes (the camera path keeps it inside
+    the picture)."""
     now = current_place(snap)
     places = _places(snap)
     if snap is None or track is None or not track.samples or not places or duration <= 0:
@@ -131,12 +138,12 @@ def cam_runs(snap: ObsSnapshot | None, track: FaceTrack | None, duration: float,
         end = duration if g is merged[-1] else min(duration, (g[-1] + 0.5) / track.fps)
         own = [(i, f[1] if (f := found[i]) and _same(f[0], place) else None) for i in g]
         runs.extend(_framed(start, end, place, own, track.fps,
-                            place.coverage >= full_threshold))
+                            place.coverage >= full_threshold, crop_share / 2))
     return [r for r in runs if r.end - r.start > 0.01]
 
 
 def _framed(start: float, end: float, place: CamPlace, faces: list[tuple[int, Face | None]],
-            fps: float, full: bool) -> list[CamRun]:
+            fps: float, full: bool, half: float = 0.0) -> list[CamRun]:
     """One run, centred on the face; a full-screen cam also gets a smooth camera path."""
     seen = [(i / fps, f.cx) for i, f in faces if f is not None]
     if not seen:
@@ -144,28 +151,44 @@ def _framed(start: float, end: float, place: CamPlace, faces: list[tuple[int, Fa
     centre = statistics.median(x for _t, x in seen)
     if not full:
         return [CamRun(start, end, place, centre)]
-    return [CamRun(start, end, place, centre, camera_path(seen))]
+    return [CamRun(start, end, place, centre, camera_path(seen, half))]
 
 
-def camera_path(seen: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
-    """Where a calm camera operator would point: smoothed face positions, a dead zone for
-    small moves and a speed limit. Only the points where the movement changes are kept."""
-    xs = [x for _t, x in seen]
-    smooth = [statistics.median(xs[max(0, i - 1):i + 2]) for i in range(len(xs))]
-    path = [(seen[0][0], smooth[0])]
+def camera_path(seen: list[tuple[float, float]], half: float = 0.0,
+                ) -> tuple[tuple[float, float], ...]:
+    """Where a calm camera operator would point, as (replay s, centre) hold points.
+
+    The face positions are median-smoothed (so one bad detection is ignored) and kept far
+    enough from the picture edges that a crop `half` a share wide each side stays inside the
+    picture. The camera holds still while the face stays within DEAD_ZONE of the centre;
+    when it leaves, the camera glides to the face's new place and holds again. A glide
+    lasts long enough that its fastest moment stays under MAX_PAN, and at least
+    MIN_GLIDE_SECONDS. Between two points the picture eases in and out (see
+    ffmpeg.pan_expression), so there are no jumps and no jitter."""
+    if not seen:
+        return ()
+    lo, hi = min(half, 0.5), max(1.0 - half, 0.5)
+    xs = [min(max(x, lo), hi) for _t, x in seen]
+    smooth = [statistics.median(xs[max(0, i - SMOOTH_SAMPLES // 2):i + SMOOTH_SAMPLES // 2 + 1])
+              for i in range(len(xs))]
+    times = [t for t, _x in seen]
     camera = smooth[0]
-    for (t, _x), target in zip(seen[1:], smooth[1:], strict=True):
-        dt = t - path[-1][0] if path else 0.0
-        gap = target - camera
-        if abs(gap) > DEAD_ZONE:
-            step = min(abs(gap) - DEAD_ZONE, MAX_PAN * max(dt, 0.0))
-            camera += step if gap > 0 else -step
-        path.append((t, camera))
+    path = [(times[0], camera)]
+    busy_until = times[0]
+    for t, target in zip(times[1:], smooth[1:], strict=True):
+        if t < busy_until or abs(target - camera) <= DEAD_ZONE:
+            continue
+        glide = max(MIN_GLIDE_SECONDS, EASE_PEAK * abs(target - camera) / MAX_PAN)
+        if path[-1][0] < t:
+            path.append((t, camera))    # hold until now
+        busy_until = t + glide
+        camera = target
+        path.append((busy_until, camera))
+    if len(path) == 1 or path[-1][0] < times[-1]:
+        path.append((max(times[-1], path[-1][0]), camera))
     kept = [path[0]]
-    for i in range(1, len(path) - 1):   # drop points on a straight line or a pause
-        (t0, a), (t1, b), (_t2, c) = kept[-1], path[i], path[i + 1]
-        if abs((b - a) - (c - b) * ((t1 - t0) / max(path[i + 1][0] - t1, 1e-9))) > 1e-4:
+    for i in range(1, len(path) - 1):   # three equal points in a row: drop the middle one
+        if not (abs(kept[-1][1] - path[i][1]) < 1e-6 and abs(path[i + 1][1] - path[i][1]) < 1e-6):
             kept.append(path[i])
-    if len(path) > 1:
-        kept.append(path[-1])
+    kept.append(path[-1])
     return tuple((round(t, 3), round(x, 4)) for t, x in kept)

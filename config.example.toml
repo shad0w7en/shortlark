@@ -48,7 +48,7 @@ captions_language = ""     # "" = auto-detect, or e.g. "en", "hi"
 
 [youtube]
 enabled = true
-privacy = "unlisted"       # private | unlisted | public
+privacy = "unlisted"       # what the command line approves with: private | unlisted | public
 category_id = "20"         # 20 = Gaming
 title_template = "{game} | {date} {time} #Shorts"
 description_template = "Clipped live on {date} at {time} ({tz}).\n\n#Shorts"
@@ -63,20 +63,12 @@ max_attempts = 10
 limit_pause_hours = 6.0
 client_secret_file = ""    # empty = %APPDATA%\StreamClipper\client_secret.json
 token_file = ""            # empty = %APPDATA%\StreamClipper\token.json
-shorts_cutoff_date = "2026-01-01" # Strictly after this date; cutoff day is excluded
-shorts_max_videos = 0      # Most due Shorts jobs per scheduler run; 0 = all of them
+# Suggested publish times on the Review page (India time). You choose the time per Short.
 shorts_window_enabled = true
 shorts_window_start = "10:00"
 shorts_window_end = "22:00"
 shorts_gap_hours = 2.0
-shorts_transcript_sources = ["yt-dlp", "youtube_api"]  # Order to try; remove one to turn it off
-shorts_max_attempts = 3    # Failed attempts before a Short goes to "needs manual review"
-shorts_caption_wait_hours = 48.0  # Stop waiting for YouTube captions this long after upload
-ai_provider = "gemini"     # gemini | claude | gpt
-ai_model = "gemini-3.5-flash-lite"
-ai_api_key = ""            # Set STREAMCLIPPER_YOUTUBE_AI_API_KEY in %APPDATA%\StreamClipper\.env
-ai_min_interval_seconds = 4.0
-dry_run = "auto"           # auto = on only for a development copy; "on" never uploads or changes YouTube
+ai_titles = true           # suggest a title from the clip's sound (sent to shortlark.in)
 
 [youtube.scene_games]
 # "OBS scene name" = "Game name used in {game}"
@@ -86,25 +78,3 @@ dry_run = "auto"           # auto = on only for a development copy; "on" never u
 timezone = "Asia/Calcutta"
 notifications = true
 log_level = "INFO"
-
-[ai_shorts]
-# AI Shorts: local transcription, an AI edit plan, one render, private upload with a publish
-# time. Off by default; when off, replays are handled exactly as before.
-enabled = false
-process_when = "after_stream"  # after_stream (wait until OBS stops streaming and recording) or live
-review_before_upload = false
-gap_hours = 1.0                # hours between publish times (India time)
-window_start = "10:00"
-window_end = "22:00"
-min_lead_minutes = 30          # never publish sooner than this after a Short is ready
-whisper_model = "large-v3-turbo"
-whisper_device = "auto"        # auto, cuda (NVIDIA GPU) or cpu
-language = "hi"                # Hindi + English speech; "en" = English only; "" = detect
-mic_track = 0                  # OBS track with only your mic; 0 = use clip.audio_tracks
-game_track = 0                 # OBS track with only game audio; 0 = none
-quiet_db = -45.0               # quieter than this counts as silence
-silence_seconds = 1.5          # shortest pause that is cut (only when mic AND game are quiet)
-captions = true
-hook = true
-max_attempts = 5
-output_dir = ""                # empty = Desktop\Shortlark AI Shorts (apart from your clips)

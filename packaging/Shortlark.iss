@@ -1,6 +1,6 @@
 #define AppName "Shortlark"
 #ifndef AppVersion
-  #define AppVersion "1.4.0"
+  #define AppVersion "1.5.1"
 #endif
 
 [Setup]
@@ -55,7 +55,13 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Shortlark.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Shortlark.exe"; Tasks: desktopicon
 
 [Run]
+; 1.3-1.5 could add a daily task that scheduled Shorts without asking. From 1.6 every Short
+; needs the user's approval, so remove that task. Ignored when there is none.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Shortlark Shorts"" /F"; Flags: runhidden waituntilterminated; StatusMsg: "Removing the old daily scheduling task..."
 Filename: "{app}\Shortlark.exe"; Description: "Launch Shortlark"; Flags: postinstall nowait skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Shortlark Shorts"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveOldShortsTask"
 
 [Code]
 // The Shortlark window uses Microsoft Edge WebView2. It comes with Windows 11 and most

@@ -6,8 +6,16 @@ import itertools
 
 import pytest
 
-from stream_clipper.cam_track import DEAD_ZONE, MAX_PAN, cam_runs
+from stream_clipper.cam_track import (
+    DEAD_ZONE,
+    EASE_PEAK,
+    MAX_PAN,
+    MIN_GLIDE_SECONDS,
+    cam_runs,
+    camera_path,
+)
 from stream_clipper.faces import Face, FaceTrack
+from stream_clipper.ffmpeg import pan_expression
 from stream_clipper.geometry import Box
 from stream_clipper.obs import CamPlace, ObsSnapshot
 
@@ -65,9 +73,9 @@ def test_the_camera_glides_after_the_face_in_a_full_screen_cam():
     (run,) = runs
     assert run.place.scene == "Talking" and run.pan[0] == (0.0, 0.3)
     xs = [x for _t, x in run.pan]
-    assert xs == sorted(xs) and xs[-1] == pytest.approx(0.62 - DEAD_ZONE, abs=0.005)
+    assert xs == sorted(xs) and xs[-1] == pytest.approx(0.62)        # recentred on the face
     for (t0, a), (t1, b) in itertools.pairwise(run.pan):
-        assert (b - a) / (t1 - t0) <= MAX_PAN + 1e-6                 # never a jump
+        assert EASE_PEAK * (b - a) / (t1 - t0) <= MAX_PAN + 1e-6     # never a jump
 
 
 def test_small_head_moves_keep_the_camera_still():
@@ -91,3 +99,71 @@ def test_without_faces_or_places_the_snapshot_decides():
     old = snap(places=())                     # a job saved before places were recorded
     runs = cam_runs(old, track(*[[CAM_FACE]] * 10), 5.0, THRESHOLD)
     assert runs[0].place.scene == "Right Mid" and runs[0].face_x == pytest.approx(0.84)
+
+
+# --- the crop path of a full-screen cam -------------------------------------------------
+
+def _at(expr: str, t: float) -> float:
+    """Evaluate a pan_expression the way FFmpeg does."""
+    plain = expr.replace(r"\,", ",").replace("if(", "_if(").replace("lt(", "_lt(")
+    return eval(plain, {"_if": lambda c, a, b: a if c else b,
+                        "_lt": lambda a, b: a < b, "t": t})
+
+
+def _samples(xs, fps=2.0):
+    return [(i / fps, x) for i, x in enumerate(xs)]
+
+
+def test_one_wrong_face_position_does_not_move_the_camera():
+    xs = [0.5] * 6 + [0.9] + [0.5] * 6                  # a single bad detection
+    path = camera_path(_samples(xs))
+    assert {x for _t, x in path} == {0.5}
+
+
+def test_moves_inside_the_dead_zone_are_ignored_and_larger_ones_are_followed():
+    still = camera_path(_samples([0.5, 0.5 + DEAD_ZONE * 0.9] * 10))
+    assert {x for _t, x in still} == {0.5}
+    moved = camera_path(_samples([0.5] * 6 + [0.5 + DEAD_ZONE * 3] * 10))
+    assert moved[-1][1] == pytest.approx(0.5 + DEAD_ZONE * 3)
+
+
+def test_a_glide_eases_in_and_out_and_stays_under_the_speed_limit():
+    path = camera_path(_samples([0.3] * 6 + [0.7] * 14))
+    pixels = tuple((t, round(x * 1920)) for t, x in path)
+    expr = pan_expression(pixels)
+    (start, a), (end, b) = next(((p, q) for p, q in itertools.pairwise(pixels) if p[1] != q[1]))
+    assert end - start >= MIN_GLIDE_SECONDS
+    step = 1 / 30
+    xs = [_at(expr, start + i * step) for i in range(round((end - start) / step) + 1)]
+    speeds = [abs(q - p) / step for p, q in itertools.pairwise(xs)]
+    assert max(speeds) <= MAX_PAN * 1920 * 1.05                  # never faster than the limit
+    assert speeds[0] < max(speeds) / 4 and speeds[-1] < max(speeds) / 4   # eased ends
+    assert xs == sorted(xs)                                       # no overshoot or wobble
+    assert _at(expr, start - 1) == a and _at(expr, end + 5) == b  # holds before and after
+
+
+def test_the_crop_stays_inside_the_picture():
+    half = 0.16                                   # a 9:16 crop of a 16:9 picture, halved
+    path = camera_path(_samples([0.02] * 6 + [0.99] * 20), half)
+    assert all(half - 1e-9 <= x <= 1 - half + 1e-9 for _t, x in path)
+    assert path[0][1] == pytest.approx(half) and path[-1][1] == pytest.approx(1 - half)
+    # a face that moves along the edge does not move a crop that is already at the edge
+    edge = camera_path(_samples([0.02, 0.05, 0.01, 0.08] * 6), half)
+    assert {x for _t, x in edge} == {half}
+
+
+def test_the_full_screen_crop_path_respects_the_crop_width():
+    (run,) = cam_runs(snap(FULL), track(*[[big(0.05)]] * 20), 10.0, THRESHOLD,
+                      crop_share=0.32)
+    assert {x for _t, x in run.pan} == {0.16}
+
+
+def test_a_scene_switch_is_a_hard_cut_and_each_part_keeps_its_own_layout():
+    samples = [[CAM_FACE]] * 8 + [[big(0.3)]] * 8 + [[big(0.7)]] * 8 + [[CAM_FACE]] * 8
+    runs = cam_runs(snap(), track(*samples), 16.0, THRESHOLD, crop_share=0.32)
+    assert [r.place.scene for r in runs] == ["Right Mid", "Talking", "Right Mid"]
+    corner, talking, back = runs
+    assert corner.end == talking.start and talking.end == back.start      # cut, no blend
+    assert corner.pan == () and back.pan == ()                           # stacked parts
+    assert talking.pan[0][0] >= talking.start - 0.5                      # path of its own
+    assert talking.pan[0][1] == pytest.approx(0.3) and talking.pan[-1][1] == pytest.approx(0.7)

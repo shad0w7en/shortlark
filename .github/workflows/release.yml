@@ -1,12 +1,14 @@
 name: Release
 
-# Push a tag like v1.2.0 to build the Windows apps and publish a GitHub Release whose notes
-# are that version's section of CHANGELOG.md. A push of packaging changes to any branch
+# This is the 'free' branch: Shortlark Free, the public edition with Shortlark's own Google
+# sign-in and AI titles from shortlark.in. Push a tag like free-v1.5.0 to build the Windows
+# apps and publish a GitHub Release whose notes are that version's section of CHANGELOG.md.
+# (The 'shortlark' branch is a separate line with plain v* tags; don't mix them.) A push of packaging changes to any branch
 # other than main runs the same build as a test: nothing is published, and the packages are
 # kept as workflow artifacts for 7 days. (GitHub does not apply `paths` to tag pushes.)
 on:
   push:
-    tags: ["v*"]
+    tags: ["free-v*"]
     branches-ignore: [main]
     paths:
       - "packaging/**"
@@ -27,6 +29,25 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Shortlark's Desktop OAuth client, from the GOOGLE_DESKTOP_CLIENT_JSON secret. Written
+      # before the install so it is packaged; it is git-ignored and never printed. Google
+      # treats a desktop client secret as not confidential, but keeping it out of the public
+      # source stops casual reuse of Shortlark's quota. Required for tags.
+      - name: Add Shortlark's Google client
+        shell: pwsh
+        env:
+          CLIENT_JSON: ${{ secrets.GOOGLE_DESKTOP_CLIENT_JSON }}
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          if (-not $env:CLIENT_JSON) {
+            if ($env:IS_TAG -eq "true") { throw "The GOOGLE_DESKTOP_CLIENT_JSON secret is not set." }
+            "::warning::GOOGLE_DESKTOP_CLIENT_JSON is not set; this test build can't sign in."
+            exit 0
+          }
+          $target = "src\stream_clipper\data\google_client.json"
+          [IO.File]::WriteAllText($target, $env:CLIENT_JSON, [Text.UTF8Encoding]::new($false))
+          python scripts/check_google_client.py $target
+
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -37,8 +58,8 @@ jobs:
         run: |
           $version = python -c "import stream_clipper; print(stream_clipper.__version__)"
           if ("${{ github.ref_type }}" -eq "tag") {
-            if ("${{ github.ref_name }}" -ne "v$version") {
-              throw "Tag ${{ github.ref_name }} does not match the app version $version. Bump pyproject.toml and src/stream_clipper/__init__.py first."
+            if ("${{ github.ref_name }}" -ne "free-v$version") {
+              throw "Tag ${{ github.ref_name }} does not match the app version $version (expected free-v$version). Bump pyproject.toml and src/stream_clipper/__init__.py first."
             }
             $label = "v$version"
           } else {
@@ -104,7 +125,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --hidden-import winotify
           packaging/entry.py
 
@@ -118,7 +138,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --collect-all pystray
           --collect-all PIL
           --hidden-import winotify
@@ -135,7 +154,6 @@ jobs:
           --collect-data googleapiclient
           --collect-data tzdata
           --collect-all obsws_python
-          --collect-all yt_dlp
           --hidden-import winotify
           --hidden-import pystray._win32
           packaging/entry_tray.py
@@ -222,7 +240,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
-          name: Shortlark ${{ github.ref_name }}
+          name: Shortlark Free ${{ env.APP_VERSION }}
           body_path: release-notes.md
           files: |
             Shortlark-*-windows-portable.zip

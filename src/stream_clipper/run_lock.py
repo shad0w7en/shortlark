@@ -1,4 +1,4 @@
-"""One Shorts scheduler run at a time across the app, the command line and the daily task.
+"""One holder at a time across Shortlark's processes (used so only one app uploads).
 
 Uses an OS file lock, which Windows and other systems release automatically if the process
 ends or crashes, so a stale lock never blocks the next run.
@@ -35,11 +35,8 @@ def single_instance(path: Path, wait: Callable[[float], None] | None = None,
                 if attempt + 1 < tries:
                     (wait or _sleep)(TRY_GAP_SECONDS)
         else:
-            raise AlreadyRunning(
-                "The Shorts scheduler is already running (in the app or the daily task). "
-                "Nothing was changed. Wait for it to finish, then press Run now again. If "
-                "YouTube's quota ran out, it ends on its own within about a minute."
-            )
+            raise AlreadyRunning("Another Shortlark app is already doing this. Nothing was "
+                                 "changed; it carries on when the other one finishes.")
         try:
             yield
         finally:

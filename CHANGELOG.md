@@ -5,37 +5,85 @@ versions follow SemVer.
 
 ## [Unreleased]
 
-### Added
-- **AI Shorts** (preview, off by default): each OBS replay is saved as a job at once, then
-  transcribed on this PC with word timings, edited by your AI (best part, hook, title,
-  description, hashtags), rendered once with word-by-word captions above the facecam,
-  uploaded as private and given the next free publish time. Waits until OBS stops streaming
-  and recording unless you choose live. Continues after a restart without uploading twice.
-  Settings card and live status with Approve, Retry and Upload again on the Dashboard.
-  Listens for Hindi + English (Hinglish captions in Roman letters). Speech recognition is a
-  separate program in the install (`speech\ShortlarkSpeech.exe`); the speech model and,
-  with an NVIDIA GPU, NVIDIA's GPU files are downloaded once on first use. AI Shorts are
-  saved in their own folder (Desktop\Shortlark AI Shorts by default, changeable in Settings).
-- The Shorts scheduler and AI Shorts share publish times and keep the larger gap; the
-  scheduler leaves AI Shorts alone.
-- With AI Shorts on, its Dashboard card also shows what scheduling is working on and when
-  uploads are paused (with **Try uploads now**); the **Today** card counts AI Shorts waiting
-  to upload. **Try uploads now** and signing in again also wake AI Shorts that wait on a
-  YouTube limit.
-- `youtube.dry_run` setting: when on, nothing is uploaded or changed on YouTube; what would
-  have been sent is written to the log. Off for normal use.
-- `scripts/dev.ps1` runs an isolated development copy (own app folder, dry run, own test
-  replay folder) that never changes the "Shortlark Shorts" Windows task.
+## [1.6.1] - 2026-12-10
 
 ### Fixed
-- AI Shorts now tell "this Google project's uploads for today are used up" (wait until
-  midnight Pacific Time) from the channel's upload limit by YouTube's reason code, not by
-  looking for the word "quota" in the message.
-- The AI Shorts card no longer shows the word "null" when nothing is being made.
-- Burned-in captions (`clip.captions`) now listen to the OBS tracks chosen in
-  `clip.audio_tracks` (mixed if several), not always track 1.
-- A copy of Shortlark run from source no longer takes over a daily task that runs the
-  installed `Shortlark.exe`.
+- The **Review** page showed rows of "[object HTMLElement]" instead of your Shorts.
+  It now shows each Short with its title, description and Approve & upload button.
+
+## [1.6.0] - 2026-12-10
+
+### Changed
+- **You approve every Short before it goes to YouTube.** A new Short now waits on the
+  **Review** page. Watch it, check or edit the title, description and tags, and choose who
+  can see it: scheduled to go public at a time (a time is suggested), unlisted, private or
+  public. Nothing is uploaded until you press **Approve & upload**, and the upload uses
+  exactly what you approved. Clips that an earlier version had queued also wait for review.
+- **AI titles are written from the clip's sound**, while the Short waits for review. The
+  sound goes to shortlark.in, which uses Google's Gemini and keeps neither the sound nor
+  the text. Turn it off in Settings. Free, up to 10 Shorts per channel a day.
+- **Less access to your channel.** Shortlark now asks Google only to upload videos and to
+  see your channel's name. It never edits or deletes videos you already have. Sign in once
+  more after updating; the old, wider sign-in is withdrawn when you do.
+- A scheduled Short is uploaded as private with its publish time in one step, so it goes
+  public at that time by itself.
+
+### Added
+- **Disconnect and delete my data** (Settings > YouTube, or `shortlark delete-my-data`):
+  signs out, asks Google to withdraw Shortlark's access, deletes the sign-in from this PC,
+  removes uploaded Shorts and their YouTube IDs from Shortlark's list, and asks shortlark.in
+  to delete your channel's name and usage counts. Nothing on YouTube is changed.
+- `shortlark queue review`, `queue approve ID` and `queue discard ID` for the command line.
+- Uploaded, failed and discarded Shorts are forgotten 30 days after they finish (the clip
+  files stay). The channel name saved with the sign-in is checked again, or forgotten,
+  after 30 days.
+
+### Removed
+- The scheduler for Shorts already on YouTube (it changed their titles, descriptions and
+  visibility), the daily automatic run and its Windows task, the **Needs review** page for
+  it, and `schedule-shorts` / `shorts` commands. Updating removes the old daily task and the
+  scheduler's saved data.
+- Caption downloads and yt-dlp. Shortlark no longer reads anything from YouTube pages.
+- The line about Shortlark that was added to the end of scheduled Shorts' descriptions.
+- Settings for the old scheduler and own AI keys (`shorts_cutoff_date`, `shorts_max_videos`,
+  `shorts_transcript_sources`, `shorts_max_attempts`, `shorts_caption_wait_hours`,
+  `ai_provider`, `ai_model`, `ai_api_key`, `ai_min_interval_seconds`). Old config files
+  still load; these are ignored.
+
+## [1.5.1] - 2026-12-07
+
+### Added
+- **Upload now** in **Your Shorts** for a clip that is waiting or whose upload failed. It
+  works while the Clipper is stopped too, and never gets around a YouTube pause. When clips
+  are waiting but nothing is uploading them, Your Shorts says so, with **Upload now** for
+  all of them.
+
+### Fixed
+- Clips sat at "Waiting to upload" with nothing to press when the Clipper was stopped or
+  waiting for OBS.
+- The tray app and the window could upload the same clip twice: starting one reset a clip
+  the other was uploading, and both could pick the same clip at once. Now one app uploads
+  at a time and the other takes over when it closes.
+- `queue retry <id>` no longer resets a clip that is uploading right now.
+
+## [1.5.0] - 2026-12-07
+
+### Changed
+- **No Google project or AI key to set up.** Shortlark now signs in to YouTube through its
+  own Google app, and writes AI titles and descriptions through shortlark.in, free, up to 10
+  Shorts per channel a day. Past that, the next Shorts wait until the next day.
+- The setup wizard has four steps: welcome, OBS, YouTube and when Shorts go public.
+- **Settings** no longer has AI provider, model and key fields, or the Google client file
+  button. Old AI settings are kept on your PC but not used.
+- If you signed in with an earlier version, Shortlark asks you to sign in once more.
+
+### Privacy
+- To write an AI title, the app sends the Short's captions and caption language to
+  shortlark.in, which passes them to Google's Gemini and doesn't keep them.
+- After each upload the app tells shortlark.in, so the daily counts per channel can be
+  shown. It doesn't send the video, its title or its ID. Every request carries your
+  short-lived YouTube access token, which shortlark.in checks with Google and never stores.
+  See https://shortlark.in/legal/privacy.
 
 ## [1.4.0] - 2026-12-06
 

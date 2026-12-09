@@ -4,11 +4,11 @@
 
 Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/@Shadow7eN)
 
-Shortlark watches for OBS replay saves, makes a clip, and adds it to the YouTube
-upload queue. New clips are **unlisted by default**. (Shortlark used to be called Stream
+Shortlark watches for OBS replay saves and makes a Short. Each Short waits for you on the
+**Review** page: nothing goes to YouTube until you approve that Short. (Shortlark used to be called Stream
 Clipper; if you used it before, your settings carry over.)
 
-You need OBS Studio, an internet connection, and your own Google Desktop OAuth client.
+You need OBS Studio, an internet connection and a YouTube channel.
 FFmpeg and the Python dependencies are included in the Windows release. You do not need
 Python, pip, Git, or a separate FFmpeg install.
 
@@ -40,7 +40,7 @@ Leave OBS open while Shortlark is watching.
 
 ## 3. Run the setup wizard
 
-The first time you open Shortlark, a setup wizard opens by itself. It takes about 10
+The first time you open Shortlark, a setup wizard opens by itself. It takes about 3
 minutes. You can close it and come back with **Settings > Run setup again**.
 
 ![The setup wizard's welcome step](images/wizard-1-welcome.png)
@@ -50,94 +50,68 @@ minutes. You can close it and come back with **Settings > Run setup again**.
 
    ![Wizard step: connect OBS](images/wizard-2-obs.png)
 
-2. **Your Google project:** follow the four steps on screen (details in section 4), then
-   press **Choose the downloaded file** and pick the JSON file Google gave you.
-
-   ![Wizard step: your Google project](images/wizard-3-google.png)
-
-3. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
-   and then the channel your Shorts are on. If Google says the app is not verified, press
-   **Advanced > Go to (unsafe)**: it is your own project.
+2. **Sign in to YouTube:** press **Sign in**. Your browser opens; pick your Google account
+   and then the channel your Shorts are on, and allow Shortlark to upload videos and see
+   your channel.
 
    ![Wizard step: sign in to YouTube](images/wizard-4-youtube.png)
 
-4. **Your AI key:** pick a provider (Gemini has a free tier; get a key at
-   aistudio.google.com), paste your key and press **Test key**.
+3. **Your Shorts:** turn AI titles on or off, and choose the times of day and hours between
+   Shorts that Review suggests when you schedule one.
 
-   ![Wizard step: your AI key](images/wizard-5-ai.png)
+4. Press **Finish**.
 
-5. **When Shorts go public:** the times of day and hours between Shorts, and whether to
-   schedule new Shorts automatically every day.
-
-   ![Wizard step: when Shorts go public](images/wizard-6-schedule.png)
-
-6. Press **Finish**.
-
-Your keys, password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
+Your OBS password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
 outside the app folder. They are never shown again in the app (you see "Saved"). Never send
 these files to anyone.
 
-## 4. Your own Google project (details)
+## 4. Signing in and AI titles
 
-You must create and use your own Google OAuth **Desktop app** client. Shortlark does not
-ship with anyone else's client secret, token, or Google login.
+From version 1.5 you don't need a Google Cloud project or an AI key.
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable
-   **YouTube Data API v3**.
-2. In **Google Auth Platform**, complete the app details and add your Google account as a
-   test user.
-3. Under **Clients**, create an OAuth client of type **Desktop app**, then download its JSON
-   file. A correct file has an `"installed"` section; a `"web"` section is the wrong type.
-4. Choose the file in Shortlark and sign in (wizard steps 2 and 3, or **Settings > YouTube**).
-   The sign-in asks for upload, read-only and `youtube.force-ssl` access. Google uses the
-   last one for reading captions and changing your Shorts' titles and schedules; see
-   [YouTube setup](../README.md#youtube-setup).
-
-**Signing in again every 7 days.** While your Google project is in Testing mode, Google ends
-the sign-in after 7 days. Shortlark tells you when this happens; press **Sign in to YouTube**
-in Settings. Publishing your project to Production avoids this (see the README).
+- **Sign-in.** Shortlark signs in to YouTube through its own Google app. It asks only to
+  upload videos and to see your channel; it cannot edit or delete videos already on YouTube.
+  Your sign-in stays on this PC. If you signed in with version 1.5 or earlier, sign in once
+  more: the older sign-in had wider access, and Shortlark asks Google to withdraw it.
+- **AI titles.** Shortlark can suggest a title and description for each Short, free, up to
+  10 Shorts per channel a day. To write them, it sends the Short's sound (no video) to
+  shortlark.in, which uses Google's Gemini and doesn't keep the sound or the text. Turn this
+  off in **Settings** if you'd rather write every title yourself. See the
+  [privacy policy](https://shortlark.in/legal/privacy).
+- **What shortlark.in keeps.** Your channel's ID and name and how many AI titles it had each
+  day, for at most 30 days. Never your videos, sound or sign-in.
+- **Delete my data.** **Settings > Disconnect and delete my data** asks shortlark.in to delete your
+  channel's data, withdraws Shortlark's access to your channel, deletes the sign-in from this
+  PC and clears the uploaded Shorts from Shortlark's list. Your videos on YouTube are not
+  touched. You can also remove access at
+  [Google's permissions page](https://myaccount.google.com/permissions).
 
 For more detail, see [YouTube setup in the README](../README.md#youtube-setup).
 
-## 5. Retitle and schedule your Shorts
+## 5. Review and approve your Shorts
 
-Shortlark finds your unlisted Shorts, reads their captions, asks your AI for a title and
-description, and schedules them to go public at good times.
+![The Dashboard: what to review, what is scheduled and recent activity](images/dashboard.png)
 
-![The Dashboard: automatic scheduling, sign-in, what is scheduled and recent activity](images/dashboard.png)
+When a Short is made, Windows shows "Short ready — review it in Shortlark" and the **Review**
+badge counts it. On the **Review** page, for each Short:
 
-- **Dashboard > Preview next run** shows what it would do without changing anything on
-  YouTube. The preview sends caption text to your AI provider.
-- **Dashboard > Run now** does it for real. It asks you first. If YouTube's daily quota
-  runs out, the run stops by itself and the rest wait for the next run (the quota resets
-  at midnight Pacific Time, about 1:30 PM in India).
-- **Automatic scheduling** (the switch on the Dashboard, or in Settings) does it every day
-  at the time you chose, or as soon as your PC is on if it was off then. No window opens.
-- **Upcoming schedule** lists when each Short goes public, with a link to it in YouTube
-  Studio, where you can still change anything.
+1. Press **Watch clip** to check it.
+2. Check the **title**, **description** and **tags**. With AI titles on, a suggestion
+   appears after a moment; **Write with AI again** asks for another one. You can change any
+   of it.
+3. Choose when it goes public:
+   - **Schedule** (a suggested time is filled in, at least 15 minutes ahead): it is
+     uploaded now as private and YouTube makes it public at that time.
+   - **Unlisted**, **Private** or **Public**: uploaded straight away like that.
+4. Press **Approve & upload**. Or press **Discard** to never upload it (the file is kept).
 
-![Upcoming schedule: when each Short goes public](images/upcoming-schedule.png)
+Every Short is marked *Not made for kids* in the *Gaming* category; Review shows this.
+Suggested times are two hours apart between 10:00 and 22:00 India time by default; change
+them in **Settings**. **Upcoming** lists Shorts you scheduled and when each goes public.
 
-The default schedule spaces Shorts two hours apart between 10:00 and 22:00 India time,
-starting the next day. Change it in **Settings > When Shorts go public**. **Most Shorts per
-run** `0` means all of them.
-
-Each description ends with a short note saying the Short was scheduled with Shortlark, a
-free tool for streamers, and that viewers can reach Shadow7en on Insta or YT if they want
-to use it or need help.
-
-**If a Short needs review**, Windows shows a notification and the **Needs review** page
-explains what happened and what to do. Press **Retry**, **Retry all**, or **Skip** (for a
-Short you will title yourself). Common reasons:
-
-![Needs review: what happened to each Short and what to do](images/needs-review.png)
-
-
-- *No captions 48 hours after upload*: YouTube made no captions, usually because the clip has
-  no speech. Set a title yourself in YouTube Studio, then press **Skip**.
-- *All automatic attempts used*: something kept failing (network, AI reply). Press **Retry**.
-- *The AI key, model or credits need fixing*: no video was changed. Fix it in **Settings >
-  AI for titles and descriptions**, press **Test key and model**, then **Retry all**.
+If you used Shortlark 1.5 or earlier: the old automatic scheduler and its daily task are
+removed, clips that were waiting to upload now wait in Review, and Shorts it already
+scheduled on YouTube stay as they are.
 
 ## 6. Make clips while you stream
 
@@ -150,16 +124,16 @@ Short you will title yourself). Common reasons:
 2. On the Dashboard, press **Start** on the **Clipper** card. The tray icon
    (`ShortlarkTray.exe`) can also watch OBS while the window is closed.
 3. During your stream, press the OBS **Save Replay** hotkey. A notification appears when the
-   Short is made, and another when it is uploaded (unlisted by default).
-4. The **Today** card on the Dashboard shows how many uploads are left today, clips
-   waiting to upload, unlisted Shorts not scheduled yet (and any that need review) and how
-   many are scheduled. "Uploads left" is Shortlark's own count on this PC, because YouTube
+   Short is ready for review, and another when it is uploaded after you approve it.
+4. The **Today** card on the Dashboard shows how many uploads are left today, Shorts waiting
+   for your review and how many are scheduled. "Uploads left" is Shortlark's own count on this PC, because YouTube
    doesn't tell apps how much is left.
 5. The **Your Shorts** card shows what is happening right now (making a Short, uploading
-   with a percentage, which Short scheduling is working on, or uploads paused, until when
-   and why) and where each recent Short has got to: uploading, trying again later,
-   uploaded, title written, scheduled (with when it goes public) or needs review.
-   **Studio** opens a Short in YouTube Studio.
+   with a percentage, writing an AI title, or uploads paused, until when and why) and where
+   each recent Short has got to: waiting for review, approved, uploading, trying again
+   later, uploaded or scheduled (with when it goes public).
+   **Studio** opens a Short in YouTube Studio. A clip that is waiting or whose upload failed
+   has **Upload now**, which sends it to YouTube straight away.
 
 The default video is 1080x1920 (9:16), gameplay on top at 60%, facecam below at 40%. The
 square option renders at 1080x1080. Clips are placed in a `Shorts` folder beside the replay
@@ -218,20 +192,22 @@ AI. Never the video or your keys.
 - **Replay buffer is not running:** start it in OBS or enable automatic start when streaming.
 - **Facecam not found:** check the exact OBS source name and make sure it is visible in the
   live scene.
-- **Captions stopped downloading for every Short:** YouTube may have changed something. Press
-  **Settings > Caption downloader > Check for update**. If a new version causes trouble,
-  press **Use built-in version**.
-
-  ![Settings: Caption downloader (yt-dlp)](images/settings-caption-downloader.png)
-
-- **YouTube sign-in expired:** press **Sign in to YouTube** in Settings (see section 4).
-  One sign-in is used for both uploads and scheduling.
+- **YouTube sign-in expired, or "Sign in to YouTube once more":** press **Sign in to
+  YouTube** in Settings (see section 4).
+- **A Short isn't uploading:** it is waiting on the **Review** page until you approve it.
+- **"AI titles for today are used":** the channel's 10 free AI titles for the day are
+  used. Write the title yourself, or try **Write with AI again** tomorrow.
 - **Uploads are paused:** YouTube allows each Google project 100 uploads a day, and each
   channel has its own daily upload limit. Uploads start again by themselves. After
   phone-verifying your channel in YouTube Studio (which raises the channel limit), press
   **Try uploads now** on the Dashboard. To upload more than 100 a day, ask Google for more
   quota with its YouTube API quota extension form; don't use extra Google projects, which
   YouTube's rules forbid.
+- **Approved clips sit at "Waiting to upload":** Shortlark uploads only while the **Clipper** is on
+  (in the window or the tray app). Press **Start**, or press **Upload now** in **Your
+  Shorts** to upload them without watching OBS.
+- **An upload failed:** **Your Shorts** says why in red. Fix the cause if it names one (for
+  example a deleted clip file), then press **Upload now** on that clip.
 - **The app opens a plain, older-looking window:** Microsoft Edge WebView2 is missing (rare
   on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from
   Microsoft's [WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/),

@@ -110,12 +110,12 @@ def test_cli_help_and_version(capsys):
 def test_cli_config_masks_password(capsys):
     write_env({
         "STREAMCLIPPER_OBS_PASSWORD": "hunter2",
-        "STREAMCLIPPER_YOUTUBE_AI_API_KEY": "fake-key-value",
+        "STREAMCLIPPER_YOUTUBE_AI_API_KEY": "fake-key-value",   # retired in 1.6: ignored
     })
     assert cli.main(["config"]) == 0
     out = capsys.readouterr().out
     assert "hunter2" not in out and "fake-key-value" not in out
-    assert out.count("********") == 2 and "# .env" in out
+    assert out.count("********") == 1 and "# .env" in out
 
 
 def test_cli_reports_all_config_errors(capsys, monkeypatch):
@@ -126,64 +126,54 @@ def test_cli_reports_all_config_errors(capsys, monkeypatch):
     assert "obs.port" in out and "clip.layout" in out
 
 
-def test_schedule_shorts_cli_defaults_to_preview(monkeypatch):
-    from stream_clipper import shorts_scheduler, youtube
-    from stream_clipper.shorts_scheduler import ScheduleRun
+def test_old_scheduler_commands_are_gone_and_old_settings_still_load(monkeypatch, capsys):
+    from stream_clipper import youtube
 
-    calls = []
-    credentials = []
-    monkeypatch.setattr(
-        youtube, "load_credentials",
-        lambda path: credentials.append(path) or object(),
-    )
-    monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
-    monkeypatch.setattr(
-        shorts_scheduler, "run_schedule_job",
-        lambda _cfg, _client, job_queue=None, apply=False, max_videos=None, video_ids=None: (
-            calls.append((apply, max_videos, job_queue is not None, video_ids))
-            or ScheduleRun()
-        ),
-    )
-
-    assert cli.main(["schedule-shorts"]) == 0
-    assert calls == [(False, None, True, None)]
-    assert credentials == [paths.default_token_file()]
-
-
-def test_old_separate_scheduler_settings_are_ignored_for_one_sign_in(monkeypatch):
-    from stream_clipper import shorts_scheduler, youtube
-    from stream_clipper.shorts_scheduler import ScheduleRun
-
-    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_CLIENT_SECRET_FILE", "scheduler.json")
-    monkeypatch.setenv("STREAMCLIPPER_YOUTUBE_SCHEDULER_TOKEN_FILE", "scheduler-token.json")
-    credentials, logins = [], []
-    monkeypatch.setattr(youtube, "load_credentials",
-                        lambda path: credentials.append(path) or object())
-    monkeypatch.setattr(youtube, "YouTubeClient", lambda _creds: object())
-    monkeypatch.setattr(shorts_scheduler, "run_schedule_job",
-                        lambda *_args, **_kwargs: ScheduleRun())
+    for name in ("SCHEDULER_CLIENT_SECRET_FILE", "SHORTS_CUTOFF_DATE", "AI_PROVIDER",
+                 "SHORTS_TRANSCRIPT_SOURCES"):
+        monkeypatch.setenv(f"STREAMCLIPPER_YOUTUBE_{name}", "old value")
+    logins = []
     monkeypatch.setattr(youtube, "login", lambda *args, **kwargs: logins.append(args))
 
-    assert cli.main(["schedule-shorts"]) == 0
+    with pytest.raises(SystemExit):
+        cli.main(["schedule-shorts"])
+    with pytest.raises(SystemExit):
+        cli.main(["shorts", "list"])
     assert cli.main(["youtube-login", "--no-browser"]) == 0
-    assert credentials == [paths.default_token_file()]
     assert logins == [(paths.default_client_secret(), paths.default_token_file(), "")]
 
 
-def test_schedule_shorts_history_reads_persistent_job_events(capsys):
-    from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+def test_cli_review_approve_and_discard(capsys, tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / f"{name}.mp4").write_bytes(b"0")
+        assert cli.main(["queue", "add", str(tmp_path / f"{name}.mp4")]) == 0
+    assert "for review" in capsys.readouterr().out
+    assert cli.main(["queue", "review"]) == 0
+    out = capsys.readouterr().out
+    assert "#1  a.mp4" in out and "suggested publish time" in out
 
-    store = ShortsSchedulerQueue(paths.shorts_scheduler_db())
-    store.discover(
-        [{"id": "history-video", "snippet": {"publishedAt": "2026-12-01T10:00:00Z"}}],
-        now=100,
-    )
-    store.close()
+    assert cli.main(["queue", "approve", "1", "--title", "<bad>"]) == 1
+    assert "< or >" in capsys.readouterr().out
+    assert cli.main(["queue", "approve", "1", "--title", "My title",
+                     "--publish-at", "2099-01-01 18:30"]) == 0
+    assert "goes public" in capsys.readouterr().out
+    assert cli.main(["queue", "discard", "2"]) == 0
+    q = UploadQueue(paths.queue_db())
+    one, two = q.get(1), q.get(2)
+    q.close()
+    assert (one.status, one.title, one.privacy) == ("pending", "My title", "private")
+    assert one.publish_at == "2099-01-01T13:00:00Z"          # 18:30 India time
+    assert two.status == "discarded"
 
-    assert cli.main(["schedule-shorts", "--history", "history-video"]) == 0
-    output = capsys.readouterr().out
-    assert "history-video  queued" in output
-    assert "discovered" in output
+
+def test_cli_delete_my_data_asks_first(monkeypatch, capsys):
+    from stream_clipper import app_actions
+
+    monkeypatch.setattr(app_actions, "delete_my_data", lambda cfg: "All deleted.")
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    assert cli.main(["delete-my-data"]) == 1
+    assert cli.main(["delete-my-data", "--yes"]) == 0
+    assert "All deleted." in capsys.readouterr().out
 
 
 def test_cli_queue_add_list_retry_clear(capsys, tmp_path):
@@ -192,8 +182,9 @@ def test_cli_queue_add_list_retry_clear(capsys, tmp_path):
     assert cli.main(["queue", "add", str(clip), "--scene", "Valorant"]) == 0
     assert cli.main(["queue", "list"]) == 0
     out = capsys.readouterr().out
-    assert "Queued #1: Valorant |" in out and "1 pending" in out
+    assert "Added #1 for review: Valorant |" in out and "1 to review" in out
     q = UploadQueue(paths.queue_db())
+    q.approve(1, "T", "", [], "unlisted", None)
     q.claim_next()
     q.mark_failed(1, "bad", "PERMANENT")
     q.close()
