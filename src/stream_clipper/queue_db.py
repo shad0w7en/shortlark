@@ -6,10 +6,13 @@ import json
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 PENDING, UPLOADING, DONE, FAILED = "pending", "uploading", "done", "failed"
+# Written by Shortlark 1.6+ when it shares this database (same app folder): a clip held for
+# the user's approval, and one the user discarded. 1.4 never uploads either by itself.
+REVIEW, DISCARDED = "review", "discarded"
 # Live progress in the state table, so the window sees what the tray app is doing.
 KEY_MAKING = "clipper.making"            # {"name": replay file, "since": time}
 KEY_UPLOAD_PROGRESS = "upload.progress"  # {"job_id": id, "percent": 0-100}
@@ -58,6 +61,9 @@ class Job:
     updated_at: float
 
 
+JOB_FIELDS = {f.name for f in fields(Job)}
+
+
 class UploadQueue:
     def __init__(self, path: Path | str):
         self.path = Path(path)
@@ -90,7 +96,8 @@ class UploadQueue:
             return int(cur.lastrowid)
 
     def _row(self, r: sqlite3.Row) -> Job:
-        d = dict(r)
+        # Newer versions add columns (1.6: publish_at, draft_status, ...); ignore them.
+        d = {k: v for k, v in dict(r).items() if k in JOB_FIELDS}
         d["tags"] = json.loads(d["tags"] or "[]")
         return Job(**d)
 
@@ -126,7 +133,7 @@ class UploadQueue:
         with self._lock:
             rows = self._db.execute(
                 "SELECT status, COUNT(*) AS n FROM uploads GROUP BY status").fetchall()
-        out = {PENDING: 0, UPLOADING: 0, DONE: 0, FAILED: 0}
+        out = {PENDING: 0, UPLOADING: 0, DONE: 0, FAILED: 0, REVIEW: 0, DISCARDED: 0}
         out.update({r["status"]: r["n"] for r in rows})
         return out
 
@@ -222,14 +229,18 @@ class UploadQueue:
 
     def upload_now(self, job_id: int | None, now: float) -> int:
         """'Upload now': the waiting or failed clip (or all of them) is due at once; a
-        failed one gets its tries back. Never touches a clip that is uploading or
-        uploaded. Returns how many clips changed."""
+        failed one gets its tries back. One clip held for approval by Shortlark 1.6
+        ('review') is uploaded only when it is named; 'all' never includes those. Never
+        touches a clip that is uploading, uploaded or discarded. Returns how many changed."""
         sql = ("UPDATE uploads SET attempts=CASE WHEN status=? THEN 0 ELSE attempts END,"
-               " status=?, next_attempt_at=?, updated_at=? WHERE status IN (?,?)")
-        params: tuple = (FAILED, PENDING, now, time.time(), PENDING, FAILED)
+               " status=?, next_attempt_at=?, updated_at=? WHERE ")
+        params: tuple = (FAILED, PENDING, now, time.time())
         if job_id is not None:
-            sql += " AND id=?"
-            params += (job_id,)
+            sql += "status IN (?,?,?) AND id=?"
+            params += (PENDING, FAILED, REVIEW, job_id)
+        else:
+            sql += "status IN (?,?)"
+            params += (PENDING, FAILED)
         with self._lock:
             cur = self._db.execute(sql, params)
             self._db.commit()

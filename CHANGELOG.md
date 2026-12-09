@@ -5,6 +5,18 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-10
+
+### Fixed
+- Shortlark opens again after Shortlark 1.6 was used on the same PC. 1.6 keeps its data
+  in the same app folder and adds new details to the upload list; 1.4.1 stopped with
+  "Job.__init__() got an unexpected keyword argument 'publish_at'". Those details are now
+  ignored, and the list is left as 1.6 expects it.
+- Clips that 1.6 held for your approval show in **Your Shorts** as "Waiting for your OK
+  (from Shortlark 1.6)". They are never uploaded by themselves: press **Upload now** on
+  each one you want uploaded. Clips you discarded in 1.6 show as "Discarded" and are never
+  uploaded.
+
 ## [1.4.1] - 2026-12-07
 
 ### Added

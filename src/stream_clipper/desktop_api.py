@@ -386,7 +386,7 @@ class DesktopApi:
             items.append({"title": (found or {}).get("title") or job.title,
                           "when": _when(job.created_at), "step": step, "level": level,
                           "video_id": job.video_id or "", "job_id": job.id,
-                          "can_upload": job.status in ("pending", "failed")})
+                          "can_upload": job.status in ("pending", "failed", "review")})
         busy = any(n["level"] == "busy" for n in live) or \
             any(i["level"] == "busy" for i in items)
         return {"busy": busy, "now": live, "items": items}
@@ -824,6 +824,10 @@ def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
         return (f"Uploading {percent}%" if percent is not None else "Uploading…"), "busy"
     if job.status == "failed":
         return f"Upload failed: {_short_error(job.last_error)}", "bad"
+    if job.status == "review":       # held by Shortlark 1.6, which shares this app folder
+        return "Waiting for your OK (from Shortlark 1.6): press Upload now to upload it", "warn"
+    if job.status == "discarded":
+        return "Discarded (in Shortlark 1.6); it will not be uploaded", "info"
     if job.status == "pending":
         if paused:
             return paused, "warn"
