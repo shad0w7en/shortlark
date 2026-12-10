@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stream-clipper"
-version = "1.4.3"
+version = "1.4.4"
 description = "Turn OBS replay-buffer saves into vertical YouTube Shorts automatically."
 readme = "README.md"
 requires-python = ">=3.11"

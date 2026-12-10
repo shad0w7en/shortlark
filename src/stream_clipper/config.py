@@ -25,6 +25,11 @@ RESERVED_ENV = {"STREAMCLIPPER_HOME", "STREAMCLIPPER_CONFIG"}
 # Settings from older versions that are now ignored, so existing setups keep loading.
 # 1.3.x: scheduling had its own Google client; now it uses the upload sign-in.
 RETIRED = {"youtube": {"scheduler_client_secret_file", "scheduler_token_file"}}
+# Settings that newer Shortlark versions (1.6 and the AI Shorts builds) write. The personal
+# build shares a copied .env/config.toml with them, so it ignores these instead of refusing
+# to start. 1.6: youtube.ai_titles. AI Shorts: youtube.dry_run and the whole [ai_shorts] table.
+NEWER = {"youtube": {"ai_titles", "dry_run"}}
+NEWER_SECTIONS = {"ai_shorts"}
 
 
 class ConfigError(Exception):
@@ -280,7 +285,8 @@ def load_config(
             sec_toml = {}
         valid_keys = {f.name for f in fields(dc)}
         for key in sec_toml:
-            if key not in valid_keys and key not in RETIRED.get(section, ()):
+            ignored = RETIRED.get(section, set()) | NEWER.get(section, set())
+            if key not in valid_keys and key not in ignored:
                 problems.append(
                     f"Unknown setting '{section}.{key}' in config.toml "
                     f"(valid: {', '.join(sorted(valid_keys))})"
@@ -305,11 +311,18 @@ def load_config(
                 problems.append(f"{section}.{f.name} (from {source}, {name}): {exc}")
 
     for key in toml_data:
-        if key not in SECTIONS:
+        if key not in SECTIONS and key not in NEWER_SECTIONS:
             problems.append(f"Unknown section [{key}] in config.toml")
-    retired_env = {env_name(s, k) for s, keys in RETIRED.items() for k in keys}
+    retired_env = {
+        env_name(s, k) for table in (RETIRED, NEWER) for s, keys in table.items() for k in keys
+    }
+    newer_prefixes = tuple(f"{ENV_PREFIX}{s.upper()}_" for s in NEWER_SECTIONS)
     for key in list(environ) + list(dotenv_data):
-        if key.startswith(ENV_PREFIX) and key not in known_env | RESERVED_ENV | retired_env:
+        if (
+            key.startswith(ENV_PREFIX)
+            and key not in known_env | RESERVED_ENV | retired_env
+            and not key.startswith(newer_prefixes)
+        ):
             problems.append(f"Unknown variable {key} (check the spelling)")
 
     problems.extend(validate(cfg))

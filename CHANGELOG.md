@@ -5,6 +5,15 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-10
+
+**Shortlark Personal.** Prerelease for the owner; not on the website.
+
+### Fixed
+- Settings written by Shortlark 1.6 and the AI Shorts builds (`youtube.ai_titles`,
+  `youtube.dry_run`, `[ai_shorts]`) no longer show "Configuration problems: Unknown
+  variable". They are ignored; misspelt settings are still reported.
+
 ## [1.4.3] - 2026-12-10
 
 **Shortlark Personal.** Prerelease for the owner; not on the website.

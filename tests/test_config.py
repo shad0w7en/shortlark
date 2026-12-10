@@ -138,3 +138,22 @@ def test_reserved_env_not_flagged():
 def test_cwd_config_is_found():
     write(Path.cwd() / "config.toml", "[clip]\ncrf = 30\n")
     assert load_config(environ={}).clip.crf == 30
+
+
+def test_settings_from_newer_versions_are_ignored(tmp_path):
+    # Shortlark 1.6 and the AI Shorts builds write these into the shared .env/config.toml.
+    toml = write(tmp_path / "c.toml",
+                 '[youtube]\nai_titles = true\ndry_run = false\n'
+                 '[ai_shorts]\nenabled = true\ncaption_style = "bold"\n')
+    load_config(toml, environ={
+        "STREAMCLIPPER_YOUTUBE_AI_TITLES": "true",
+        "STREAMCLIPPER_YOUTUBE_DRY_RUN": "false",
+        "STREAMCLIPPER_AI_SHORTS_ENABLED": "true",
+        "STREAMCLIPPER_AI_SHORTS_WHISPER_MODEL": "small",
+    })
+
+
+def test_misspelt_settings_are_still_reported():
+    with pytest.raises(ConfigError) as e:
+        load_config(environ={"STREAMCLIPPER_YOUTUBE_AI_TITELS": "true"})
+    assert "Unknown variable STREAMCLIPPER_YOUTUBE_AI_TITELS" in str(e.value)
