@@ -33,7 +33,9 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,gui]"
+          # numpy: the AI Shorts tests feed audio samples to a fake transcriber. In the app
+          # it comes with faster-whisper (the captions extra), which CI does not install.
+          pip install -e ".[dev,gui]" numpy
 
       - name: Lint (ruff)
         run: ruff check src tests scripts packaging
