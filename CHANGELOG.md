@@ -5,7 +5,14 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-11
+
 ### Fixed
+- A Short can no longer upload twice when Shortlark can't save "uploaded" right away (the
+  database busy for a moment): it tries again before giving up, and clearing the progress
+  bar can no longer lose a finished upload.
+- Upload retries after a temporary YouTube error are spread out a little and wait as long
+  as YouTube asks (Retry-After).
 - Moving the app folder (1.6.2) while an older Shortlark still had it open: the copy is now
   made beside the new folder and renamed into place in one step, so a second Shortlark
   starting at the same moment never opens a half-copied folder.
