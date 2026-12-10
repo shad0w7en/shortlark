@@ -74,10 +74,10 @@ def test_installer_ships_what_the_release_builds_and_removes_old_names():
     built = set(re.findall(r"--name (\w+)", workflow))
     shipped = set(re.findall(r'Source: "\.\.\\dist\\(\w+)\.exe"', script))
     assert shipped == built == {"Shortlark", "ShortlarkCLI", "ShortlarkTray"}
-    assert "AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}" in script  # upgrades in place
-    for old in ("StreamClipperGUI.exe", "StreamClipper.exe", "StreamClipperTray.exe",
-                "Stream Clipper.lnk"):
-        assert old in script.split("[InstallDelete]")[1].split("[Files]")[0]
+    # Shortlark Personal installs beside the public app: its own AppId, and it never
+    # removes the public app's files (see test_personal_build.py).
+    assert "AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}" not in script
+    assert "[InstallDelete]" not in script
 
     code = script.split("[Code]")[1]                 # WebView2 check, never blocking
     assert "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" in code and "'pv'" in code

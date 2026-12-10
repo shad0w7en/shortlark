@@ -23,7 +23,7 @@ from xml.sax.saxutils import escape, unescape
 
 from stream_clipper import paths
 
-TASK_NAME = "Shortlark Shorts"
+TASK_NAME = "Shortlark Personal Shorts"  # 1.6+ deletes "Shortlark Shorts"
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -48,7 +48,7 @@ def task_xml(command: str, arguments: str, start_time: str, working_dir: str,
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Shortlark: schedule new unlisted YouTube Shorts.</Description>
+    <Description>Shortlark Personal: schedule new unlisted YouTube Shorts.</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>

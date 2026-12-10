@@ -160,7 +160,7 @@ jobs:
       - name: Build portable ZIP
         shell: pwsh
         run: |
-          $name = "Shortlark-$env:PACKAGE_LABEL-windows-portable"
+          $name = "ShortlarkPersonal-$env:PACKAGE_LABEL-windows-portable"
           New-Item -ItemType Directory $name | Out-Null
           New-Item -ItemType Directory "$name\docs" | Out-Null
           New-Item -ItemType Directory "$name\licenses\ffmpeg" | Out-Null
@@ -195,19 +195,23 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
-          name: Shortlark ${{ github.ref_name }}
+          # Shortlark Personal: the owner's own build. A prerelease that is never
+          # "latest", so it doesn't replace the public Shortlark Free download.
+          name: Shortlark Personal ${{ env.APP_VERSION }}
           body_path: release-notes.md
+          prerelease: true
+          make_latest: false
           files: |
-            Shortlark-*-windows-portable.zip
-            Shortlark-*-windows-setup.exe
+            ShortlarkPersonal-*-windows-portable.zip
+            ShortlarkPersonal-*-windows-setup.exe
 
       - name: Keep the test build (branches only)
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v7
         with:
-          name: shortlark-test-build
+          name: shortlark-personal-test-build
           retention-days: 7
           path: |
-            Shortlark-*-windows-portable.zip
-            Shortlark-*-windows-setup.exe
+            ShortlarkPersonal-*-windows-portable.zip
+            ShortlarkPersonal-*-windows-setup.exe
             release-notes.md

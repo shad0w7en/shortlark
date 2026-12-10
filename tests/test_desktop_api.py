@@ -230,7 +230,7 @@ def test_shortlark_gets_its_own_taskbar_button_and_icon(monkeypatch):
         SetCurrentProcessExplicitAppUserModelID=seen.append))
     monkeypatch.setattr(ctypes, "windll", fake)
     gui.use_own_taskbar_button()
-    assert seen == ["Shadow7en.Shortlark"]
+    assert seen == ["Shadow7en.ShortlarkPersonal"]
 
 
 def test_help_line_cannot_be_turned_off_from_the_window():

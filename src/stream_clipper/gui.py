@@ -37,7 +37,7 @@ def make_icon(active: bool):
     return grey
 
 
-APP_USER_MODEL_ID = "Shadow7en.Shortlark"
+APP_USER_MODEL_ID = "Shadow7en.ShortlarkPersonal"
 
 
 def use_own_taskbar_button() -> None:
@@ -71,7 +71,7 @@ class TrayApp:
         self._starting: threading.Event | None = None
         self.status = "Stopped"
         self._ui: queue.Queue[Callable[[], None]] = queue.Queue()
-        self.icon = pystray.Icon("stream-clipper", make_icon(False), APP_NAME, self._menu())
+        self.icon = pystray.Icon("shortlark-personal", make_icon(False), APP_NAME, self._menu())
 
     # ---- helpers ------------------------------------------------------------
     def _cfg(self) -> Config | None:
@@ -318,7 +318,7 @@ class DashboardApp:
         tabs.add(scheduler, text="Schedule Shorts")
         header = ttk.Frame(outer)
         header.pack(fill="x")
-        ttk.Label(header, text="Shortlark", font=("Segoe UI", 20, "bold")).pack(
+        ttk.Label(header, text=APP_NAME, font=("Segoe UI", 20, "bold")).pack(
             side="left", anchor="w"
         )
         ttk.Label(header, text="Created by YT/Shadow7en").pack(side="right", anchor="e")

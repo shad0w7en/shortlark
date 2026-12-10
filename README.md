@@ -4,7 +4,12 @@
 
 Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/@Shadow7eN)
 
-*Formerly Stream Clipper. Your settings and data stay in `%APPDATA%\StreamClipper`.*
+> **Shortlark Personal (this `shortlark` branch, `v1.4.x` tags):** the owner's own build,
+> not for public download. It keeps its settings and data in `%APPDATA%\ShortlarkPersonal`,
+> installs as "Shortlark Personal" and uses its own daily task, so the public Shortlark Free
+> (`free` branch, `free-v*` tags) can't change it. Its GitHub releases are prereleases, never
+> "latest". On first start it copies settings, sign-in and queue from
+> `%APPDATA%\StreamClipper` (read only).
 
 Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
 is made and queued for upload: gameplay on top, your facecam below. A Windows dashboard
@@ -145,7 +150,7 @@ Everyone who uses Shortlark needs **their own** Google OAuth client. It's free.
    Google's verification; you'll just see an "unverified app" warning once at login (click
    *Advanced > Go to Shortlark*).
 
-The login is saved to `%APPDATA%\StreamClipper\token.json`, readable only by your Windows
+The login is saved to `%APPDATA%\ShortlarkPersonal\token.json`, readable only by your Windows
 user. Secrets never go in the project folder.
 
 ### Limits you should know (checked against Google's official docs, Dec 2026)
@@ -174,7 +179,7 @@ doubling while it repeats (up to 24 hours). API caption lookups cost about 250 u
 video, so they stop once the app's own count for the day would leave less than 1,000 units
 for scheduling. Found transcripts are saved and never fetched again. Per-Short job state,
 transcripts, generated text, attempts, next retry time and event history live in
-`%APPDATA%\StreamClipper\shorts-scheduler.sqlite3`; view them with `shortlark shorts list`,
+`%APPDATA%\ShortlarkPersonal\shorts-scheduler.sqlite3`; view them with `shortlark shorts list`,
 `shortlark schedule-shorts --history [VIDEO_ID]`, or in the window's **Upcoming schedule**,
 **Needs review** and **Logs** pages. These read the local queue and do not contact YouTube.
 
@@ -218,8 +223,8 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 
 Settings come from (highest wins): **environment variables > `.env` > `config.toml` >
 defaults**. `config.toml` is read from the current folder, otherwise from
-`%APPDATA%\StreamClipper\config.toml`. `.env` is read from the current folder and
-`%APPDATA%\StreamClipper\.env`. The Windows dashboard saves its common settings in the
+`%APPDATA%\ShortlarkPersonal\config.toml`. `.env` is read from the current folder and
+`%APPDATA%\ShortlarkPersonal\.env`. The Windows dashboard saves its common settings in the
 app-data `.env`; Google OAuth files and tokens also stay in that per-user app-data folder.
 Every key has an environment name
 `STREAMCLIPPER_<SECTION>_<KEY>`, e.g. `STREAMCLIPPER_CLIP_GAMEPLAY_RATIO=0.65`. All problems
@@ -268,10 +273,10 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `youtube.delete_clip_after_upload` | `false` | Delete the local Short only after YouTube confirms |
 | `youtube.max_attempts` | `10` | Network/server retries (60 s, 120 s, ... up to 6 h) |
 | `youtube.limit_pause_hours` | `6` | Pause after the channel upload limit |
-| `youtube.client_secret_file` / `token_file` | `""` | Google OAuth client and sign-in, used for uploads and scheduling; default `%APPDATA%\StreamClipper\...` |
+| `youtube.client_secret_file` / `token_file` | `""` | Google OAuth client and sign-in, used for uploads and scheduling; default `%APPDATA%\ShortlarkPersonal\...` |
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
-| `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB, plus `failures.log` for Shorts needing review). Keys, tokens and passwords are removed from logs. |
+| `general.log_level` | `INFO` | Logs: `%APPDATA%\ShortlarkPersonal\logs` (5 files of 1 MB, plus `failures.log` for Shorts needing review). Keys, tokens and passwords are removed from logs. |
 
 ### Retitle and schedule Shorts
 
@@ -291,7 +296,7 @@ a `Retry-After` says so). After `youtube.shorts_max_attempts` (3) attempts it go
 manual review**. Rate limits, quota limits and captions that are not ready yet do not count as
 attempts: the video just waits. If captions are still missing `shorts_caption_wait_hours` (48)
 after upload, or YouTube refuses an update permanently, it goes to manual review straight away.
-Each Short in review is written to `%APPDATA%\StreamClipper\logs\failures.log` with its title,
+Each Short in review is written to `%APPDATA%\ShortlarkPersonal\logs\failures.log` with its title,
 link and every error, and Windows shows a notification.
 
 **Manual retry.** `shortlark shorts retry VIDEO_ID` (or `--all`) retries any waiting or
@@ -350,7 +355,7 @@ Settings are under `[youtube]` in `config.toml` or the user's app-data `.env`:
 | `youtube.shorts_caption_wait_hours` | `48` | Send a Short to manual review if captions are still missing this long after upload |
 | `youtube.ai_provider` | `gemini` | `gemini`, `claude` or `gpt` |
 | `youtube.ai_model` | `gemini-3.5-flash-lite` | Provider model ID |
-| `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\StreamClipper\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
+| `youtube.ai_api_key` | `""` | Secret; set in `%APPDATA%\ShortlarkPersonal\.env` as `STREAMCLIPPER_YOUTUBE_AI_API_KEY` |
 | `youtube.ai_min_interval_seconds` | `4.0` | Minimum time between AI requests; 429 responses are retried using `Retry-After` |
 
 Google's current Gemini pricing page lists **`gemini-3.5-flash-lite`** as free on the standard
@@ -370,9 +375,9 @@ uses the upload sign-in. YouTube's developer policies allow one Google project p
 don't swap projects to get more quota; ask Google for more instead (see Limits above).
 
 For a CLI first run, open the per-user `.env` with
-`notepad "$env:APPDATA\StreamClipper\.env"` and add
+`notepad "$env:APPDATA\ShortlarkPersonal\.env"` and add
 `STREAMCLIPPER_YOUTUBE_AI_API_KEY=your-key-here` (replace the placeholder with your key).
-Then set `youtube.shorts_cutoff_date` in `%APPDATA%\StreamClipper\config.toml`. Run
+Then set `youtube.shorts_cutoff_date` in `%APPDATA%\ShortlarkPersonal\config.toml`. Run
 `shortlark schedule-shorts` to preview. Inspect the proposed metadata and times before
 running `shortlark schedule-shorts --apply`. The preview calls the configured AI provider
 and sends it the transcripts, but it does not change YouTube.
@@ -406,7 +411,7 @@ PC was off or asleep at that time, it runs as soon as it can; it never starts a 
 while one is running. Nothing on YouTube changes automatically until you turn this on. Opening
 the Shortlark window updates an older task (one that opened a console window, or points at a
 folder the app has moved from) and keeps its time. Sign in to Windows; the task writes to the app's rotating log
-at `%APPDATA%\StreamClipper\logs\stream-clipper.log` and notifies you of failures, an expired
+at `%APPDATA%\ShortlarkPersonal\logs\stream-clipper.log` and notifies you of failures, an expired
 YouTube sign-in and Shorts that need review.
 
 ### How the layout is chosen
@@ -451,7 +456,7 @@ the canvas.
 | Message / symptom | Fix |
 |---|---|
 | *OBS is not reachable at localhost:4455* | Start OBS; tick *Enable WebSocket server*; check the port. |
-| *OBS rejected the WebSocket password* | `shortlark setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\StreamClipper\.env`. |
+| *OBS rejected the WebSocket password* | `shortlark setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\ShortlarkPersonal\.env`. |
 | Facecam WARN in doctor | The live scene doesn't show a source with that exact name. Run `shortlark sources` and copy the name. |
 | Every clip is a centre crop | The cam was hidden or OBS was unreachable when you pressed the hotkey. Set `clip.fallback_facecam` to your usual cam box. |
 | *Replay buffer NOT running* | Click *Start Replay Buffer*, or enable auto-start in OBS's Output settings. |
@@ -465,17 +470,17 @@ the canvas.
 | Clips sit at *Waiting to upload* | Clips upload only while the Clipper is on (window or tray app). Press **Start**, or **Upload now** to upload them without watching OBS. |
 | *Another Shortlark app is uploading* (log) | Only one app on the PC uploads at a time, so the tray app and the window never upload a clip twice. The other one takes over when the first closes. |
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
-| Captions stopped downloading for every Short | YouTube changed something. **Settings > Caption downloader > Check for update** downloads the newest yt-dlp from PyPI (hash-checked) into `%APPDATA%\StreamClipper\yt-dlp`, used from the next run. **Use built-in version** undoes it; a download that will not load is dropped automatically. |
+| Captions stopped downloading for every Short | YouTube changed something. **Settings > Caption downloader > Check for update** downloads the newest yt-dlp from PyPI (hash-checked) into `%APPDATA%\ShortlarkPersonal\yt-dlp`, used from the next run. **Use built-in version** undoes it; a download that will not load is dropped automatically. |
 | The window looks plain and old | WebView2 is missing; install Microsoft's Evergreen Bootstrapper from <https://developer.microsoft.com/microsoft-edge/webview2/consumer/>. |
 | Someone is helping you | **Logs > Copy for help** copies recent log lines. Keys and passwords are never in the logs. |
-| Logs | `%APPDATA%\StreamClipper\logs\stream-clipper.log` (also the **Logs** page) |
+| Logs | `%APPDATA%\ShortlarkPersonal\logs\stream-clipper.log` (also the **Logs** page) |
 
 ---
 
 ## Sharing with someone else
 
 Give them the release zip (or this repo), **not** your files from
-`%APPDATA%\StreamClipper`. Each person must:
+`%APPDATA%\ShortlarkPersonal`. Each person must:
 
 1. create **their own** Google Cloud project and **Desktop app** OAuth client (YouTube
    setup above). Never share your `client_secret.json` or `token.json`: anyone with them can

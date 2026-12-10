@@ -1,21 +1,21 @@
-#define AppName "Shortlark"
+#define AppName "Shortlark Personal"
 #ifndef AppVersion
-  #define AppVersion "1.4.1"
+  #define AppVersion "1.4.2"
 #endif
 
 [Setup]
-AppId={{32B6C7CF-7A29-4F96-A24F-62CE16310715}
+AppId={{1F85C16B-86AB-4A60-8973-639F2BA5A61D}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Shadow7en
-DefaultDirName={localappdata}\Programs\Shortlark
+DefaultDirName={localappdata}\Programs\Shortlark Personal
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 MinVersion=10.0
 OutputDir=..
-OutputBaseFilename=Shortlark-{#AppVersion}-windows-setup
+OutputBaseFilename=ShortlarkPersonal-{#AppVersion}-windows-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -26,14 +26,8 @@ SetupIconFile=..\src\stream_clipper\data\shortlark.ico
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
-[InstallDelete]
-; The app was called Stream Clipper before 1.2. Same AppId, so this upgrades in place;
-; remove the old program files and shortcuts. Settings in %APPDATA%\StreamClipper are kept.
-Type: files; Name: "{app}\StreamClipperGUI.exe"
-Type: files; Name: "{app}\StreamClipper.exe"
-Type: files; Name: "{app}\StreamClipperTray.exe"
-Type: files; Name: "{autoprograms}\Stream Clipper.lnk"
-Type: files; Name: "{autodesktop}\Stream Clipper.lnk"
+; Shortlark Personal (own AppId, folder and shortcuts) installs beside the public
+; Shortlark and never removes or changes its files, tasks or settings.
 
 [Files]
 Source: "..\dist\Shortlark.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -52,7 +46,7 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Shortlark.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Shortlark.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Shortlark.exe"; Description: "Launch Shortlark"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\Shortlark.exe"; Description: "Launch Shortlark Personal"; Flags: postinstall nowait skipifsilent
 
 [Code]
 // The Shortlark window uses Microsoft Edge WebView2. It comes with Windows 11 and most

@@ -155,7 +155,7 @@ def test_daily_task_catches_up_and_never_overlaps():
 def test_enable_creates_task_from_xml_and_disable_removes_it():
     fake = FakeSchtasks()
     automation.enable("08:30", runner=fake)
-    assert fake.calls[0][:3] == ["/Create", "/TN", "Shortlark Shorts"]
+    assert fake.calls[0][:3] == ["/Create", "/TN", "Shortlark Personal Shorts"]
     assert "T08:30:00" in fake.xml and "stream_clipper.background" in fake.xml
 
     automation.disable(runner=fake)  # not created in the fake: nothing to delete

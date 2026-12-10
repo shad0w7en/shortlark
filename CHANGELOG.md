@@ -7,6 +7,21 @@ versions follow SemVer.
 
 ## [1.4.2] - 2026-12-10
 
+**Shortlark Personal.** The owner's own build, not for public download. It installs beside
+the public Shortlark and keeps everything apart, so a newer public version can't change it.
+
+### Changed
+- Its own folder for settings, sign-in and the upload list: `%APPDATA%\ShortlarkPersonal`.
+  The first time it starts, it copies your settings, YouTube sign-in, upload list and
+  scheduler history from `%APPDATA%\StreamClipper`. That old folder is only read, never
+  changed.
+- Its own daily task, "Shortlark Personal Shorts". Turn automatic scheduling on again in
+  the app after installing.
+- Its own install: "Shortlark Personal" in the Start menu, installed to
+  `%LOCALAPPDATA%\Programs\Shortlark Personal`, with its own uninstaller. It doesn't
+  replace or remove the public Shortlark.
+- Released on GitHub as a prerelease that is never marked "latest".
+
 ### Fixed
 - Shortlark opens again after Shortlark 1.6 was used on the same PC. 1.6 keeps its data
   in the same app folder and adds new details to the upload list; 1.4.1 stopped with

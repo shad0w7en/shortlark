@@ -73,7 +73,7 @@ minutes. You can close it and come back with **Settings > Run setup again**.
 
 6. Press **Finish**.
 
-Your keys, password and sign-in are saved only in `%APPDATA%\StreamClipper` on this PC,
+Your keys, password and sign-in are saved only in `%APPDATA%\ShortlarkPersonal` on this PC,
 outside the app folder. They are never shown again in the app (you see "Saved"). Never send
 these files to anyone.
 
@@ -204,7 +204,7 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
   on Windows 10, included in Windows 11). Install the free "Evergreen Bootstrapper" from
   Microsoft's [WebView2 page](https://developer.microsoft.com/microsoft-edge/webview2/consumer/),
   then open Shortlark again. Everything still works in the older window meanwhile.
-- **Logs folder:** `%APPDATA%\StreamClipper\logs`.
+- **Logs folder:** `%APPDATA%\ShortlarkPersonal\logs`.
 
 Advanced users can still use the CLI documented in the project README; all CLI commands and
 existing configuration files continue to work.
