@@ -111,12 +111,15 @@ def _repoint(file: Path, old: Path, new: Path) -> None:
         text = file.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return
-    changed = text
-    for before, after in ((str(old).replace("\\", "\\\\"), str(new).replace("\\", "\\\\")),
-                          (str(old), str(new)), (old.as_posix(), new.as_posix())):
-        # Windows paths ignore case: C:\\Users\\...\\streamclipper is the same folder.
-        changed = re.sub(re.escape(before), after.replace("\\", "\\\\"), changed,
-                         flags=re.IGNORECASE)
+    # One pass, whole folder names only: the new folder's name may start with the old
+    # one's (Shortlark -> Shortlark-AI), so a second pass must never see a replaced path.
+    # Windows paths ignore case: C:\\Users\\...\\streamclipper is the same folder.
+    forms = {str(old).replace("\\", "\\\\"): str(new).replace("\\", "\\\\"),
+             str(old): str(new), old.as_posix(): new.as_posix()}
+    lowered = {before.lower(): after for before, after in forms.items()}
+    pattern = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+    changed = re.sub(f"(?:{pattern})(?![\\w-])", lambda m: lowered[m.group(0).lower()], text,
+                     flags=re.IGNORECASE)
     if changed != text:
         file.write_text(changed, encoding="utf-8")
 
