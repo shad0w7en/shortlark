@@ -21,6 +21,8 @@ so an upload in progress in another app is never reset and uploaded twice.
 from __future__ import annotations
 
 import json
+import random
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -110,6 +112,8 @@ class UploadWorker:
         self.clock = clock
         self.lock_path = lock_path or paths.uploader_lock()
         self._client: Any = None
+        self.sleep: Callable[[float], None] = time.sleep  # fake in tests
+        self.jitter: Callable[[], float] = random.random  # 0..1; fake in tests
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -161,10 +165,33 @@ class UploadWorker:
                 progress=lambda done: self._show_progress(job.id, done),
                 publish_at=job.publish_at)
         except Exception as exc:
+            self._clear_progress()
             return self._handle_error(job, classify(exc))
-        finally:
-            self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
+        self._clear_progress()
         return self._handle_success(job, res)
+
+    def _clear_progress(self) -> None:
+        try:
+            self.queue.set_state(KEY_UPLOAD_PROGRESS, None)
+        except sqlite3.Error as exc:  # only a progress bar; never lose the upload for it
+            log.warning("Could not clear the upload progress: %s", exc)
+
+    def _record_done(self, job: Job, res: UploadResult) -> None:
+        """YouTube has the video now. If this isn't saved, the next start would upload it
+        again, so a busy database is retried before giving up."""
+        for wait in (1.0, 5.0, 0.0):
+            try:
+                self.queue.mark_done(job.id, res.video_id, res.privacy)
+                return
+            except sqlite3.Error as exc:
+                if not wait:
+                    log.error("step=upload video_id=%s job=%d Uploaded, but Shortlark could "
+                              "not save that: %s. If this clip uploads again, delete the "
+                              "copy on YouTube.", res.video_id, job.id, exc)
+                    raise
+                log.warning("step=upload job=%d Could not save the upload yet (%s); "
+                            "retrying in %.0f s", job.id, exc, wait)
+                self.sleep(wait)
 
     def _show_progress(self, job_id: int, done: float) -> None:
         percent = max(0, min(100, int(done * 100)))
@@ -183,7 +210,7 @@ class UploadWorker:
                          name="upload-report", daemon=True).start()
 
     def _handle_success(self, job: Job, res: UploadResult) -> str:
-        self.queue.mark_done(job.id, res.video_id, res.privacy)
+        self._record_done(job, res)
         self._report_upload()
         url = f"https://youtu.be/{res.video_id}"
         log.info("Uploaded #%d '%s' -> %s (%s)", job.id, job.title, url, res.privacy)
@@ -226,7 +253,8 @@ class UploadWorker:
             self.notifier.notify("YouTube login needed", str(err))
             return "retry"
         if err.kind == TRANSIENT and job.attempts + 1 < self.cfg.max_attempts:
-            delay = backoff_seconds(job.attempts + 1)
+            delay = max(backoff_seconds(job.attempts + 1) * (1 + 0.2 * self.jitter()),
+                        err.retry_after or 0.0)
             self.queue.mark_retry(job.id, now + delay, str(err), TRANSIENT)
             self._client = None
             log.warning("Upload #%d failed (%s); retry %d/%d in %.0f s", job.id, err,

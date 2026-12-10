@@ -67,8 +67,9 @@ TESTING_MODE_HELP = (
 
 
 class YouTubeError(Exception):
-    def __init__(self, kind: str, reason: str, message: str):
-        self.kind, self.reason = kind, reason
+    def __init__(self, kind: str, reason: str, message: str,
+                 retry_after: float | None = None):
+        self.kind, self.reason, self.retry_after = kind, reason, retry_after
         super().__init__(message)
 
 
@@ -488,6 +489,16 @@ def _http_reason(exc: Any) -> tuple[int, str, str]:
     return status, reason, message
 
 
+def _retry_after(exc: Any) -> float | None:
+    """Seconds from a Retry-After header (the date form is ignored)."""
+    resp = getattr(exc, "resp", None)
+    try:
+        value = resp.get("retry-after") if resp is not None else None
+        return max(0.0, float(value)) if value else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def classify(exc: BaseException) -> YouTubeError:
     if isinstance(exc, YouTubeError):
         return exc
@@ -513,7 +524,7 @@ def classify(exc: BaseException) -> YouTubeError:
             return YouTubeError(AUTH, reason or str(status),
                                 f"{msg}. Run:  shortlark youtube-login")
         if status in (429, 500, 502, 503, 504) or reason in TRANSIENT_REASONS:
-            return YouTubeError(TRANSIENT, reason or str(status), msg)
+            return YouTubeError(TRANSIENT, reason or str(status), msg, _retry_after(exc))
         return YouTubeError(PERMANENT, reason or str(status), msg)
     if name == "RefreshError":
         if "invalid_grant" in str(exc):

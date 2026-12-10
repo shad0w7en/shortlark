@@ -57,6 +57,7 @@ def setup(tmp_path: Path, script: list, **cfg_kw):
     token = tmp_path / "token.json"
     token.write_text("{}")
     w = UploadWorker(q, lambda: fake, YouTubeConfig(**cfg_kw), Notifier(False), token, clock)
+    w.jitter, w.sleep = (lambda: 0.0), (lambda _s: None)  # no randomness, no real waits
     return w, q, jid, fake, clock, clip, token
 
 
@@ -306,3 +307,54 @@ def test_a_scheduled_short_is_uploaded_private_with_its_publish_time(tmp_path):
     [call] = fake.calls
     assert call["title"] == "Approved title" and call["privacy"] == "private"
     assert call["publish_at"] == "2026-12-24T13:00:00Z"
+
+
+def test_upload_is_recorded_even_if_the_database_is_briefly_busy(tmp_path):
+    """YouTube has the video: a busy database must not leave the clip 'uploading', or
+    the next start puts it back to pending and uploads it a second time."""
+    import sqlite3
+
+    w, q, jid, fake, _c, _clip, _t = setup(tmp_path, [UploadResult("vid1", "private")])
+    w.sleep = lambda _s: None
+    real, fails = q.mark_done, [sqlite3.OperationalError("database is locked")] * 2
+
+    def flaky(*a, **kw):
+        if fails:
+            raise fails.pop()
+        return real(*a, **kw)
+
+    q.mark_done = flaky
+    assert w.process_one() == "done"
+    assert q.get(jid).status == DONE and q.get(jid).video_id == "vid1"
+    assert len(fake.calls) == 1
+
+
+def test_clearing_progress_cannot_lose_a_finished_upload(tmp_path):
+    import sqlite3
+
+    w, q, jid, _f, _c, _clip, _t = setup(tmp_path, [UploadResult("vid1", "private")])
+    real = q.set_state
+
+    def flaky(key, value):
+        if key == "upload.progress" and value is None:
+            raise sqlite3.OperationalError("database is locked")
+        return real(key, value)
+
+    q.set_state = flaky
+    assert w.process_one() == "done"
+    assert q.get(jid).video_id == "vid1"
+
+
+def test_backoff_has_jitter_and_honours_retry_after(tmp_path):
+    w, q, jid, _f, clock, _clip, _t = setup(tmp_path, [http_error(503, "backendError")])
+    w.jitter = lambda: 1.0  # the most jitter: +20 %
+    assert w.process_one() == "retry"
+    assert q.get(jid).next_attempt_at == clock.t + 72
+
+    err = HttpError(httplib2.Response({"status": 429, "retry-after": "900"}),
+                    json.dumps({"error": {"errors": [{"reason": "rateLimitExceeded"}]}})
+                    .encode())
+    w2, q2, jid2, _f2, clock2, _c2, _t2 = setup(tmp_path, [err])
+    w2.jitter = lambda: 0.0
+    assert w2.process_one() == "retry"
+    assert q2.get(jid2).next_attempt_at == clock2.t + 900
