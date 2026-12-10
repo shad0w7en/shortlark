@@ -500,6 +500,8 @@ class DashboardApp:
                    command=self.youtube_login).pack(side="left", padx=8)
         ttk.Button(actions, text="View job history",
                    command=self.show_shorts_history).pack(side="left", padx=8)
+        ttk.Button(actions, text="Shorts at a glance",
+                   command=self.show_shorts_overview).pack(side="left", padx=8)
         self.preview_schedule_button = ttk.Button(
             actions, text="Preview", command=lambda: self.run_shorts_scheduler(apply=False)
         )
@@ -513,6 +515,25 @@ class DashboardApp:
             parent, wrap="word", height=16, font=("Consolas", 10), state="disabled",
         )
         self.scheduler_output.pack(fill="both", expand=True)
+        self._set_scheduler_output(app_actions.shorts_overview_text(None, refresh=False))
+
+    def _set_scheduler_output(self, text: str) -> None:
+        self.scheduler_output.configure(state="normal")
+        self.scheduler_output.delete("1.0", "end")
+        self.scheduler_output.insert("end", text + "\n")
+        self.scheduler_output.configure(state="disabled")
+
+    def show_shorts_overview(self) -> None:
+        """Read the channel from YouTube and show what is scheduled, unlisted and public."""
+        cfg = self.save_settings(show_message=False)
+        self.scheduler_status.set("Checking YouTube…")
+
+        def work() -> None:
+            text = app_actions.shorts_overview_text(cfg, refresh=True)
+            self._ui.put(lambda: (self._set_scheduler_output(text),
+                                  self.scheduler_status.set("Shorts at a glance")))
+
+        self._background(work)
 
     def _load_settings(self) -> None:
         try:

@@ -16,7 +16,7 @@ import time
 import webbrowser
 from collections.abc import Callable
 from dataclasses import asdict, fields
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -145,6 +145,7 @@ class DesktopApi:
         self._starting: threading.Event | None = None
         self._watch_status = "Not watching"
         self._window: Any = None         # set by attach(); private so the page can't reach it
+        self._overview_auto_at = float("-inf")
 
     def attach(self, window: Any) -> None:
         self._window = window
@@ -410,8 +411,109 @@ class DesktopApi:
             text += f" until {_when(float(expires))}"
         return {"ok": True, "text": text, "channel": meta.get("channel_title", "")}
 
+    # ---- Shorts at a glance (YouTube's own view, cached)
+    def overview(self) -> dict[str, Any]:
+        """The cached YouTube overview plus this PC's queues. Never calls YouTube."""
+        from stream_clipper import channel_overview
+        from stream_clipper.queue_db import UploadQueue
+
+        now = self._clock()
+        cached = channel_overview.load_cache()
+        task = self.task("overview")
+        error = "" if task.get("ok") is not False else task.get("output", "")
+        uploads = UploadQueue(paths.queue_db())
+        try:
+            counts = uploads.counts()
+            start_of_day = datetime.fromtimestamp(now).replace(
+                hour=0, minute=0, second=0, microsecond=0).timestamp()
+            uploaded_today = uploads.done_since(start_of_day)
+        finally:
+            uploads.close()
+        with self._queue() as store:
+            jobs = store.counts()
+        local = {"waiting_upload": counts["pending"], "uploading": counts["uploading"],
+                 "failed": counts["failed"], "review": counts["review"],
+                 "discarded": counts["discarded"], "uploaded_today": uploaded_today,
+                 "jobs": {key: jobs.get(key, 0) for key in
+                          ("queued", "ready", "retry", "waiting", "manual_review", "skipped")}}
+        result: dict[str, Any] = {
+            "has_data": cached is not None, "refreshing": bool(task.get("running")),
+            "stale": not channel_overview.is_fresh(cached, now), "error": error,
+            "local": local,
+        }
+        if cached is None:
+            return result
+        last = cached["last_publish_at"]
+        result.update({
+            "checked": _when(float(cached["fetched_at"])),
+            "counts": cached["counts"],
+            "cutoff": _day(cached["cutoff"]),
+            "next": _when(cached["next_publish_at"]),
+            "through": _day(_local_date(last)) if last else "",
+            "days": [{"label": _day(d["date"], short=True), "count": d["count"]}
+                     for d in cached["days"]],
+            "unlisted_new": [{"video_id": i["video_id"], "title": i["title"],
+                              "uploaded": _when(i["uploaded_at"])}
+                             for i in cached["unlisted_new"][:50]],
+        })
+        return result
+
+    def refresh_overview(self, auto: bool = False) -> dict[str, Any]:
+        """Read the channel from YouTube in the background. `auto` refreshes skip when the
+        saved result is recent or today's quota is nearly used."""
+        from stream_clipper import channel_overview
+        from stream_clipper.youtube import quota_usage_today
+
+        now = self._clock()
+        try:
+            cfg = self._cfg()
+        except ConfigError as exc:
+            return {"started": False, "message": str(exc)}
+        if auto:
+            if channel_overview.is_fresh(channel_overview.load_cache(), now) or \
+                    now - self._overview_auto_at < channel_overview.REFRESH_EVERY:
+                return {"started": False, "message": "Already up to date."}
+            usage = quota_usage_today(cfg.token_path(), now)
+            if usage is None:
+                return {"started": False, "message": "Sign in to YouTube first."}
+            if usage.units_used >= channel_overview.LOW_QUOTA_UNITS:
+                return {"started": False, "message": "Today's YouTube quota is nearly used, "
+                        "so the automatic check is skipped. You can still refresh by hand."}
+            self._overview_auto_at = now     # one automatic try per 30 minutes, even on errors
+        cutoff = date.fromisoformat(cfg.youtube.shorts_cutoff_date)
+        make_client = self._youtube_client
+
+        def work() -> str:
+            from stream_clipper.youtube import classify
+
+            try:
+                client = make_client(cfg)
+                with self._queue() as store:
+                    overview = channel_overview.refresh(client, cutoff, store, now=self._clock())
+            except Exception as exc:
+                log.warning("Could not refresh the Shorts overview: %s", exc)
+                error = classify(exc)
+                reason = ("Today's YouTube quota is used up. It resets at midnight Pacific Time"
+                          if error.reason in ("quotaExceeded", "dailyLimitExceeded")
+                          else str(error).rstrip("."))
+                raise RuntimeError(f"Could not check YouTube: {reason}. "
+                                   "Showing what was saved last time.") from None
+            return f"{plural(overview['counts']['shorts'], 'Short')} checked."
+
+        return self._background("overview", work)
+
+    @staticmethod
+    def _youtube_client(cfg: Config) -> Any:
+        from stream_clipper.youtube import YouTubeClient, load_credentials
+
+        return YouTubeClient(load_credentials(cfg.token_path()))
+
     # ---- Shorts lists
     def upcoming(self) -> dict[str, Any]:
+        """Scheduled Shorts by day. YouTube's own list (cached) is the truth; the
+        scheduler's list adds anything scheduled since the last check."""
+        from stream_clipper import channel_overview
+
         now = self._clock()
         with self._queue() as store:
             scheduled = store.jobs(limit=10_000, status="scheduled")
@@ -419,18 +521,38 @@ class DesktopApi:
             waiting = [j for s in ("queued", "retry", "waiting")
                        for j in store.jobs(limit=10_000, status=s)]
 
-        def item(job: dict[str, Any]) -> dict[str, Any]:
-            return {"video_id": job["video_id"],
-                    "title": job["title"] or job["video_title"] or job["video_id"],
-                    "publish_at": job["publish_at"] or "", "when": _when(job["publish_at"]),
-                    "status": job["status"]}
+        def item(video_id: str, title: str, publish_at: str, status: str) -> dict[str, Any]:
+            return {"video_id": video_id, "title": title or video_id,
+                    "publish_at": publish_at or "", "when": _when(publish_at),
+                    "time": _when(publish_at).split(", ")[-1] if publish_at else "",
+                    "status": status}
 
-        future = [j for j in scheduled if j["publish_at"] and datetime.fromisoformat(
-            j["publish_at"].replace("Z", "+00:00")).timestamp() > now]
-        future.sort(key=lambda j: j["publish_at"])
-        return {"scheduled": [item(j) for j in future],
-                "ready": [item(j) for j in ready],
-                "waiting": len(waiting)}
+        by_id: dict[str, dict[str, Any]] = {}
+        for job in scheduled:
+            by_id[job["video_id"]] = item(job["video_id"], job["title"] or job["video_title"],
+                                          job["publish_at"], "scheduled")
+        cached = channel_overview.load_cache()
+        if cached:
+            for entry in cached["scheduled"]:
+                by_id[entry["video_id"]] = item(entry["video_id"], entry["title"],
+                                                entry["publish_at"], "scheduled")
+        future = [i for i in by_id.values() if i["publish_at"] and datetime.fromisoformat(
+            i["publish_at"].replace("Z", "+00:00")).timestamp() > now]
+        future.sort(key=lambda i: datetime.fromisoformat(i["publish_at"].replace("Z", "+00:00")))
+        days: list[dict[str, Any]] = []
+        for entry in future:
+            label = _day(_local_date(entry["publish_at"]))
+            if not days or days[-1]["label"] != label:
+                days.append({"label": label, "items": []})
+            days[-1]["items"].append(entry)
+        unlisted = [{"video_id": i["video_id"], "title": i["title"],
+                     "uploaded": _when(i["uploaded_at"])}
+                    for i in (cached["unlisted_new"] if cached else [])]
+        return {"scheduled": future, "days": days, "unlisted": unlisted,
+                "ready": [item(j["video_id"], j["title"] or j["video_title"], j["publish_at"],
+                               j["status"]) for j in ready],
+                "waiting": len(waiting),
+                "checked": _when(float(cached["fetched_at"])) if cached else ""}
 
     def review(self) -> dict[str, Any]:
         with self._queue() as store:
@@ -848,6 +970,17 @@ def _clip_step(job: Any, scheduled: dict[str, Any] | None, percent: int | None,
     if privacy != "unlisted":
         return f"Uploaded ({privacy})", "good"
     return "Uploaded (unlisted) · title and time come with the next scheduling run", "info"
+
+
+def _local_date(value: str) -> str:
+    """The PC's local calendar date of an ISO time."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().date().isoformat()
+
+
+def _day(value: str, short: bool = False) -> str:
+    """'Thu 10 Dec' (short) or 'Thursday 10 December'."""
+    moment = date.fromisoformat(value)
+    return f"{moment:%a} {moment.day}" if short else f"{moment:%A} {moment.day} {moment:%B}"
 
 
 def plural(count: int, word: str) -> str:

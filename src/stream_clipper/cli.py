@@ -314,6 +314,10 @@ def build_parser() -> argparse.ArgumentParser:
     shr.add_argument("--all", action="store_true", help="every waiting or failed Short")
     shs.add_parser("skip", help="leave one Short alone").add_argument("video_id")
     shs.add_parser("remove", help="forget one Short and its history").add_argument("video_id")
+    sho = shs.add_parser("overview", help="how many Shorts are scheduled, unlisted and public "
+                                          "on YouTube")
+    sho.add_argument("--cached", action="store_true",
+                     help="show the last saved result without contacting YouTube")
     sha = shs.add_parser("automation", help="daily automatic scheduling")
     sha.add_argument("state", choices=["on", "off", "status"])
     sha.add_argument("--time", default="09:00", help="daily start time, HH:MM (default 09:00)")

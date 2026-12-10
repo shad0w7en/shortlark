@@ -18,7 +18,7 @@ function h(tag, attrs = {}, ...children) {
     else if (key === "class") el.className = value;
     else el.setAttribute(key, value === true ? "" : value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child == null || child === false) continue;
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
@@ -166,14 +166,79 @@ function todayCard(t) {
     h("div", { class: "grid" },
       stat("Uploads left today", t.uploads_left === null ? "Sign in to see" : `${t.uploads_left} of ${t.uploads_limit}`,
         `Counted by Shortlark on this PC. Resets ${t.resets}.`),
-      stat("Clips waiting to upload", plural(t.waiting_upload, "clip")),
-      stat("Unlisted, not scheduled yet", plural(t.unlisted, "Short"),
-        t.review ? `${plural(t.review, "Short")} need${t.review === 1 ? "s" : ""} review` : "", t.review ? "#review" : null),
-      stat("Scheduled", plural(t.scheduled, "Short"), "", "#upcoming")));
+      stat("Clips waiting to upload", plural(t.waiting_upload, "clip"))));
+}
+
+// Your Shorts at a glance: YouTube's own view (saved, refreshed every 30 minutes at most)
+// plus what is still on this PC.
+function barOf(count, max) {            // set through the DOM: the page's CSP blocks style=""
+  const bar = h("div", { class: `bar ${count ? "" : "zero"}` });
+  bar.style.height = `${Math.round(100 * count / max)}%`;
+  return bar;
+}
+
+function glanceCard(o) {
+  const card = h("section", { class: "card glance", "aria-label": "Your Shorts at a glance" });
+  const big = (value, label, href, note) => h(href ? "a" : "div", href ? { class: "tile big", href } : { class: "tile big" },
+    h("div", { class: "number" }, String(value)), h("div", { class: "label" }, label),
+    note ? h("div", { class: "muted small" }, note) : null);
+  const refresh = async (auto) => {
+    const started = await api.refresh_overview(auto);
+    if (!started.started) { if (!auto) toast(started.message); return; }
+    fill(await api.overview());
+    await follow("overview", () => {});
+    if (card.isConnected) fill(await api.overview());
+  };
+  const fill = (o) => {
+    const l = o.local, j = l.jobs;
+    const status = o.refreshing ? [h("span", { class: "spinner" }), " Checking YouTube…"]
+      : o.has_data ? `Checked on YouTube ${o.checked}` : "Not checked on YouTube yet";
+    const localBits = [
+      l.waiting_upload && `${plural(l.waiting_upload, "clip")} waiting to upload`,
+      l.uploading && `${l.uploading} uploading`,
+      l.failed && `${l.failed} failed`,
+      l.review && `${l.review} waiting for your OK (from Shortlark 1.6)`,
+      l.discarded && `${l.discarded} discarded`,
+      `${plural(l.uploaded_today, "clip")} uploaded today`,
+    ].filter(Boolean);
+    const jobBits = [
+      j.ready && `${j.ready} with a title, waiting for a time`,
+      (j.queued + j.retry + j.waiting) && `${j.queued + j.retry + j.waiting} waiting for captions or a title`,
+      j.manual_review && `${j.manual_review} need${j.manual_review === 1 ? "s" : ""} review`,
+    ].filter(Boolean);
+    const c = o.counts;
+    const maxDay = o.days ? Math.max(1, ...o.days.map((d) => d.count)) : 1;
+    card.replaceChildren(...[
+      h("div", { class: "row between" }, h("h2", {}, "Your Shorts at a glance"),
+        h("span", { class: "row" }, h("span", { class: "muted small" }, status),
+          h("button", { disabled: o.refreshing, onclick: () => refresh(false) }, "Refresh from YouTube"))),
+      o.error ? h("p", { class: "bad small" }, o.error) : null,
+      o.has_data ? [
+        h("div", { class: "grid" },
+          big(c.scheduled, "Scheduled to go public", "#upcoming",
+            c.scheduled ? `Next ${o.next}. Through ${o.through}.` : "Nothing scheduled on YouTube."),
+          big(c.unlisted_new, "Unlisted, not scheduled yet", "#upcoming",
+            `Uploaded after ${o.cutoff}. The scheduler picks these up.`),
+          big(c.public, "Public", null, ""),
+          big(c.unlisted_old + c.private, "Left alone",
+            null, `${c.unlisted_old} unlisted from before ${o.cutoff}, ${c.private} private`)),
+        c.scheduled ? h("div", { class: "days", "aria-label": "Shorts going public in the next 14 days" },
+          o.days.map((d) => h("div", { class: "day", title: `${d.label}: ${plural(d.count, "Short")}` },
+            h("div", { class: "bar-wrap" }, barOf(d.count, maxDay)),
+            h("div", { class: "small strong" }, String(d.count)),
+            h("div", { class: "muted small" }, d.label)))) : null,
+      ] : h("p", { class: "muted" }, "Press Refresh from YouTube to see how many Shorts are scheduled, unlisted and public."),
+      h("p", { class: "muted small" }, "On this PC: ", localBits.join(", "), "."),
+      jobBits.length ? h("p", { class: "muted small" }, "Scheduler: ", jobBits.join(", "), ".") : null,
+    ].flat(Infinity).filter((part) => part != null && part !== false));
+  };
+  fill(o);
+  if (o.stale && !o.refreshing) refresh(true);    // Python decides if it is really due
+  return card;
 }
 
 async function dashboard() {
-  const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
+  const [d, c, o] = await Promise.all([api.dashboard(), api.clips(), api.overview()]);
   const outputBox = h("pre", { class: "output", hidden: !schedulerOutput }, schedulerOutput);
   const runStatus = h("span", { class: "muted small" });
 
@@ -190,6 +255,7 @@ async function dashboard() {
       runStatus.replaceChildren(s.running ? h("span", { class: "spinner" }) : "", s.running ? " Running" : "");
     });
     schedulerOutput = end.output || "Finished.";
+    if (apply) await api.refresh_overview(false);   // show the new schedule from YouTube
     outputBox.textContent = schedulerOutput;
     if (current === "dashboard") render();
   }
@@ -229,6 +295,7 @@ async function dashboard() {
         h("div", { class: "value" }, h("span", { class: `dot ${d.youtube.ok ? "on" : "off"}` }), d.youtube.text)),
       h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Needs review"),
         h("div", { class: `value ${d.review ? "bad" : ""}` }, d.review ? `${plural(d.review, "Short")} — see why` : "Nothing"))),
+    glanceCard(o),
     todayCard(d.today),
     clipsCard(c),
     outputBox,
@@ -257,8 +324,21 @@ async function upcoming() {
     h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio"));
   return [
     pageHeader("Upcoming schedule", "When each Short goes public. You can still change any title in YouTube Studio."),
-    h("section", { class: "card" }, h("h2", {}, `Scheduled (${d.scheduled.length})`),
-      d.scheduled.length ? h("div", { class: "list" }, d.scheduled.map(row)) : h("p", { class: "empty" }, "Nothing scheduled yet.")),
+    h("section", { class: "card" },
+      h("div", { class: "row between" }, h("h2", {}, `Scheduled (${d.scheduled.length})`),
+        h("span", { class: "muted small" }, d.checked ? `Checked on YouTube ${d.checked}` : "Not checked on YouTube yet. Refresh on the Dashboard.")),
+      d.days.length ? d.days.map((day) => [
+        h("h3", { class: "day-head" }, `${day.label} · ${plural(day.items.length, "Short")}`),
+        h("div", { class: "list" }, day.items.map((u) => h("div", {},
+          h("span", { class: "when" }, u.time),
+          h("span", { class: "grow" }, u.title),
+          h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio"))))])
+        : h("p", { class: "empty" }, d.checked ? "Nothing is scheduled on YouTube." : "Nothing scheduled by Shortlark yet.")),
+    d.unlisted.length ? h("section", { class: "card" }, h("h2", {}, `Unlisted, not scheduled yet (${d.unlisted.length})`),
+      h("p", { class: "muted small" }, "Seen on YouTube. The scheduler writes a title and picks a time for each."),
+      h("div", { class: "list" }, d.unlisted.map((u) => h("div", {},
+        h("span", { class: "when" }, u.uploaded), h("span", { class: "grow" }, u.title),
+        h("a", { onclick: () => api.open("studio", u.video_id) }, "Studio"))))) : null,
     d.ready.length ? h("section", { class: "card" }, h("h2", {}, `Title written, waiting for a time (${d.ready.length})`),
       h("div", { class: "list" }, d.ready.map(row))) : null,
     d.waiting ? h("p", { class: "muted" }, `${plural(d.waiting, "Short")} still need captions or a title. The next run handles them.`) : null,

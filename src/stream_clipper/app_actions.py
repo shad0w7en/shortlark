@@ -233,6 +233,35 @@ def run_shorts_scheduler(cfg: Config, apply: bool) -> str:
     return output.getvalue().strip() or "Scheduler finished without output."
 
 
+def shorts_overview_text(cfg: Config | None, refresh: bool) -> str:
+    """Plain-text 'Shorts at a glance'. With `refresh`, reads YouTube first; on any
+    problem it says why and shows the last saved result. Never raises."""
+    import time
+    from datetime import date
+
+    from stream_clipper import channel_overview
+
+    now = time.time()
+    overview = channel_overview.load_cache()
+    lines: list[str] = []
+    if refresh and cfg is not None:
+        try:
+            from stream_clipper.shorts_scheduler_queue import ShortsSchedulerQueue
+            from stream_clipper.youtube import YouTubeClient, load_credentials
+
+            client = YouTubeClient(load_credentials(cfg.token_path()))
+            with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
+                overview = channel_overview.refresh(
+                    client, date.fromisoformat(cfg.youtube.shorts_cutoff_date), store, now=now)
+        except Exception as exc:
+            from stream_clipper.youtube import classify
+
+            log.warning("Could not refresh the Shorts overview: %s", exc)
+            lines += [f"Could not check YouTube: {classify(exc)}",
+                      "Showing what was saved last time." if overview else "", ""]
+    return "\n".join(lines + channel_overview.summary_lines(overview, now)).strip()
+
+
 def format_shorts_history(store, video_id: str | None = None) -> str:
     from datetime import UTC, datetime
 

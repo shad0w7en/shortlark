@@ -151,3 +151,14 @@ label.switch { display: flex; align-items: center; justify-content: space-betwee
   .app { flex-wrap: wrap; }
   main { padding: 20px; }
 }
+
+/* Your Shorts at a glance */
+.glance .grid { margin-top: 12px; }
+.tile.big .number { font-size: 32px; font-weight: 700; line-height: 1.1; color: var(--text); }
+a.tile.big:hover .number { color: var(--accent-strong); }
+.tile.big .label { margin-top: 4px; font-size: 13px; }
+.days { display: grid; grid-template-columns: repeat(14, 1fr); gap: 6px; margin-top: 16px; text-align: center; }
+.days .bar-wrap { height: 56px; display: flex; align-items: flex-end; }
+.days .bar { width: 100%; min-height: 3px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.days .bar.zero { background: var(--line); }
+.day-head { font-size: 14px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; }

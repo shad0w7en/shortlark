@@ -5,6 +5,29 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-10
+
+**Shortlark Personal.** Prerelease for the owner; not on the website.
+
+### Added
+- **Your Shorts at a glance** on the Dashboard, read from YouTube itself: scheduled (with the
+  next go-public time, the last scheduled day and a count for each of the next 14 days),
+  unlisted and waiting for the scheduler, public, and left alone. It also shows clips
+  waiting to upload, failed, held for your OK by Shortlark 1.6, discarded and uploaded
+  today, and the scheduler's own list. **Refresh from YouTube** checks again; otherwise it
+  refreshes by itself at most every 30 minutes while the window is open, and not when
+  today's quota is nearly used. A failed check keeps the last result and says why.
+- **Upcoming schedule** lists the Shorts scheduled on YouTube grouped by day, and the
+  unlisted Shorts still waiting, each with a Studio link.
+- `shortlark shorts overview` (and `--cached`), and a **Shorts at a glance** button in the
+  classic window's Schedule Shorts tab.
+
+### Fixed
+- The Dashboard said "Nothing is scheduled yet" and Upcoming was empty when the scheduler's
+  list on this PC had been removed (for example by Shortlark 1.6), even though YouTube had
+  Shorts scheduled. Shorts that YouTube shows as scheduled are now added back to that list.
+  New schedules already kept their gap from YouTube's existing ones; a test now proves it.
+
 ## [1.4.2] - 2026-12-10
 
 **Shortlark Personal.** The owner's own build, not for public download. It installs beside

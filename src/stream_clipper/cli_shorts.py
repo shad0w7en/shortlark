@@ -1,4 +1,4 @@
-"""Shorts scheduler commands: schedule-shorts, shorts list/retry/skip/remove/automation."""
+"""Shorts scheduler commands: schedule-shorts, shorts list/retry/skip/remove/overview/automation."""
 
 from __future__ import annotations
 
@@ -103,6 +103,8 @@ def cmd_shorts(args: argparse.Namespace) -> int:
 
     if args.action == "automation":
         return _cmd_automation(args)
+    if args.action == "overview":
+        return _cmd_overview(args)
     _load(args)
     with ShortsSchedulerQueue(paths.shorts_scheduler_db()) as store:
         if args.action == "list":
@@ -170,6 +172,14 @@ def cmd_shorts(args: argparse.Namespace) -> int:
             print(f"{args.video_id} is not in the scheduler queue.")
             return 1
     return 2
+
+
+def _cmd_overview(args: argparse.Namespace) -> int:
+    """Read the channel from YouTube (or the saved copy) and print what is where."""
+    from stream_clipper.app_actions import shorts_overview_text
+
+    print(shorts_overview_text(_load(args), refresh=not args.cached))
+    return 0
 
 
 def _cmd_automation(args: argparse.Namespace) -> int:

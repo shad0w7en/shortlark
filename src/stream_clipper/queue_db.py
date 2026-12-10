@@ -137,6 +137,14 @@ class UploadQueue:
         out.update({r["status"]: r["n"] for r in rows})
         return out
 
+    def done_since(self, since: float) -> int:
+        """Clips uploaded at or after `since`."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COUNT(*) AS n FROM uploads WHERE status=? AND updated_at>=?",
+                (DONE, since)).fetchone()
+        return int(row["n"])
+
     def claim_next(self, now: float | None = None, platform: str = "youtube") -> Job | None:
         """Atomically take the next due pending job and mark it uploading. Safe when
         another app (tray or window) uses the same database: a job it took first is

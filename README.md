@@ -183,6 +183,17 @@ transcripts, generated text, attempts, next retry time and event history live in
 `shortlark schedule-shorts --history [VIDEO_ID]`, or in the window's **Upcoming schedule**,
 **Needs review** and **Logs** pages. These read the local queue and do not contact YouTube.
 
+**Your Shorts at a glance** (top of the Dashboard) shows what YouTube itself says: how many
+Shorts are scheduled to go public and when (with a count for each of the next 14 days), how
+many are unlisted and waiting for the scheduler, how many are public, and how many are left
+alone. It also shows what is still on this PC: clips waiting to upload, failed, held for your
+OK by Shortlark 1.6, and uploaded today. Press **Refresh from YouTube**, or let it refresh by
+itself at most every 30 minutes while the window is open (skipped when today's quota is
+nearly used). Each check costs about 1 quota unit per 50 videos and is saved, so a quota or
+network problem shows the last result with the time it was checked. The **Upcoming
+schedule** page lists the scheduled Shorts by day. In a terminal: `shortlark shorts overview`
+(add `--cached` to skip YouTube); the classic window has a **Shorts at a glance** button.
+
 YouTube says an active Community Guidelines strike can keep scheduled videos private during
 the penalty period; reschedule after the freeze. Shorts between one and three minutes with an
 active Content ID claim may also be blocked from playback. See

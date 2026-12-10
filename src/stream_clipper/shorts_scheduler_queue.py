@@ -270,6 +270,35 @@ class ShortsSchedulerQueue:
             )
             self._event_locked(video_id, timestamp, "scheduled", f"Publish at {publish_at}.")
 
+    def remember_scheduled(self, items: list[dict[str, Any]], now: float | None = None) -> int:
+        """Record Shorts that YouTube says are scheduled. Adds missing ones and corrects
+        jobs whose status or time differs from YouTube. Returns how many changed."""
+        timestamp = time.time() if now is None else now
+        changed = 0
+        with self._lock, self._db:
+            for item in items:
+                video_id, publish_at = item["video_id"], item["publish_at"]
+                row = self._db.execute(
+                    "SELECT status, publish_at FROM shorts_jobs WHERE video_id=?",
+                    (video_id,)).fetchone()
+                if row is None:
+                    self._db.execute(
+                        "INSERT INTO shorts_jobs (video_id, published_at, status, video_title, "
+                        "publish_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (video_id, item.get("uploaded_at") or publish_at, SCHEDULED,
+                         item.get("title"), publish_at, timestamp, timestamp))
+                elif row["status"] == SCHEDULED and row["publish_at"] == publish_at:
+                    continue
+                else:
+                    self._db.execute(
+                        "UPDATE shorts_jobs SET status=?, publish_at=?, next_attempt_at=0, "
+                        "manual_retry=0, updated_at=? WHERE video_id=?",
+                        (SCHEDULED, publish_at, timestamp, video_id))
+                changed += 1
+                self._event_locked(video_id, timestamp, "seen_scheduled",
+                                   f"YouTube shows it scheduled for {publish_at}.")
+        return changed
+
     def mark_schedule_failure(self, video_id: str, error: str, now: float | None = None) -> None:
         """Keep the generated text and the job's place; used for quota/rate limits."""
         timestamp = time.time() if now is None else now
