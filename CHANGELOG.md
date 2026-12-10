@@ -5,6 +5,11 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Fixed
+- Moving the app folder (1.6.2) while an older Shortlark still had it open: the copy is now
+  made beside the new folder and renamed into place in one step, so a second Shortlark
+  starting at the same moment never opens a half-copied folder.
+
 ## [1.6.2] - 2026-12-10
 
 ### Changed

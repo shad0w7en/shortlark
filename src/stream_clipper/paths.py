@@ -73,7 +73,15 @@ def move_old_folder(old: Path, new: Path) -> str:
             old.rename(new)
             how = "moved"
         except OSError:                       # in use (an older Shortlark is running)
-            _copy_folder(old, new)
+            # Copy beside it, then rename into place in one step: another Shortlark
+            # starting at the same moment never sees a half-copied folder.
+            part = new.with_name(f"{new.name}.copying-{os.getpid()}")
+            _copy_folder(old, part)
+            try:
+                part.rename(new)
+            except OSError:                   # the other one finished first: use its copy
+                shutil.rmtree(part, ignore_errors=True)
+                return ""
             (old / "token.json").unlink(missing_ok=True)   # one sign-in, in one place
             how = "copied"
         for name in TEXT_WITH_PATHS:

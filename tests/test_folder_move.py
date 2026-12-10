@@ -56,8 +56,12 @@ def test_folder_in_use_is_copied_and_the_old_sign_in_removed(tmp_path, monkeypat
     old, new = old_folder(tmp_path), tmp_path / "Shortlark"
     (old / "uploader.lock").write_text("", encoding="utf-8")
 
+    real_rename = Path.rename
+
     def busy(self, target):
-        raise PermissionError("in use")
+        if self == old:
+            raise PermissionError("in use")
+        return real_rename(self, target)
 
     monkeypatch.setattr(Path, "rename", busy)
     assert paths.move_old_folder(old, new) == "copied"
@@ -89,3 +93,39 @@ def test_paths_written_in_other_letter_case_follow_too(tmp_path):
     paths.move_old_folder(old, new)
     text = (new / ".env").read_text(encoding="utf-8")
     assert str(new) in text and "STREAMCLIPPER\\" not in text
+
+
+def test_a_copy_appears_all_at_once_and_a_second_copier_backs_off(tmp_path, monkeypatch):
+    old, new = old_folder(tmp_path), tmp_path / "Shortlark"
+    real_rename = Path.rename
+
+    def old_in_use(self, target):
+        if self == old:
+            raise PermissionError("in use")
+        assert not new.exists()                  # nothing half-copied was ever visible
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", old_in_use)
+    assert paths.move_old_folder(old, new) == "copied"
+    assert (new / "token.json").is_file() and not (old / "token.json").exists()
+    assert not list(tmp_path.glob("*.copying-*"))
+
+
+def test_when_another_shortlark_finishes_the_copy_first_its_copy_is_kept(tmp_path,
+                                                                         monkeypatch):
+    old, new = old_folder(tmp_path), tmp_path / "Shortlark"
+    real_rename = Path.rename
+
+    def other_wins(self, target):
+        if self == old:
+            raise PermissionError("in use")
+        new.mkdir()
+        (new / "theirs.txt").write_text("", encoding="utf-8")   # the other copy landed
+        raise FileExistsError(str(new))
+
+    monkeypatch.setattr(Path, "rename", other_wins)
+    assert paths.move_old_folder(old, new) == ""
+    assert [p.name for p in new.iterdir()] == ["theirs.txt"]
+    assert not list(tmp_path.glob("*.copying-*"))
+    assert (old / "token.json").is_file()          # the winner deletes it, not us
+    monkeypatch.setattr(Path, "rename", real_rename)
