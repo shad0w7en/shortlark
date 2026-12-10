@@ -5,6 +5,20 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-11
+
+### Added
+- **Status and controls** on the Dashboard: what the clipper and uploads are doing right
+  now, the upload progress bar, and how many Shorts are in review, waiting, uploading,
+  uploaded or failed. **Pause uploads** stops new uploads until you press **Resume uploads**
+  (an upload already running finishes).
+- A **Shorts** page: every clip Shortlark made, with filters (in review, waiting to upload,
+  uploading, uploaded, failed, discarded) and search. From each clip you can watch it,
+  upload it now or try a failed one again, send an approved or failed clip back to Review,
+  remove a failed clip from the list (the file is kept), or open an uploaded one in Studio.
+
+### Changed
+- Upload now while you paused uploads says so, instead of looking like it started.
 ## [1.6.3] - 2026-12-11
 
 ### Fixed

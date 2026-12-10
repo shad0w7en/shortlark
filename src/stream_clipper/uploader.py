@@ -33,7 +33,7 @@ from stream_clipper import paths
 from stream_clipper.config import YouTubeConfig
 from stream_clipper.log import get_logger
 from stream_clipper.notify import Notifier
-from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS, Job, UploadQueue
+from stream_clipper.queue_db import KEY_UPLOAD_PROGRESS, KEY_USER_PAUSED, Job, UploadQueue
 from stream_clipper.run_lock import AlreadyRunning, single_instance
 from stream_clipper.youtube import (
     AUTH,
@@ -127,6 +127,8 @@ class UploadWorker:
 
     def paused_reason(self) -> str | None:
         now = self.clock()
+        if self.queue.get_state(KEY_USER_PAUSED):
+            return "you paused uploads (press Resume uploads)"
         if self.queue.get_state(KEY_AUTH_PAUSED):
             if self._token_mtime() and self._token_mtime() != self.queue.get_state(
                     KEY_AUTH_TOKEN_MTIME):

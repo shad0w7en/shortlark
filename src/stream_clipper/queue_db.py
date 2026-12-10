@@ -30,6 +30,7 @@ RETENTION_DAYS = 30
 # Live progress in the state table, so the window sees what the tray app is doing.
 KEY_MAKING = "clipper.making"            # {"name": replay file, "since": time}
 KEY_UPLOAD_PROGRESS = "upload.progress"  # {"job_id": id, "percent": 0-100}
+KEY_USER_PAUSED = "upload.user_paused"   # "1" while the user paused uploads by hand
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS uploads (
@@ -312,14 +313,44 @@ class UploadQueue:
             self._db.commit()
             return cur.rowcount == 1
 
-    def discard(self, job_id: int) -> bool:
-        """Don't upload this clip. The file is kept. Only from review."""
+    def discard(self, job_id: int, also_failed: bool = False) -> bool:
+        """Don't upload this clip. The file is kept. From review (or, when asked, a clip
+        that failed to upload)."""
+        allowed = (REVIEW, FAILED) if also_failed else (REVIEW,)
+        marks = ",".join("?" * len(allowed))
         with self._lock:
             cur = self._db.execute(
-                "UPDATE uploads SET status=?, updated_at=? WHERE id=? AND status=?",
-                (DISCARDED, time.time(), job_id, REVIEW))
+                f"UPDATE uploads SET status=?, updated_at=? WHERE id=? AND status IN ({marks})",
+                (DISCARDED, time.time(), job_id, *allowed))
             self._db.commit()
             return cur.rowcount == 1
+
+    def back_to_review(self, job_id: int) -> bool:
+        """Undo an approval before the upload starts, or bring a failed clip back to
+        review. Never touches a clip that is uploading or uploaded."""
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE uploads SET status=?, approved_at=NULL, attempts=0, next_attempt_at=0,"
+                " updated_at=? WHERE id=? AND status IN (?,?)",
+                (REVIEW, time.time(), job_id, PENDING, FAILED))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def history(self, status: str = "", query: str = "", limit: int = 200) -> list[Job]:
+        """Newest first, optionally one status and a title/file search."""
+        sql, params = "SELECT * FROM uploads WHERE 1=1", []
+        if status:
+            sql += " AND status=?"
+            params.append(status)
+        if query:
+            sql += " AND (title LIKE ? ESCAPE '\\' OR clip_path LIKE ? ESCAPE '\\')"
+            like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            params += [like, like]
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        with self._lock:
+            rows = self._db.execute(sql, params).fetchall()
+        return [self._row(r) for r in rows]
 
     def set_draft(self, job_id: int, draft_status: str, error: str | None = None,
                   title: str | None = None, description: str | None = None) -> bool:

@@ -16,6 +16,7 @@ function h(tag, attrs = {}, ...children) {
     if (value === false || value == null) continue;
     if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
     else if (key === "class") el.className = value;
+    else if (key === "style") el.style.cssText = value;   // CSSOM: allowed by the page's CSP
     else el.setAttribute(key, value === true ? "" : value);
   }
   for (const child of children.flat()) {
@@ -75,7 +76,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
   applyTheme(document.documentElement.dataset.choice || "system"));
 
 // --------------------------------------------------------------------- router
-const pages = { dashboard, upcoming, review, logs, settings };
+const pages = { dashboard, upcoming, review, shorts, logs, settings };
 
 async function show(name) {
   if (!pages[name]) name = "dashboard";
@@ -88,6 +89,10 @@ async function show(name) {
   clearInterval(refreshTimer);
   await render();
   if (name === "dashboard" || name === "logs") refreshTimer = setInterval(render, 15000);
+  if (name === "shorts") refreshTimer = setInterval(() => {
+    const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
+    if (!typing && !document.querySelector(".overlay")) render();
+  }, 5000);
 }
 
 async function render() {
@@ -112,6 +117,14 @@ async function updateBadge() {
   badge.textContent = d.review;
 }
 
+// Run an action, show its message, then draw the page again.
+async function act(promise) {
+  const r = await promise;
+  if (r && r.message) toast(r.message);
+  render();
+  return r;
+}
+
 function pageHeader(title, subtitle, ...actions) {
   return h("header", { class: "page" },
     h("div", {}, h("h1", {}, title), subtitle ? h("p", {}, subtitle) : null),
@@ -127,13 +140,16 @@ function clipsCard(c) {
     const r = await api.upload_now(jobId); toast(r.message); fill(await api.clips()); };
   const fill = (c) => card.replaceChildren(
     h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
-      h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
+      h("div", { class: "row" }, h("a", { href: "#shorts" }, "See all"),
+        h("a", { onclick: () => api.open("clips") }, "Open clips folder"))),
     h("div", { class: "now" }, c.now.length
       ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
           n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
           n.action === "resume_uploads" ? h("button", { onclick: async () => {
             const r = await api.resume_uploads(); toast(r.message); fill(await api.clips()); } }, "Try uploads now")
-          : n.action === "upload_now" ? h("button", { onclick: () => uploadNow(null) }, "Upload now") : null))
+          : n.action === "upload_now" ? h("button", { onclick: () => uploadNow(null) }, "Upload now")
+          : n.action === "unpause_uploads" ? h("button", { onclick: async () => {
+            const r = await api.pause_uploads(false); toast(r.message); fill(await api.clips()); } }, "Resume uploads") : null))
       : h("p", { class: "muted" }, "Nothing happening right now. Press your OBS Save Replay hotkey to make a Short.")),
     c.items.length ? h("div", { class: "list" }, c.items.map((i) =>
       h("div", {}, h("span", { class: "when" }, i.when),
@@ -171,8 +187,25 @@ function todayCard(t) {
         `Counted by Shortlark on this PC. Resets ${t.resets}.`)));
 }
 
+// Status of every moving part, with the hand switches.
+function statusCard(s) {
+  const line = (label, text, level, button) => h("div", { class: "status-line" },
+    h("span", { class: "label" }, label), h("span", { class: `pill ${level}` }, text), h("span", { class: "grow" }), button);
+  const counts = s.uploads.counts;
+  return h("section", { class: "card", "aria-label": "Status and controls" },
+    h("div", { class: "row between" }, h("h2", {}, "Status and controls"), h("a", { href: "#logs" }, "Logs")),
+    line("Clipper", s.clipper.text, s.clipper.on ? "good" : "idle"),
+    line("Uploads", s.uploads.text, s.uploads.level,
+      h("button", { onclick: () => act(api.pause_uploads(!s.uploads.paused_by_you)) },
+        s.uploads.paused_by_you ? "Resume uploads" : "Pause uploads")),
+    s.uploads.progress ? h("div", { class: "progress", role: "progressbar", "aria-valuenow": s.uploads.progress.percent,
+      "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", { style: `width:${s.uploads.progress.percent}%` })) : null,
+    h("p", { class: "muted small" }, `${counts.review} in review · ${counts.pending} waiting · ${counts.uploading} uploading · ` +
+      `${counts.done} uploaded · ${counts.failed} failed`));
+}
+
 async function dashboard() {
-  const [d, c] = await Promise.all([api.dashboard(), api.clips()]);
+  const [d, c, s] = await Promise.all([api.dashboard(), api.clips(), api.status()]);
   const watchButton = h("button", { onclick: async () => { await api.toggle_watching(); setTimeout(render, 600); } },
     d.watching.active || /Starting|Waiting/.test(d.watching.status) ? "Stop" : "Start");
   return [
@@ -188,6 +221,7 @@ async function dashboard() {
         h("div", { class: "value" }, h("span", { class: `dot ${d.youtube.ok ? "on" : "off"}` }), d.youtube.text)),
       h("a", { class: "tile", href: "#review" }, h("div", { class: "label" }, "Review"),
         h("div", { class: `value ${d.review ? "warn" : ""}` }, d.review ? `${plural(d.review, "Short")} to check` : "Nothing waiting"))),
+    statusCard(s),
     todayCard(d.today),
     clipsCard(c),
     h("section", { class: "card" },
@@ -279,6 +313,54 @@ async function review() {
     d.signed_in ? null : h("div", { class: "note", role: "note" }, "Sign in to YouTube in Settings to approve and upload Shorts."),
     d.items.length ? d.items.map((item) => reviewItem(item, d.signed_in, d.ai_titles))
       : h("section", { class: "card" }, h("p", { class: "empty" }, "Nothing to review. New Shorts appear here after you press your OBS Save Replay hotkey.")),
+  ];
+}
+
+// --------------------------------------------------------------------- shorts
+// Every clip and where it is, with the hand controls each one allows.
+let shortsFilter = "";
+let shortsQuery = "";
+const STATUS_WORDS = { review: "In review", pending: "Waiting to upload", uploading: "Uploading",
+  done: "Uploaded", failed: "Failed", discarded: "Discarded" };
+
+async function shorts() {
+  const d = await api.history(shortsFilter, shortsQuery, 300);
+  const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
+  const chip = (value, label, n) => h("button", { class: "chip", "aria-pressed": String(shortsFilter === value),
+    onclick: () => { shortsFilter = value; render(); } }, `${label} (${n})`);
+  const search = h("input", { type: "search", value: shortsQuery, placeholder: "Search titles and files",
+    "aria-label": "Search", oninput: (e) => { shortsQuery = e.target.value; clearTimeout(search.t);
+      search.t = setTimeout(async () => { await render(); const box = page.querySelector("input[type=search]");
+        if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }, 300); } });
+  const confirmAct = async (title, text, ok, promise) => { if (await confirmDialog(title, text, ok)) act(promise()); };
+  const row = (i) => h("div", { class: "short-row" },
+    h("div", { class: "grow" },
+      h("div", { class: "row" }, h("span", { class: `pill ${i.status}` }, STATUS_WORDS[i.status] || i.status),
+        h("span", { class: "strong" }, i.title)),
+      h("div", { class: `small step ${i.level}` }, i.step),
+      h("div", { class: "muted small" }, `${i.file_name}${i.file_exists ? "" : " (file gone)"} · made ${i.made}` +
+        (i.publish_at ? ` · goes public ${i.publish_at}` : "") + (i.attempts ? ` · ${plural(i.attempts, "try")}` : ""))),
+    h("div", { class: "row actions" },
+      i.file_exists ? h("button", { onclick: () => act(api.clip_action(i.job_id, "watch")) }, "▶ Watch") : null,
+      i.can.review ? h("a", { class: "button", href: "#review" }, "Review") : null,
+      i.can.upload_now ? h("button", { onclick: () => act(api.clip_action(i.job_id, "upload_now")) },
+        i.status === "failed" ? "Try again" : "Upload now") : null,
+      i.can.back_to_review ? h("button", { onclick: () => confirmAct("Back to Review?",
+        "It won't upload until you approve it again. You can change its title and time there.", "Back to Review",
+        () => api.clip_action(i.job_id, "back_to_review")) }, "Back to Review") : null,
+      i.can.remove ? h("button", { class: "danger", onclick: () => confirmAct("Remove this clip from the list?",
+        "Nothing was uploaded. The clip file stays in your folder.", "Remove",
+        () => api.clip_action(i.job_id, "remove")) }, "Remove") : null,
+      i.can.studio ? h("a", { class: "button", onclick: () => api.open("studio", i.video_id) }, "Studio") : null));
+  return [
+    pageHeader("Shorts", "Every clip Shortlark made and where it is. Nothing uploads until you approve it.",
+      h("button", { onclick: () => api.open("clips") }, "Open clips folder")),
+    h("div", { class: "row between" },
+      h("div", { class: "row", role: "group", "aria-label": "Show" },
+        chip("", "All", total), ...Object.entries(STATUS_WORDS).map(([k, label]) => chip(k, label, d.counts[k] || 0))),
+      search),
+    h("section", { class: "card list", "aria-label": "Shorts" },
+      d.items.length ? d.items.map(row) : h("p", { class: "empty" }, shortsQuery || shortsFilter ? "Nothing matches." : "No Shorts made yet.")),
   ];
 }
 

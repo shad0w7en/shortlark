@@ -22,6 +22,7 @@ from typing import Any
 
 from stream_clipper import __version__, app_actions, paths, review
 from stream_clipper.config import Config, ConfigError, load_config
+from stream_clipper.desktop_control import ControlApi
 from stream_clipper.log import get_logger
 
 log = get_logger("desktop")
@@ -96,7 +97,7 @@ def _when(value: str | float | None) -> str:
 
 
 # ----------------------------------------------------------------------------- API
-class DesktopApi:
+class DesktopApi(ControlApi):
     """The page's view of the app. `clock`, `opener` and `runner` exist for tests."""
 
     def __init__(self, config_path: str | None = None, clock: Callable[[], float] = time.time,
@@ -276,7 +277,12 @@ class DesktopApi:
         """What the clipper is doing right now, and where each recent Short has got to:
         made -> reviewed -> uploaded. Read from the database, so it also shows what the tray
         app is doing."""
-        from stream_clipper.queue_db import KEY_MAKING, KEY_UPLOAD_PROGRESS, UploadQueue
+        from stream_clipper.queue_db import (
+            KEY_MAKING,
+            KEY_UPLOAD_PROGRESS,
+            KEY_USER_PAUSED,
+            UploadQueue,
+        )
         from stream_clipper.run_lock import is_running
         from stream_clipper.uploader import (
             KEY_AUTH_PAUSED,
@@ -295,6 +301,7 @@ class DesktopApi:
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
             limit_reason = uploads.get_state(KEY_LIMIT_REASON)
             waiting = uploads.counts()["pending"]
+            user_paused = uploads.get_state(KEY_USER_PAUSED)
         finally:
             uploads.close()
 
@@ -308,7 +315,11 @@ class DesktopApi:
                 percent = int(progress.get("percent", 0))
                 live.append({"text": f"Uploading “{job.title}”: {percent}%", "level": "busy"})
         paused = ""
-        if auth_paused:
+        if user_paused:
+            paused = "Waiting: you paused uploads"
+            live.append({"text": "You paused uploads. Approved Shorts wait until you resume.",
+                         "level": "warn", "action": "unpause_uploads"})
+        elif auth_paused:
             paused = "Waiting: sign in to YouTube again (Settings)"
             live.append({"text": "Uploads are paused until you sign in again: Settings > "
                                  "Sign in to YouTube.", "level": "warn"})
@@ -562,7 +573,7 @@ class DesktopApi:
         """Upload this waiting or failed clip (or all of them) now. Uses the clipper's
         uploader if it is on, else uploads here until nothing is due. Never gets around a
         YouTube pause: those clips upload when it ends."""
-        from stream_clipper.queue_db import UploadQueue
+        from stream_clipper.queue_db import KEY_USER_PAUSED, UploadQueue
         from stream_clipper.run_lock import is_running
         from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
 
@@ -576,6 +587,7 @@ class DesktopApi:
             changed = uploads.upload_now(job_id, now)
             auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
+            user_paused = uploads.get_state(KEY_USER_PAUSED)
         finally:
             uploads.close()
         if not changed:
@@ -583,6 +595,9 @@ class DesktopApi:
         log.info("step=upload_now source=window Upload now pressed for %s: %d clip(s) are "
                  "due at once.", f"clip #{job_id}" if job_id is not None else "every waiting "
                  "clip", changed)
+        if user_paused:
+            return {"ok": False, "message": "You paused uploads. Press Resume uploads "
+                    "(Dashboard) and they start."}
         if auth_paused:
             return {"ok": False, "message": "Uploads are paused until you sign in again: "
                     "Settings > Sign in to YouTube. Your clips upload after that."}
