@@ -126,9 +126,18 @@ function clipsCard(c) {
   const card = h("section", { class: "card", "aria-label": "Your Shorts" });
   const uploadNow = async (jobId) => {      // one clip, or every waiting one (null)
     const r = await api.upload_now(jobId); toast(r.message); fill(await api.clips()); };
-  const fill = (c) => card.replaceChildren(
+  // Upload all: waiting, failed and held-by-1.6 clips. A second press confirms it.
+  let allArmed = false;
+  const uploadAll = async (btn, n) => {
+    if (!allArmed) { allArmed = true; btn.textContent = `Upload all ${n}? Press again`; return; }
+    allArmed = false;
+    const r = await api.upload_all(); toast(r.message); fill(await api.clips()); };
+  const fill = (c) => (allArmed = false, card.replaceChildren(  // a redraw disarms it
     h("div", { class: "row between" }, h("h2", {}, "Your Shorts"),
-      h("a", { onclick: () => api.open("clips") }, "Open clips folder")),
+      h("div", { class: "row" },
+        c.to_upload ? h("button", { class: "primary", title: "Uploads every clip that is waiting, failed or waiting for your OK",
+          onclick: (e) => uploadAll(e.currentTarget, c.to_upload) }, `Upload all (${c.to_upload})`) : null,
+        h("a", { onclick: () => api.open("clips") }, "Open clips folder"))),
     h("div", { class: "now" }, c.now.length
       ? c.now.map((n) => h("div", { class: `now-line ${n.level}` },
           n.level === "busy" ? h("span", { class: "spinner" }) : null, h("span", { class: "grow" }, n.text),
@@ -142,7 +151,7 @@ function clipsCard(c) {
           h("div", { class: `small step ${i.level}` }, i.step)),
         i.can_upload ? h("button", { onclick: () => uploadNow(i.job_id) }, "Upload now") : null,
         i.video_id ? h("a", { onclick: () => api.open("studio", i.video_id) }, "Studio") : null)))
-      : h("p", { class: "empty" }, "No Shorts made yet."));
+      : h("p", { class: "empty" }, "No Shorts made yet.")));
   fill(c);
   const poll = async (wait) => {
     await new Promise((done) => setTimeout(done, wait));

@@ -235,17 +235,21 @@ class UploadQueue:
             self._db.commit()
             return cur.rowcount
 
-    def upload_now(self, job_id: int | None, now: float) -> int:
+    def upload_now(self, job_id: int | None, now: float, include_held: bool = False) -> int:
         """'Upload now': the waiting or failed clip (or all of them) is due at once; a
-        failed one gets its tries back. One clip held for approval by Shortlark 1.6
-        ('review') is uploaded only when it is named; 'all' never includes those. Never
-        touches a clip that is uploading, uploaded or discarded. Returns how many changed."""
+        failed one gets its tries back. A clip held for approval by Shortlark 1.6
+        ('review') is uploaded when it is named, or by 'Upload all' (include_held); plain
+        'all' leaves those alone. Never touches a clip that is uploading, uploaded or
+        discarded. Returns how many changed."""
         sql = ("UPDATE uploads SET attempts=CASE WHEN status=? THEN 0 ELSE attempts END,"
                " status=?, next_attempt_at=?, updated_at=? WHERE ")
         params: tuple = (FAILED, PENDING, now, time.time())
         if job_id is not None:
             sql += "status IN (?,?,?) AND id=?"
             params += (PENDING, FAILED, REVIEW, job_id)
+        elif include_held:
+            sql += "status IN (?,?,?)"
+            params += (PENDING, FAILED, REVIEW)
         else:
             sql += "status IN (?,?)"
             params += (PENDING, FAILED)

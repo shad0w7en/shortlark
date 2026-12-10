@@ -339,7 +339,9 @@ class DesktopApi:
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
             limit_reason = uploads.get_state(KEY_LIMIT_REASON)
             scheduling = self._scheduling_now(uploads)
-            waiting = uploads.counts()["pending"]
+            counts = uploads.counts()
+            waiting = counts["pending"]
+            to_upload = counts["pending"] + counts["failed"] + counts["review"]
         finally:
             uploads.close()
         scheduled: dict[str, dict[str, Any]] = {}
@@ -390,7 +392,7 @@ class DesktopApi:
                           "can_upload": job.status in ("pending", "failed", "review")})
         busy = any(n["level"] == "busy" for n in live) or \
             any(i["level"] == "busy" for i in items)
-        return {"busy": busy, "now": live, "items": items}
+        return {"busy": busy, "now": live, "items": items, "to_upload": to_upload}
 
     def _sign_in_status(self, now: float) -> dict[str, Any]:
         from stream_clipper.youtube import token_meta
@@ -756,7 +758,12 @@ class DesktopApi:
         return {"ok": resumed, "message": "Trying uploads now. If YouTube still says no, "
                 "they pause again." if resumed else "Uploads are not paused."}
 
-    def upload_now(self, job_id: int | None = None) -> dict[str, Any]:
+    def upload_all(self) -> dict[str, Any]:
+        """'Upload all': every waiting, failed and held-by-1.6 clip, now."""
+        return self.upload_now(None, include_held=True)
+
+    def upload_now(self, job_id: int | None = None,
+                   include_held: bool = False) -> dict[str, Any]:
         """Upload this waiting or failed clip (or all of them) now. Uses the clipper's
         uploader if it is on, else uploads here until nothing is due. Never gets around a
         YouTube pause: those clips upload when it ends."""
@@ -771,7 +778,7 @@ class DesktopApi:
         now = self._clock()
         uploads = UploadQueue(paths.queue_db())
         try:
-            changed = uploads.upload_now(job_id, now)
+            changed = uploads.upload_now(job_id, now, include_held)
             auth_paused = uploads.get_state(KEY_AUTH_PAUSED)
             limit_until = float(uploads.get_state(KEY_LIMIT_UNTIL) or 0)
         finally:
@@ -779,7 +786,8 @@ class DesktopApi:
         if not changed:
             return {"ok": False, "message": "Nothing is waiting to upload."}
         log.info("step=upload_now source=window Upload now pressed for %s: %d clip(s) are "
-                 "due at once.", f"clip #{job_id}" if job_id is not None else "every waiting "
+                 "due at once.", f"clip #{job_id}" if job_id is not None else
+                 "every clip, held ones too (Upload all)" if include_held else "every waiting "
                  "clip", changed)
         if auth_paused:
             return {"ok": False, "message": "Uploads are paused until you sign in again: "

@@ -8,7 +8,7 @@ import sqlite3
 
 from stream_clipper import paths
 from stream_clipper.queue_db import DISCARDED, PENDING, REVIEW, UploadQueue
-from test_desktop_api import NOW, make_api
+from test_desktop_api import NOW, fake_youtube, make_api, wait_for_task
 
 NEW_COLUMNS = (("publish_at", "TEXT"), ("draft_status", "TEXT NOT NULL DEFAULT 'none'"),
                ("draft_error", "TEXT"), ("approved_at", "REAL"))
@@ -81,3 +81,44 @@ def test_dashboard_shows_held_and_discarded_clips():
     assert held["step"].startswith("Waiting for your OK (from Shortlark 1.6)")
     assert held["level"] == "warn" and held["can_upload"] is True
     assert gone["step"].startswith("Discarded") and gone["can_upload"] is False
+
+
+def test_upload_all_includes_clips_held_by_16_but_never_discarded_ones():
+    ids = upgrade_like_16()
+    q = UploadQueue(paths.queue_db())
+    try:
+        assert q.upload_now(None, NOW, include_held=True) == 2
+        assert q.get(ids["held"]).status == PENDING
+        assert q.get(ids["waiting"]).status == PENDING
+        assert q.get(ids["gone"]).status == DISCARDED
+    finally:
+        q.close()
+
+
+def test_dashboard_upload_all_uploads_held_clips_too(monkeypatch):
+    from stream_clipper.queue_db import DONE
+    from stream_clipper.youtube import UploadResult
+
+    ids = upgrade_like_16()
+    for name in ("held.mp4", "waiting.mp4"):
+        paths.queue_db().parent.joinpath(name).write_bytes(b"x")
+    db = sqlite3.connect(paths.queue_db())
+    for key in ("held", "waiting"):
+        db.execute("UPDATE uploads SET clip_path=? WHERE id=?",
+                   (str(paths.queue_db().parent / f"{key}.mp4"), ids[key]))
+    db.commit()
+    db.close()
+    fake = fake_youtube(monkeypatch, [UploadResult("v1", "unlisted"),
+                                      UploadResult("v2", "unlisted")])
+    api = make_api()
+    assert api.clips()["to_upload"] == 2                 # held + waiting, not discarded
+    assert api.upload_all()["ok"] is True
+    wait_for_task(api, "upload")
+    q = UploadQueue(paths.queue_db())
+    try:
+        assert q.get(ids["held"]).status == DONE and q.get(ids["waiting"]).status == DONE
+        assert q.get(ids["gone"]).status == DISCARDED
+    finally:
+        q.close()
+    assert len(fake.calls) == 2
+    assert api.clips()["to_upload"] == 0

@@ -5,6 +5,16 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-12-10
+
+**Shortlark Personal.** Prerelease for the owner; not on the website.
+
+### Added
+- **Upload all** on the Dashboard's Your Shorts card: uploads every clip that is waiting,
+  failed or waiting for your OK from Shortlark 1.6, in one go. Press it twice to confirm.
+  Discarded clips are never uploaded. YouTube's daily limit still applies: the rest wait
+  and upload when it resets.
+
 ## [1.4.4] - 2026-12-10
 
 **Shortlark Personal.** Prerelease for the owner; not on the website.

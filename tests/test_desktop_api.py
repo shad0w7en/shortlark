@@ -348,7 +348,7 @@ def test_clips_when_nothing_is_happening_and_when_uploads_are_paused():
     from stream_clipper.queue_db import KEY_MAKING, UploadQueue
     from stream_clipper.uploader import KEY_AUTH_PAUSED, KEY_LIMIT_UNTIL
 
-    assert make_api().clips() == {"busy": False, "now": [], "items": []}
+    assert make_api().clips() == {"busy": False, "now": [], "items": [], "to_upload": 0}
 
     q = UploadQueue(paths.queue_db())
     q.set_state(KEY_MAKING, json.dumps({"name": "Old.mkv", "since": NOW - 7200}))  # stale
