@@ -1,4 +1,4 @@
-# --- secrets: never commit (they live in %APPDATA%\StreamClipper) ---
+# --- secrets: never commit (they live in %APPDATA%\Shortlark) ---
 client_secret*.json
 token.json
 *.token.json

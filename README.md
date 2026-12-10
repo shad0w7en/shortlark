@@ -4,7 +4,7 @@
 
 Made by Shadow7en: [Insta: Shadow7en](https://www.instagram.com/shadow7en/) · [YT: Shadow7en](https://www.youtube.com/@Shadow7eN)
 
-*Formerly Stream Clipper. Your settings and data stay in `%APPDATA%\StreamClipper`.*
+*Formerly Stream Clipper. Your settings and data are in `%APPDATA%\Shortlark` (1.6.1 and earlier: `%APPDATA%\StreamClipper`, moved there automatically).*
 
 Press OBS's **Save Replay** hotkey during a stream, and a **1080x1920 (9:16) YouTube Short**
 is made for you to review: gameplay on top, your facecam below. Nothing goes to YouTube
@@ -160,7 +160,7 @@ earlier), where you need **your own** Google OAuth client. It's free.
    Google's verification; you'll just see an "unverified app" warning once at login (click
    *Advanced > Go to Shortlark*).
 
-The login is saved to `%APPDATA%\StreamClipper\token.json`, readable only by your Windows
+The login is saved to `%APPDATA%\Shortlark\token.json`, readable only by your Windows
 user. Secrets never go in the project folder.
 
 ### Limits you should know (checked against Google's official docs, Dec 2026)
@@ -173,7 +173,7 @@ user. Secrets never go in the project folder.
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
 | **Shorts length** | Vertical or square videos up to **3 minutes** count as Shorts. | Clips longer than `max_seconds` (180) keep the last 3 minutes. |
 
-Shortlark's upload list (`%APPDATA%\StreamClipper\queue.sqlite3`) keeps each Short's file
+Shortlark's upload list (`%APPDATA%\Shortlark\queue.sqlite3`) keeps each Short's file
 path, title, description, tags, chosen visibility and publish time, upload status and the
 YouTube video ID. Finished, failed and discarded entries are removed after 30 days; the
 clip files themselves are never deleted unless you turn on `delete_clip_after_upload`.
@@ -217,8 +217,8 @@ YouTube's [Shorts length rules](https://support.google.com/youtube/answer/154248
 
 Settings come from (highest wins): **environment variables > `.env` > `config.toml` >
 defaults**. `config.toml` is read from the current folder, otherwise from
-`%APPDATA%\StreamClipper\config.toml`. `.env` is read from the current folder and
-`%APPDATA%\StreamClipper\.env`. The Windows dashboard saves its common settings in the
+`%APPDATA%\Shortlark\config.toml`. `.env` is read from the current folder and
+`%APPDATA%\Shortlark\.env`. The Windows dashboard saves its common settings in the
 app-data `.env`; Google OAuth files and tokens also stay in that per-user app-data folder.
 Every key has an environment name
 `STREAMCLIPPER_<SECTION>_<KEY>`, e.g. `STREAMCLIPPER_CLIP_GAMEPLAY_RATIO=0.65`. All problems
@@ -268,10 +268,10 @@ are reported together. See [`config.example.toml`](config.example.toml).
 | `youtube.delete_clip_after_upload` | `false` | Delete the local Short only after YouTube confirms |
 | `youtube.max_attempts` | `10` | Network/server retries (60 s, 120 s, ... up to 6 h) |
 | `youtube.limit_pause_hours` | `6` | Pause after the channel upload limit |
-| `youtube.client_secret_file` / `token_file` | `""` | Google OAuth client and sign-in; default `%APPDATA%\StreamClipper\...` |
+| `youtube.client_secret_file` / `token_file` | `""` | Google OAuth client and sign-in; default `%APPDATA%\Shortlark\...` |
 | `general.timezone` | `Asia/Calcutta` | For `{time}` in titles |
 | `general.notifications` | `true` | Windows toasts |
-| `general.log_level` | `INFO` | Logs: `%APPDATA%\StreamClipper\logs` (5 files of 1 MB). Keys, tokens and passwords are removed from logs. |
+| `general.log_level` | `INFO` | Logs: `%APPDATA%\Shortlark\logs` (5 files of 1 MB). Keys, tokens and passwords are removed from logs. |
 
 ### Review, AI titles and publish times
 
@@ -318,7 +318,7 @@ IDs from the list. It never changes or deletes anything on YouTube. You can also
 Shortlark's access at <https://myaccount.google.com/permissions>.
 
 **Upgrading from 1.3-1.5.** The old daily "Shortlark Shorts" task, the scheduler's database
-(`shorts-scheduler.sqlite3`) and the downloaded caption tool (`%APPDATA%\StreamClipper\yt-dlp`)
+(`shorts-scheduler.sqlite3`) and the downloaded caption tool (`%APPDATA%\Shortlark\yt-dlp`)
 are removed when the app starts; the installer removes the task too. Shorts that were waiting
 to upload move to Review so you can approve them. Videos the old scheduler already scheduled
 on YouTube are not changed.
@@ -372,7 +372,7 @@ the canvas.
 | Message / symptom | Fix |
 |---|---|
 | *OBS is not reachable at localhost:4455* | Start OBS; tick *Enable WebSocket server*; check the port. |
-| *OBS rejected the WebSocket password* | `shortlark setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\StreamClipper\.env`. |
+| *OBS rejected the WebSocket password* | `shortlark setup` again, or fix `STREAMCLIPPER_OBS_PASSWORD` in `%APPDATA%\Shortlark\.env`. |
 | Facecam WARN in doctor | The live scene doesn't show a source with that exact name. Run `shortlark sources` and copy the name. |
 | Every clip is a centre crop | The cam was hidden or OBS was unreachable when you pressed the hotkey. Set `clip.fallback_facecam` to your usual cam box. |
 | *Replay buffer NOT running* | Click *Start Replay Buffer*, or enable auto-start in OBS's Output settings. |
@@ -390,14 +390,14 @@ the canvas.
 | A replay was skipped | Pressed twice within 5 s, the file was tiny/corrupt, or it existed before `run` started. See the log. |
 | The window looks plain and old | WebView2 is missing; install Microsoft's Evergreen Bootstrapper from <https://developer.microsoft.com/microsoft-edge/webview2/consumer/>. |
 | Someone is helping you | **Logs > Copy for help** copies recent log lines. Keys and passwords are never in the logs. |
-| Logs | `%APPDATA%\StreamClipper\logs\stream-clipper.log` (also the **Logs** page) |
+| Logs | `%APPDATA%\Shortlark\logs\stream-clipper.log` (also the **Logs** page) |
 
 ---
 
 ## Sharing with someone else
 
 Give them the release zip (or this repo), **not** your files from
-`%APPDATA%\StreamClipper`. Each person must:
+`%APPDATA%\Shortlark`. Each person must:
 
 1. sign in with their own YouTube channel. Never share your `token.json`: anyone with it can
    upload to your channel,

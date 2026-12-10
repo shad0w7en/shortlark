@@ -28,7 +28,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [InstallDelete]
 ; The app was called Stream Clipper before 1.2. Same AppId, so this upgrades in place;
-; remove the old program files and shortcuts. Settings in %APPDATA%\StreamClipper are kept.
+; remove the old program files and shortcuts. Settings are kept (1.6.2 moves %APPDATA%\StreamClipper to %APPDATA%\Shortlark on first start).
 Type: files; Name: "{app}\StreamClipperGUI.exe"
 Type: files; Name: "{app}\StreamClipper.exe"
 Type: files; Name: "{app}\StreamClipperTray.exe"

@@ -5,6 +5,15 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-10
+
+### Changed
+- Shortlark's folder is now `%APPDATA%\Shortlark` (was `%APPDATA%\StreamClipper`). The first
+  time 1.6.2 starts, the old folder is moved there with your settings, sign-in, upload list
+  and logs, so there's nothing to set up again. If an older Shortlark still has the folder
+  open, it is copied instead and the old copy of your sign-in is deleted, so your sign-in is
+  only ever kept in one place.
+
 ## [1.6.1] - 2026-12-10
 
 ### Fixed

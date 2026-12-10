@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     problems = scan(candidate_files(sys.argv[1:] if argv is None else argv))
     if problems:
         print("Possible secrets found:\n  " + "\n  ".join(problems))
-        print("\nMove secrets to %APPDATA%\\StreamClipper (see README) and try again.")
+        print("\nMove secrets to %APPDATA%\\Shortlark (see README) and try again.")
         return 1
     print("Secret scan: nothing found.")
     return 0

@@ -1,4 +1,4 @@
 """Shortlark: OBS replay buffer -> vertical YouTube Shorts."""
 
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 APP_NAME = "Shortlark"

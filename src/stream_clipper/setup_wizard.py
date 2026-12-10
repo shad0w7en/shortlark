@@ -4,8 +4,8 @@
 2. Connects to OBS (asks for the WebSocket password locally, hidden as you type).
 3. Reads OBS's Recording Path so replays are found automatically.
 4. Lets you pick the facecam source from a list.
-5. Copies your client_secret.json into %APPDATA%\\StreamClipper and offers YouTube login.
-6. Writes everything to %APPDATA%\\StreamClipper\\.env (and config.toml if you have none).
+5. Copies your client_secret.json into %APPDATA%\\Shortlark and offers YouTube login.
+6. Writes everything to %APPDATA%\\Shortlark\\.env (and config.toml if you have none).
 """
 
 from __future__ import annotations

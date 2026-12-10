@@ -1,9 +1,9 @@
 # Shortlark configuration.
-# Copy to config.toml (next to where you run the app, or into %APPDATA%\StreamClipper).
+# Copy to config.toml (next to where you run the app, or into %APPDATA%\Shortlark).
 # Every value can also be set in .env or as an environment variable named
 # STREAMCLIPPER_<SECTION>_<KEY>, e.g. STREAMCLIPPER_OBS_PASSWORD.
 # Precedence: environment > .env > config.toml > built-in defaults.
-# Keep secrets (OBS password) in %APPDATA%\StreamClipper\.env, not here.
+# Keep secrets (OBS password) in %APPDATA%\Shortlark\.env, not here.
 
 [obs]
 host = "localhost"
@@ -61,8 +61,8 @@ notify_subscribers = false
 delete_clip_after_upload = false
 max_attempts = 10
 limit_pause_hours = 6.0
-client_secret_file = ""    # empty = %APPDATA%\StreamClipper\client_secret.json
-token_file = ""            # empty = %APPDATA%\StreamClipper\token.json
+client_secret_file = ""    # empty = %APPDATA%\Shortlark\client_secret.json
+token_file = ""            # empty = %APPDATA%\Shortlark\token.json
 # Suggested publish times on the Review page (India time). You choose the time per Short.
 shorts_window_enabled = true
 shorts_window_start = "10:00"
