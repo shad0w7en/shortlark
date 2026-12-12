@@ -49,6 +49,7 @@ stream_clipper = ["data/*", "data/ui/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # tests import helpers from other test files (tests.test_desktop_ai)
 addopts = "-ra"
 markers = ["ffmpeg: needs a real ffmpeg binary"]
 filterwarnings = ["ignore:.*deprecated - use.*"]
