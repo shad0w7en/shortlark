@@ -81,13 +81,11 @@ def plan_layout(snap: ObsSnapshot | None, vw: int, vh: int, cfg: ClipConfig) -> 
     reason = ""
     if snap is not None and snap.ok and snap.facecam_visible and snap.facecam is not None:
         if snap.coverage >= cfg.fullscreen_threshold:
-            fx = vw / canvas_w
-            return LayoutPlan(
-                "single",
-                f"facecam covers {snap.coverage:.0%} of the screen",
-                single=centre_crop_9x16(vw, vh, snap.facecam.cx * fx, aspect),
-                output_w=output_w, output_h=output_h,
-            )
+            # Full-screen cam: keep the whole frame in the middle, blurred above and below,
+            # instead of cutting a tall strip out of it.
+            return LayoutPlan("blur", f"facecam covers {snap.coverage:.0%} of the screen: "
+                              "whole frame, blurred above and below",
+                              output_w=output_w, output_h=output_h)
         cam_canvas = snap.facecam
         reason = f"facecam found in scene '{snap.scene}'"
     else:

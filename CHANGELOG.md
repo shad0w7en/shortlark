@@ -5,6 +5,10 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Changed
+- When your facecam fills the screen, the Short keeps the whole frame in the middle with a
+  blurred copy above and below, instead of cutting a tall strip out of it.
+
 ## [1.7.0] - 2026-12-11
 
 ### Added

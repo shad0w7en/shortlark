@@ -32,11 +32,10 @@ def test_stacked_layout_crops(fake_obs):
     assert all(v % 2 == 0 for v in (f.x, f.y, f.w, f.h, g.x, g.y, g.w, g.h))
 
 
-def test_fullscreen_cam_gives_single(fake_obs):
+def test_fullscreen_cam_keeps_the_whole_frame_with_blur_above_and_below(fake_obs):
     p = plan_layout(snap_for(fake_obs, "Talking"), 1920, 1080, ClipConfig())
-    assert p.kind == "single"
-    assert p.single.h == 1080 and p.single.w == 606
-    assert abs(p.single.x + p.single.w / 2 - 960) <= 2
+    assert p.kind == "blur" and "whole frame" in p.reason
+    assert (p.output_w, p.output_h) == (1080, 1920)
 
 
 def test_hidden_cam_without_fallback_is_centre_crop(fake_obs):
@@ -84,7 +83,7 @@ def test_square_stacked_layout_uses_configured_split(fake_obs):
 def test_threshold_is_configurable(fake_obs):
     s = snap_for(fake_obs, "Centered")  # 25% coverage
     assert plan_layout(s, 1920, 1080, ClipConfig()).kind == "stacked"
-    assert plan_layout(s, 1920, 1080, ClipConfig(fullscreen_threshold=0.2)).kind == "single"
+    assert plan_layout(s, 1920, 1080, ClipConfig(fullscreen_threshold=0.2)).kind == "blur"
 
 
 def test_zoom_shrinks_gameplay_crop(fake_obs):

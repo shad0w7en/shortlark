@@ -78,7 +78,7 @@ def _check_output(fp: Path, out: Path, duration: float):
     return info
 
 
-@pytest.mark.parametrize("scene,kind", [("Gameplay", "stacked"), ("Talking", "single"),
+@pytest.mark.parametrize("scene,kind", [("Gameplay", "stacked"), ("Talking", "blur"),
                                         ("Mirrored", "stacked"), ("Offcanvas", "stacked")])
 def test_encode_layouts(tmp_path, replay_file, fake_obs, scene, kind):
     ff, fp = tools()
