@@ -165,6 +165,11 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
   **Try uploads now** on the Dashboard. To upload more than 100 a day, ask Google for more
   quota with its YouTube API quota extension form; don't use extra Google projects, which
   YouTube's rules forbid.
+- **"Uploads for today on Shortlark are used up":** Shortlark set a daily upload limit for
+  your channel. Your approved Shorts stay in the list and upload after midnight UTC by
+  themselves.
+- **A notice at the top of the Dashboard:** a message from Shortlark, for example that AI
+  titles are paused for a while. Nothing to do; it goes away when Shortlark removes it.
 - **Approved clips sit at "Waiting to upload":** Shortlark uploads only while the **Clipper** is on
   (in the window or the tray app). Press **Start**, or press **Upload now** in **Your
   Shorts** to upload them without watching OBS.

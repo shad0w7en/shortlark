@@ -211,6 +211,9 @@ async function dashboard() {
   return [
     pageHeader("Dashboard", d.headline,
       d.review ? h("a", { class: "button primary", href: "#review" }, `Review ${plural(d.review, "Short")}`) : null),
+    // The owner's notice from shortlark.in (text only, never HTML).
+    d.notice ? h("div", { class: "note", role: "status" },
+      h("span", {}, h("strong", {}, "Notice from Shortlark: "), d.notice.text)) : null,
     h("div", { class: "grid" },
       h("div", { class: "tile" }, h("div", { class: "label" }, "Clipper"),
         h("div", { class: "value" }, h("span", { class: `dot ${d.watching.active ? "on" : ""}` }),

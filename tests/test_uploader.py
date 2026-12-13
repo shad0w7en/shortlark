@@ -13,9 +13,12 @@ from stream_clipper.queue_db import DONE, FAILED, PENDING, UploadQueue
 from stream_clipper.uploader import (
     BACKOFF_CAP,
     KEY_AUTH_PAUSED,
+    KEY_LIMIT_REASON,
     KEY_LIMIT_UNTIL,
+    SHORTLARK_LIMIT,
     UploadWorker,
     backoff_seconds,
+    limit_reason_text,
 )
 from stream_clipper.youtube import UploadResult
 
@@ -358,3 +361,56 @@ def test_backoff_has_jitter_and_honours_retry_after(tmp_path):
     w2.jitter = lambda: 0.0
     assert w2.process_one() == "retry"
     assert q2.get(jid2).next_attempt_at == clock2.t + 900
+
+
+# ------------------------------------------------------- shortlark.in upload limit (1.8)
+class SignedInYT(FakeYT):
+    """A client that can give shortlark.in a token, like the real one."""
+
+    def access_token(self) -> str:
+        return "ya29.token"
+
+
+def with_check(tmp_path, monkeypatch, answer, script):
+    from stream_clipper import shortlark_service
+
+    asked = []
+
+    def check(token):
+        asked.append(token)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(shortlark_service, "upload_check", check)
+    w, q, jid, _fake, clock, _clip, _token = setup(tmp_path, [])
+    fake = SignedInYT(script)
+    w.client_factory = lambda: fake
+    return w, q, jid, fake, clock, asked
+
+
+def test_shortlark_limit_pauses_uploads_until_its_time_without_uploading(tmp_path, monkeypatch):
+    w, q, jid, fake, clock, asked = with_check(
+        tmp_path, monkeypatch, ("This channel has made its 5 uploads for today.", 3600.0), [])
+    assert w.process_one() == "retry"
+    assert asked == ["ya29.token"] and fake.calls == []
+    job = q.get(jid)
+    assert job.status == PENDING and job.attempts == 0
+    assert job.next_attempt_at == clock.t + 3600
+    assert float(q.get_state(KEY_LIMIT_UNTIL)) == clock.t + 3600
+    assert q.get_state(KEY_LIMIT_REASON) == SHORTLARK_LIMIT
+    assert w.process_one() == "paused"
+    assert "Shortlark" in limit_reason_text(SHORTLARK_LIMIT)
+
+
+def test_upload_goes_ahead_when_shortlark_allows_or_fails(tmp_path, monkeypatch):
+    w, _q, _jid, fake, _clock, asked = with_check(
+        tmp_path, monkeypatch, None, [UploadResult("vid1", "private")])
+    assert w.process_one() == "done" and asked == ["ya29.token"]
+    assert len(fake.calls) == 1
+
+    (tmp_path / "b").mkdir()
+    w2, q2, jid2, _fake2, _c2, _a2 = with_check(
+        tmp_path / "b", monkeypatch, RuntimeError("boom"), [UploadResult("vid2", "private")])
+    assert w2.process_one() == "done"
+    assert q2.get(jid2).status == DONE

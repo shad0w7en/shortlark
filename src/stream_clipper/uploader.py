@@ -7,6 +7,9 @@ Error handling:
   LIMIT      uploadLimitExceeded / quotaExceeded: pause ALL uploads (quota: until just after
              midnight Pacific; channel limit: limit_pause_hours) and resume by themselves.
              The job keeps its attempt count (it wasn't the job's fault).
+  SHORTLARK  shortlark.in says the channel's upload limit for today is reached (1.8): pause
+             all uploads until its Retry-After (midnight UTC), like a YouTube limit. If
+             shortlark.in doesn't answer, the upload goes ahead.
   AUTH       pause all uploads and notify; resumes when the login is renewed
              (shortlark youtube-login) - detected via the token file changing.
   TRANSIENT  retry this job with exponential backoff: 60s, 120s, ... capped at 6h, until
@@ -54,6 +57,7 @@ KEY_LIMIT_UNTIL = "youtube.limit_until"
 KEY_LIMIT_REASON = "youtube.limit_reason"
 KEY_AUTH_PAUSED = "youtube.auth_paused"
 KEY_AUTH_TOKEN_MTIME = "youtube.auth_token_mtime"
+SHORTLARK_LIMIT = "shortlarkLimit"   # KEY_LIMIT_REASON when shortlark.in said no
 OTHER_APP_CHECK_SECONDS = 30.0   # how often a waiting app checks if the other one stopped
 
 
@@ -70,6 +74,9 @@ def limit_reason_text(reason: str | None) -> str:
     if reason == "uploadLimitExceeded":
         return ("YouTube's daily upload limit for this channel is reached (verifying the "
                 "channel's phone number in YouTube Studio raises it)")
+    if reason == SHORTLARK_LIMIT:
+        return ("this channel's uploads for today on Shortlark are used up (they start "
+                "again after midnight UTC)")
     if reason == "quotaExceeded":
         return ("this Google project's uploads for today are used up (YouTube resets them at "
                 "midnight Pacific Time)")
@@ -160,6 +167,10 @@ class UploadWorker:
         try:
             if self._client is None:
                 self._client = self.client_factory()
+            refusal = self._shortlark_says_wait()
+            if refusal:
+                self._clear_progress()
+                return self._pause_for_shortlark(job, *refusal)
             res = self._client.upload(
                 Path(job.clip_path), job.title, job.description, job.tags, job.privacy,
                 category_id=self.cfg.category_id, made_for_kids=self.cfg.made_for_kids,
@@ -199,6 +210,32 @@ class UploadWorker:
         percent = max(0, min(100, int(done * 100)))
         self.queue.set_state(KEY_UPLOAD_PROGRESS,
                              json.dumps({"job_id": job_id, "percent": percent}))
+
+    def _shortlark_says_wait(self) -> tuple[str, float] | None:
+        """Ask shortlark.in before uploading, when this build can give it a token. Never
+        stops an upload because of a problem on our side: any error means go ahead."""
+        token_provider = getattr(self._client, "access_token", None)
+        if not callable(token_provider):
+            return None
+        from stream_clipper import shortlark_service
+
+        try:
+            return shortlark_service.upload_check(token_provider())
+        except Exception as exc:
+            log.debug("step=upload_check Skipped: %s", exc)
+            return None
+
+    def _pause_for_shortlark(self, job: Job, message: str, wait: float) -> str:
+        now = self.clock()
+        until = now + wait
+        self.queue.mark_retry(job.id, until, message, LIMIT, count_attempt=False)
+        self.queue.set_state(KEY_LIMIT_UNTIL, str(until))
+        self.queue.set_state(KEY_LIMIT_REASON, SHORTLARK_LIMIT)
+        hours = wait / 3600
+        log.warning("step=upload job=%d source=shortlark.in %s Pausing uploads for %.1f h.",
+                    job.id, message, hours)
+        self.notifier.notify("Uploads paused", f"{message} (about {hours:.0f} h)")
+        return "retry"
 
     def _report_upload(self) -> None:
         """Count the upload on shortlark.in, in the background so it never delays the

@@ -8,6 +8,9 @@
   has one. It sends the clip's sound, never anything read from YouTube.
 * After each upload the app tells shortlark.in, so the owner can see usage per channel.
 * "Delete my data" asks shortlark.in to delete what it keeps about the channel at once.
+* Before each upload the app asks whether the channel is under its daily upload limit, if
+  the owner set one (1.8). No answer means go ahead: the website never holds Shorts back.
+* The Dashboard shows the owner's notice from shortlark.in (1.8), read without any sign-in.
 
 Every request to shortlark.in carries the user's short-lived YouTube access token, which the
 server checks with Google (it must be issued to Shortlark's client). Nothing else
@@ -121,6 +124,50 @@ def post(path: str, token: str, body: dict[str, Any], timeout: float) -> Service
         body=parsed if isinstance(parsed, dict) else {},
         retry_after=_retry_after(headers.get("Retry-After") if headers else None),
     )
+
+
+UPLOAD_CHECK_MAX_WAIT = 24 * 3600.0
+MAX_NOTICE_CHARS = 300
+
+
+def upload_check(token: str) -> tuple[str, float] | None:
+    """Ask shortlark.in whether this channel may upload now. Returns None to go ahead, or
+    (message, seconds to wait) when the channel's upload limit for today is reached.
+    Every other answer, and no answer at all, goes ahead."""
+    try:
+        response = post("/api/v1/usage/upload-check", token, {}, timeout=10)
+    except ServiceUnreachable as exc:
+        log.info("step=upload_check source=shortlark.in Not reached (%s); uploading anyway.",
+                 exc)
+        return None
+    if response.status == 429 and response.error_code == "quota_exceeded":
+        wait = min(response.retry_after or 3600.0, UPLOAD_CHECK_MAX_WAIT)
+        message = response.error_message or "This channel's uploads for today are used up."
+        return message, max(60.0, wait)
+    if response.status != 200:
+        log.debug("step=upload_check Upload check not answered (HTTP %s); uploading anyway.",
+                  response.status)
+    return None
+
+
+def fetch_status(timeout: float = 10) -> dict[str, Any] | None:
+    """The owner's switches and notice: {"ai_titles", "ai_edits", "message"}, or None
+    when shortlark.in can't be reached or answers something else. Sends nothing about the
+    user: no sign-in, no channel."""
+    request = urllib.request.Request(service_url() + "/api/v1/status",
+                                     headers={"User-Agent": USER_AGENT}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError, ValueError) as exc:
+        log.debug("step=status Could not read shortlark.in's status: %s", exc)
+        return None
+    if not isinstance(body, dict):
+        return None
+    message = body.get("message")
+    return {"ai_titles": body.get("aiTitles") is not False,
+            "ai_edits": body.get("aiEdits") is not False,
+            "message": message.strip()[:MAX_NOTICE_CHARS] if isinstance(message, str) else ""}
 
 
 def report_upload(token_provider: Callable[[], str]) -> None:

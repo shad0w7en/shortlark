@@ -27,6 +27,7 @@ from stream_clipper.log import get_logger
 
 log = get_logger("desktop")
 UI_PREFS_FILE = "ui.json"
+NOTICE_REFRESH_SECONDS = 600.0   # how often the Dashboard re-reads shortlark.in's notice
 THEMES = ("system", "light", "dark")
 LOG_FILE = "stream-clipper.log"
 LOG_LINE = re.compile(
@@ -113,6 +114,11 @@ class DesktopApi(ControlApi):
         self._starting: threading.Event | None = None
         self._watch_status = "Not watching"
         self._window: Any = None         # set by attach(); private so the page can't reach it
+        self._notice: dict[str, Any] | None = None   # shortlark.in's status, when read
+        self._notice_at = float("-inf")
+        self._notice_fetching = False
+        self._start_thread: Callable[[Callable[[], None]], None] = lambda target: \
+            threading.Thread(target=target, daemon=True, name="service-notice").start()
 
     def attach(self, window: Any) -> None:
         self._window = window
@@ -239,7 +245,41 @@ class DesktopApi(ControlApi):
             "review": to_review,
             "today": self._today(now, to_review, len(upcoming)),
             "upcoming": upcoming[:5],
+            "notice": self._service_notice(),
         }
+
+    def _service_notice(self) -> dict[str, str] | None:
+        """The owner's notice from shortlark.in, for the Dashboard. Read in the background
+        at most every 10 minutes, so the page never waits for the website."""
+        with self._task_lock:
+            due = (self._clock() - self._notice_at >= NOTICE_REFRESH_SECONDS
+                   and not self._notice_fetching)
+            if due:
+                self._notice_fetching = True
+        if due:
+            self._start_thread(self._refresh_notice)
+        data = self._notice
+        if not data:
+            return None
+        text = data["message"]
+        if not text and not data["ai_titles"] and self._safe_cfg().youtube.ai_titles:
+            text = ("Shortlark's AI titles are switched off for now. Your Shorts keep their "
+                    "template titles.")
+        return {"text": text} if text else None
+
+    def _refresh_notice(self) -> None:
+        from stream_clipper import shortlark_service
+
+        try:
+            data = shortlark_service.fetch_status()
+        except Exception as exc:  # only a notice; never break the Dashboard for it
+            log.debug("Could not read shortlark.in's notice: %s", exc)
+            data = None
+        with self._task_lock:
+            if data is not None:
+                self._notice = data
+            self._notice_at = self._clock()
+            self._notice_fetching = False
 
     def _today(self, now: float, to_review: int, scheduled: int) -> dict[str, Any]:
         """Today's numbers. Uploads left is this app's own count: YouTube doesn't tell apps

@@ -643,3 +643,48 @@ def test_upload_now_says_when_uploading_is_turned_off(monkeypatch):
     api = make_api()
     monkeypatch.setattr(api, "_safe_cfg", lambda: cfg)
     assert "turned off in Settings" in api.upload_now(None)["message"]
+
+
+# ------------------------------------------------------------ owner's notice (1.8)
+def notice_api(monkeypatch, *answers):
+    from stream_clipper import shortlark_service
+
+    answers = list(answers)
+    asked = []
+
+    def fetch(timeout=10):
+        asked.append(1)
+        return answers.pop(0)
+
+    monkeypatch.setattr(shortlark_service, "fetch_status", fetch)
+    times = [NOW]
+    api = DesktopApi(clock=lambda: times[0], opener=print, file_opener=print)
+    api._start_thread = lambda target: target()     # read the notice at once in tests
+    return api, asked, times
+
+
+def test_dashboard_shows_the_owners_notice_and_rereads_it_every_10_minutes(monkeypatch):
+    api, asked, times = notice_api(
+        monkeypatch,
+        {"ai_titles": True, "ai_edits": True, "message": "Back at 18:00 UTC."},
+        {"ai_titles": True, "ai_edits": True, "message": ""})
+    assert api.dashboard()["notice"] == {"text": "Back at 18:00 UTC."}
+    times[0] = NOW + 300
+    assert api.dashboard()["notice"] == {"text": "Back at 18:00 UTC."}
+    assert len(asked) == 1
+    times[0] = NOW + 601
+    assert api.dashboard()["notice"] is None
+    assert len(asked) == 2
+
+
+def test_dashboard_says_when_ai_titles_are_switched_off(monkeypatch):
+    api, _asked, _t = notice_api(monkeypatch, {"ai_titles": False, "ai_edits": True, "message": ""})
+    assert "AI titles are switched off" in api.dashboard()["notice"]["text"]
+
+
+def test_dashboard_keeps_the_last_notice_when_the_website_is_down(monkeypatch):
+    api, _asked, times = notice_api(
+        monkeypatch, {"ai_titles": True, "ai_edits": True, "message": "Hi"}, None)
+    api.dashboard()
+    times[0] = NOW + 700
+    assert api.dashboard()["notice"] == {"text": "Hi"}

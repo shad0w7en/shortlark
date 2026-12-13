@@ -5,6 +5,14 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+### Added
+- The Dashboard shows a **notice from Shortlark** when there is one, for example when AI
+  titles are paused for maintenance. The app reads it from shortlark.in every 10 minutes,
+  without sending anything about you or your channel.
+- Before each upload the app asks shortlark.in whether your channel has uploads left today,
+  in case Shortlark set a daily upload limit. If not, uploads pause until midnight UTC and
+  start again by themselves. If shortlark.in can't be reached, the upload goes ahead.
+
 ### Changed
 - When your facecam fills the screen, the Short keeps the whole frame in the middle with a
   blurred copy above and below, instead of cutting a tall strip out of it.

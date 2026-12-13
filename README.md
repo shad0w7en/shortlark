@@ -46,7 +46,11 @@ upload it. **Upcoming** shows Shorts you scheduled and when they go public. OBS 
 still required for replay capture. From 1.5, release builds sign in through Shortlark's own
 Google app and AI titles come from shortlark.in (free, 10 Shorts per channel a day), so
 there is no Google project or AI key to set up. Running from source without that client
-file still uses your own Google client (YouTube setup below).
+file still uses your own Google client (YouTube setup below). From 1.8 the Dashboard shows
+a notice from Shortlark when there is one (for example, AI titles paused for maintenance),
+and before each upload the app asks shortlark.in whether the channel has uploads left
+today, in case Shortlark set a daily upload limit. If shortlark.in can't be reached, the
+upload goes ahead.
 
 The window uses Microsoft Edge WebView2, which comes with Windows 11 and almost every
 Windows 10 PC. If it is missing, the installer offers Microsoft's download page, and
@@ -169,6 +173,7 @@ user. Secrets never go in the project folder.
 |---|---|---|
 | **API quota** | `videos.insert` has a dedicated bucket of **100 uploads/day** (1 unit per call). Other API methods share a **10,000-unit/day** bucket; quota resets at midnight Pacific Time. | Only approved Shorts are uploaded. When the upload bucket is used up (YouTube reports `quotaExceeded`, or 429 `rateLimitExceeded` for "Video Uploads per day"), uploads pause until midnight Pacific Time without using up attempts. The Dashboard's **Today** card shows uploads left by this app's own count; YouTube has no API for remaining quota. For more, use Google's YouTube API quota extension form; the developer policies allow one API project per app, so don't spread uploads over extra projects. |
 | **Channel daily upload limit** | Separate from API quota. YouTube doesn't publish a number. Verifying the channel's phone number in *YouTube Studio > Settings > Channel > Feature eligibility* gives a higher daily limit. | On `uploadLimitExceeded`, pauses for `limit_pause_hours` (default 6) and tries again. **Try uploads now** on the Dashboard (or signing in again, or `queue retry --now`) tries at once. |
+| **Shortlark's upload limit** (1.8) | None unless Shortlark sets one for every channel or for yours. | Before each upload the app asks shortlark.in. If the channel's uploads for today are used up, uploads pause until midnight UTC and start again by themselves; **Try uploads now** asks again. No answer from shortlark.in means the upload goes ahead. |
 | **API compliance audit** | Google's current upload guide says uploads from unverified API projects are not restricted to private and an API Compliance Audit is not required to upload public or unlisted videos. Channel/account restrictions can still affect publishing. | Uploads use the visibility you chose when approving; a scheduled Short is uploaded private with YouTube's `publishAt`, so YouTube makes it public at that time. The uploader warns if YouTube reports another privacy. |
 | **Testing-mode login** | Refresh tokens expire after **7 days**. | Pauses uploads (AUTH), shows a toast explaining the fix, and resumes when you log in again. |
 | **Shorts length** | Vertical or square videos up to **3 minutes** count as Shorts. | Clips longer than `max_seconds` (180) keep the last 3 minutes. |

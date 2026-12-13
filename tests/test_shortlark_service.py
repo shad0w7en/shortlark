@@ -18,6 +18,7 @@ from stream_clipper.config import Config
 from stream_clipper.desktop_api import DesktopApi
 
 ROOT = Path(__file__).resolve().parents[1]
+REAL_FETCH_STATUS = service.fetch_status   # conftest swaps it for a fake in every test
 CLIENT_ID = "123456789-abcdef.apps.googleusercontent.com"
 GOOD = {"title": "Clutch 1v4 on Ascent",
         "description": "Last round, last bullet.\n\n#valorant #clutch #ace"}
@@ -237,3 +238,74 @@ def test_upload_report_sends_nothing_about_the_video(monkeypatch):
     monkeypatch.setattr(service, "post", fake)
     service.report_upload(lambda: "ya29.token")
     assert fake.calls == [{"path": "/api/v1/usage/upload", "token": "ya29.token", "body": {}}]
+
+
+# ------------------------------------------------------------- upload check (1.8)
+def test_upload_check_goes_ahead_unless_the_limit_is_reached(monkeypatch):
+    fake = FakeService(
+        reply(200, {"uploadsToday": 2, "remainingToday": 3}),
+        error(429, "quota_exceeded", "This channel has made its 5 uploads for today.", 7200),
+        error(429, "rate_limited", "Too many requests.", 60),
+        reply(404, {}),
+        service.ServiceUnreachable("offline"),
+    )
+    monkeypatch.setattr(service, "post", fake)
+    assert service.upload_check("ya29.token") is None
+    assert service.upload_check("ya29.token") == (
+        "This channel has made its 5 uploads for today.", 7200)
+    assert service.upload_check("ya29.token") is None        # other refusals: go ahead
+    assert service.upload_check("ya29.token") is None        # an older website: go ahead
+    assert service.upload_check("ya29.token") is None        # no answer: go ahead
+    assert fake.calls[0] == {"path": "/api/v1/usage/upload-check", "token": "ya29.token",
+                             "body": {}}
+
+
+def test_upload_check_waits_at_least_a_minute_and_at_most_a_day(monkeypatch):
+    monkeypatch.setattr(service, "post", FakeService(
+        error(429, "quota_exceeded", "", 5), error(429, "quota_exceeded", "", 999_999)))
+    assert service.upload_check("t") == ("This channel's uploads for today are used up.", 60)
+    assert service.upload_check("t")[1] == 24 * 3600
+
+
+# ------------------------------------------------------------- notice (1.8)
+class FakeHttp:
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def test_status_reads_the_owners_notice_without_any_sign_in(monkeypatch):
+    seen = []
+
+    def urlopen(request, timeout):
+        seen.append(request)
+        return FakeHttp(json.dumps({"aiTitles": False, "aiEdits": True,
+                                    "message": "  Back at 18:00 UTC. " + "x" * 400}).encode())
+
+    monkeypatch.setattr(service.urllib.request, "urlopen", urlopen)
+    status = REAL_FETCH_STATUS()
+    assert status is not None
+    assert status["ai_titles"] is False and status["ai_edits"] is True
+    assert status["message"].startswith("Back at 18:00 UTC.") and len(status["message"]) == 300
+    assert seen[0].full_url == "https://shortlark.in/api/v1/status"
+    assert seen[0].get_method() == "GET"
+    assert seen[0].get_header("Authorization") is None
+
+
+@pytest.mark.parametrize("answer", [b"not json", b"[1, 2]", OSError("offline")])
+def test_status_is_none_when_unreadable(monkeypatch, answer):
+    def urlopen(request, timeout):
+        if isinstance(answer, Exception):
+            raise answer
+        return FakeHttp(answer)
+
+    monkeypatch.setattr(service.urllib.request, "urlopen", urlopen)
+    assert REAL_FETCH_STATUS() is None
