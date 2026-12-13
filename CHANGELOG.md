@@ -5,6 +5,8 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-13
+
 ### Added
 - The Dashboard shows a **notice from Shortlark** when there is one, for example when AI
   titles are paused for maintenance. The app reads it from shortlark.in every 10 minutes,
