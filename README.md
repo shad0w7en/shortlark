@@ -35,8 +35,10 @@ for download, setup, and your first clip.
 **Windows release (no Python or FFmpeg install needed).** From the
 [Releases page](https://github.com/shad0w7en/shortlark/releases), either download the
 portable ZIP and extract it, or run the Windows installer. Open `Shortlark.exe`. A setup
-wizard connects OBS and your YouTube channel. The window has a Dashboard, Review,
-Upcoming, Logs and Settings, in light or dark. The Dashboard's **Today** card shows uploads
+wizard connects OBS and your YouTube channel. The window has a Dashboard, Review, Shorts,
+Upcoming, Logs and Settings, in light or dark. From 1.8.1 it has the same look as the AI
+build: a dark sidebar, a step tracker on every Short, and **Delete**, **Retry upload** and
+**Back to Review** wherever a Short is listed. The Dashboard's **Today** card shows uploads
 left today, Shorts waiting for your review and how many are scheduled; **Your Shorts** shows
 live progress (making a Short, writing an AI title, upload percentage, paused uploads with
 **Try uploads now**) and each recent Short's step. **Review** lists every Short waiting for

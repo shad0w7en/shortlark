@@ -97,8 +97,9 @@ badge counts it. On the **Review** page, for each Short:
 
 1. Press **Watch clip** to check it.
 2. Check the **title**, **description** and **tags**. With AI titles on, a suggestion
-   appears after a moment; **Write with AI again** asks for another one. You can change any
-   of it.
+   appears after a moment; **Write with AI again** asks for another one. Shorts made
+   before AI titles were on keep their plain title until you press it. You can change any
+   of it. **Delete** removes a Short you don't want (the file and its entry).
 3. Choose when it goes public:
    - **Schedule** (a suggested time is filled in, at least 15 minutes ahead): it is
      uploaded now as private and YouTube makes it public at that time.

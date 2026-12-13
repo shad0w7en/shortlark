@@ -5,6 +5,18 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-13
+
+### Changed
+- **New window look**, the same as Shortlark AI: a dark sidebar, a pipeline strip on the
+  Dashboard, and a step tracker on each Short (made, review, approved, uploading, on YouTube).
+
+### Added
+- **Delete** on every Short: removes the clip file and its entry. A Short already on
+  YouTube stays there.
+- A discarded Short can go **Back to Review**, and a failed upload has
+  **Retry upload**.
+
 ## [1.8.0] - 2026-12-13
 
 ### Added
