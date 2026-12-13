@@ -202,7 +202,10 @@ def test_plain_log_view_reads_times_naturally():
 
     assert entry["detail"] is False and entry["area"] == "review"
     assert "2026-12-09T" not in entry["message"]
-    assert entry["message"] == "Approved: goes public Wed 9 Dec, 22:00."
+    # Shown in the PC's own time zone, so the expected text depends on where tests run.
+    local = datetime.fromisoformat("2026-12-09T22:00:00+05:30").astimezone()
+    assert entry["message"] == (
+        f"Approved: goes public {local:%a} {local.day} {local:%b}, {local:%H:%M}.")
 
 
 def test_problem_filter_reads_the_log_file():

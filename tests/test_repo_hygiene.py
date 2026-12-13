@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,7 +59,7 @@ def test_windows_installer_paths_resolve_from_repository_root():
             break
         if line.startswith(("LicenseFile=", "OutputDir=")):
             key, value = line.split("=", 1)
-            setup[key] = value
+            setup[key] = PureWindowsPath(value).as_posix()   # Windows paths, also on Linux
 
     assert (script.parent / setup["LicenseFile"]).resolve() == (ROOT / "LICENSE").resolve()
     assert (script.parent / setup["OutputDir"]).resolve() == ROOT.resolve()
