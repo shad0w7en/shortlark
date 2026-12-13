@@ -88,6 +88,14 @@ def _log_area(logger: str) -> str:
     return "app"
 
 
+def _all_drafts_message(count: int) -> str:
+    if count == 0:
+        return "Every Short in Review already has an AI title."
+    shorts = "Short" if count == 1 else "Shorts"
+    return (f"Writing AI titles for {count} {shorts}, one at a time. They stop if today's "
+            "AI titles run out.")
+
+
 def _when(value: str | float | None) -> str:
     """Local, short and readable: 'Mon 7 Dec, 22:00'."""
     if not value:
@@ -481,6 +489,42 @@ class DesktopApi(ControlApi):
         if not started["started"]:
             return started | {"ok": False}
         return started | {"ok": True, "message": "Writing a new AI title…"}
+
+    def redraft_all(self) -> dict[str, Any]:
+        """Ask the AI for titles for every Short in review that has none yet."""
+        cfg = self._safe_cfg()
+        if not self._signed_in(cfg):
+            return {"ok": False, "message": "Sign in to YouTube first: AI titles need it."}
+        if self._engine is not None:
+            ids = self._engine.drafts.request_all()
+            return {"ok": bool(ids), "message": _all_drafts_message(len(ids))}
+
+        def work() -> str:
+            from stream_clipper.engine import draft_writer
+            from stream_clipper.ffmpeg import find_ffmpeg
+
+            ffmpeg = find_ffmpeg(cfg.paths.ffmpeg)
+            if ffmpeg is None:
+                raise OSError("FFmpeg was not found. Run Check setup in Settings.")
+            with self._uploads() as uploads:
+                writer = draft_writer(cfg, uploads, ffmpeg, None)
+                ids = writer.request_all()
+                if not ids:
+                    return _all_drafts_message(0)
+                writer.run_pending()
+                ready = sum(1 for i in ids if (j := uploads.get(i)) and j.draft_status == "ready")
+            done = f"AI titles written for {ready} of {len(ids)} Shorts."
+            return f"{done} {writer.limited}" if writer.limited else done
+
+        with self._uploads() as uploads:
+            waiting = sum(1 for j in uploads.list(status="review")
+                          if j.draft_status in ("none", "failed"))
+        if not waiting:
+            return {"ok": False, "message": _all_drafts_message(0)}
+        started = self._background("draft", work)
+        if not started["started"]:
+            return started | {"ok": False}
+        return started | {"ok": True, "message": _all_drafts_message(waiting)}
 
     def open_clip(self, job_id: int) -> dict[str, Any]:
         """Play the clip in the PC's video player, to watch it before approving."""

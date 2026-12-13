@@ -153,6 +153,52 @@ def test_a_new_ai_draft_needs_a_sign_in_and_goes_to_the_running_writer(monkeypat
     assert api.redraft(jid)["ok"] is True and asked == [jid]
 
 
+
+def test_write_all_ai_titles_needs_a_sign_in_and_goes_to_the_running_writer(monkeypatch):
+    from types import SimpleNamespace
+
+    with UploadQueue(paths.queue_db()) as q:
+        q.add("a.mp4", "T")
+    api = make_api()
+    assert api.redraft_all()["ok"] is False                      # not signed in
+    signed_in(monkeypatch)
+    api._engine = SimpleNamespace(drafts=SimpleNamespace(request_all=lambda: [1, 2]))
+    r = api.redraft_all()
+    assert r["ok"] is True and "2 Shorts" in r["message"]
+    api._engine = SimpleNamespace(drafts=SimpleNamespace(request_all=lambda: []))
+    assert "already has an AI title" in api.redraft_all()["message"]
+
+
+
+def test_write_all_ai_titles_without_the_clipper_running(monkeypatch):
+    from stream_clipper import engine, ffmpeg
+
+    with UploadQueue(paths.queue_db()) as q:
+        a = q.add("a.mp4", "T")
+        b = q.add("b.mp4", "T")
+    signed_in(monkeypatch)
+    monkeypatch.setattr(ffmpeg, "find_ffmpeg", lambda configured: Path("ffmpeg"))
+
+    class Writer:
+        limited = None
+
+        def __init__(self, uploads):
+            self.uploads = uploads
+
+        def request_all(self):
+            return self.uploads.request_all_drafts()
+
+        def run_pending(self):
+            self.uploads.set_draft(a, "ready", None, "AI", "")
+            self.uploads.set_draft(b, "failed", "Limit.")
+
+    monkeypatch.setattr(engine, "draft_writer", lambda cfg, uploads, ff, notify: Writer(uploads))
+    api = make_api()
+    r = api.redraft_all()
+    assert r["ok"] is True and r["started"] is True and "2 Shorts" in r["message"]
+    assert wait_for_task(api, "draft")["output"] == "AI titles written for 1 of 2 Shorts."
+
+
 def test_delete_my_data_runs_in_the_background(monkeypatch):
     from stream_clipper import app_actions
 

@@ -67,6 +67,35 @@ def test_the_draft_writer_fills_review_and_never_touches_an_approved_short(monke
     assert notes == ["Short ready for review"]
 
 
+
+def test_write_all_asks_once_per_short_and_stops_when_the_day_is_used(monkeypatch):
+    monkeypatch.setattr(ai_titles, "extract_audio", lambda ffmpeg, clip, workdir: b"ogg")
+    service = FakeWriterService(
+        ai_titles.Draft("AI one", "x #a #b #c", 9),
+        ai_titles.LimitedError("Used today's 10 AI titles.", 3600))
+    monkeypatch.setattr(ai_titles, "write_draft", service)
+    notes = []
+    with UploadQueue(paths.queue_db()) as q:
+        plain = [q.add(f"{n}.mp4", f"Template {n}") for n in "abcd"]
+        done = q.add("e.mp4", "Template e")
+        q.set_draft(done, DRAFT_READY, None, "Already AI", "")
+        approved = q.add("f.mp4", "Template f")
+        q.approve(approved, "Mine", "", [], "unlisted", None)
+        writer = ai_titles.DraftWriter(q, Path("ffmpeg"), lambda: lambda: "tok",
+                                       notify=lambda title, text: notes.append(title))
+
+        assert writer.request_all() == plain
+        assert writer.run_pending() == 2
+        assert q.get(plain[0]).title == "AI one"
+        for rest in plain[1:]:
+            assert q.get(rest).draft_status == DRAFT_FAILED
+            assert "ask again later" in q.get(rest).draft_error
+        assert service.answers == []                      # asked twice, not four times
+        assert q.get(done).title == "Already AI" and q.get(approved).title == "Mine"
+        assert notes == []                                # no toast for each one
+        assert q.request_all_drafts() == plain[1:]        # failed ones can be asked again
+
+
 def test_old_daily_task_scheduler_data_and_yt_dlp_are_removed():
     calls = []
 

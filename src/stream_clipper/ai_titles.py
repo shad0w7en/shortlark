@@ -158,6 +158,8 @@ class DraftWriter:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._quiet: set[int] = set()       # asked for in bulk: no toast for each one
+        self.limited: str | None = None     # the last draft hit the daily AI limit
 
     def request(self, job_id: int) -> bool:
         """Ask for a (new) draft of this clip. Only while it is in review."""
@@ -166,8 +168,18 @@ class DraftWriter:
             self._wake.set()
         return ok
 
+    def request_all(self) -> list[int]:
+        """Ask for drafts of every Short in review without an AI title. One at a time,
+        with no toast for each; it stops when the day's AI titles are used."""
+        ids = self.queue.request_all_drafts()
+        self._quiet.update(ids)
+        if ids:
+            self._wake.set()
+        return ids
+
     def write_one(self, job_id: int, clip_path: str) -> str:
         """Write one draft now. Returns the new draft status."""
+        self.limited = None
         if not self.queue.set_draft(job_id, DRAFT_WRITING):
             return ""                                   # approved or discarded meanwhile
         log.info("step=ai_draft job=%d Writing an AI title from the clip's sound.", job_id)
@@ -176,7 +188,8 @@ class DraftWriter:
             audio = extract_audio(self.ffmpeg, Path(clip_path), workdir)
             draft = write_draft(audio, self.token_provider_factory(), sleep=self.sleep)
         except LimitedError as exc:
-            self.queue.set_draft(job_id, DRAFT_FAILED, f"{exc} You can ask again later.")
+            self.limited = f"{exc} You can ask again later."
+            self.queue.set_draft(job_id, DRAFT_FAILED, self.limited)
             log.warning("step=ai_draft job=%d Limit reached: %s", job_id, exc)
             return DRAFT_FAILED
         except Exception as exc:
@@ -196,7 +209,17 @@ class DraftWriter:
             if not waiting:
                 return done
             job = waiting[0]
-            if self.write_one(job.id, job.clip_path) == DRAFT_READY and self.notify:
+            status = self.write_one(job.id, job.clip_path)
+            if self.limited:
+                # The rest would fail the same way: don't ask shortlark.in for each one.
+                for rest in waiting[1:]:
+                    self.queue.set_draft(rest.id, DRAFT_FAILED, self.limited)
+                    self._quiet.discard(rest.id)
+                self._quiet.discard(job.id)
+                return done + 1
+            quiet = job.id in self._quiet
+            self._quiet.discard(job.id)
+            if status == DRAFT_READY and self.notify and not quiet:
                 self.notify("Short ready for review",
                             f"{self.queue.get(job.id).title}\nCheck it in Shortlark, then "
                             "approve it to upload.")

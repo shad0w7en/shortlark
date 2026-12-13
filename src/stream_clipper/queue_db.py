@@ -383,6 +383,20 @@ class UploadQueue:
             self._db.commit()
             return cur.rowcount == 1
 
+    def request_all_drafts(self) -> list[int]:
+        """Ask for an AI draft of every clip in review that has none yet (or whose last try
+        failed). Returns their ids, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM uploads WHERE status=? AND draft_status IN (?,?) ORDER BY id",
+                (REVIEW, DRAFT_NONE, DRAFT_FAILED)).fetchall()
+            ids = [r["id"] for r in rows]
+            self._db.executemany(
+                "UPDATE uploads SET draft_status=?, draft_error=NULL, updated_at=? WHERE id=?",
+                [(DRAFT_WAITING, time.time(), i) for i in ids])
+            self._db.commit()
+        return ids
+
     def drafts_waiting(self) -> list[Job]:
         """Clips in review whose AI draft hasn't been written yet (or was interrupted)."""
         with self._lock:

@@ -44,7 +44,8 @@ live progress (making a Short, writing an AI title, upload percentage, paused up
 **Try uploads now**) and each recent Short's step. **Review** lists every Short waiting for
 you: change anything, pick *Schedule* (a suggested time is filled in), *Unlisted*, *Private*
 or *Public*, then press **Approve & upload**, or **Discard** to keep the file but never
-upload it. **Upcoming** shows Shorts you scheduled and when they go public. OBS Studio is
+upload it. **Write AI titles for all** asks for AI titles for every Short in Review that
+has none yet. **Upcoming** shows Shorts you scheduled and when they go public. OBS Studio is
 still required for replay capture. From 1.5, release builds sign in through Shortlark's own
 Google app and AI titles come from shortlark.in (free, 10 Shorts per channel a day), so
 there is no Google project or AI key to set up. Running from source without that client

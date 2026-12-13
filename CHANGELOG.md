@@ -5,6 +5,15 @@ versions follow SemVer.
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-13
+
+### Added
+- **Write AI titles for all** on the Review page: asks for an AI title and description for
+  every Short in Review that has none yet (or whose last try failed), one at a time, with no
+  pop-up for each. When the day's AI titles run out it stops and marks the rest, so you can
+  press it again tomorrow. Approved Shorts and Shorts that already have an AI title are left
+  alone.
+
 ## [1.8.1] - 2026-12-13
 
 ### Changed

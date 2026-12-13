@@ -98,7 +98,8 @@ badge counts it. On the **Review** page, for each Short:
 1. Press **Watch clip** to check it.
 2. Check the **title**, **description** and **tags**. With AI titles on, a suggestion
    appears after a moment; **Write with AI again** asks for another one. Shorts made
-   before AI titles were on keep their plain title until you press it. You can change any
+   before AI titles were on keep their plain title until you press it, or press
+   **Write AI titles for all** at the top of Review to do every one of them. You can change any
    of it. **Delete** removes a Short you don't want (the file and its entry).
 3. Choose when it goes public:
    - **Schedule** (a suggested time is filled in, at least 15 minutes ahead): it is
@@ -159,7 +160,8 @@ Shortlark follows your Windows light or dark setting; choose one in **Settings >
   YouTube** in Settings (see section 4).
 - **A Short isn't uploading:** it is waiting on the **Review** page until you approve it.
 - **"AI titles for today are used":** the channel's 10 free AI titles for the day are
-  used. Write the title yourself, or try **Write with AI again** tomorrow.
+  used. Write the title yourself, or try **Write with AI again** (or **Write AI titles for
+  all**) tomorrow.
 - **Uploads are paused:** YouTube allows each Google project 100 uploads a day, and each
   channel has its own daily upload limit. Uploads start again by themselves. After
   phone-verifying your channel in YouTube Studio (which raises the channel limit), press

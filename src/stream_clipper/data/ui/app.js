@@ -382,10 +382,21 @@ async function review() {
   const d = await api.review();
   const one = param ? d.items.filter((i) => String(i.job_id) === param) : [];
   const items = one.length ? one : d.items;
+  const noAiTitle = d.items.filter((i) => i.draft === "none" || i.draft === "failed").length;
+  const writeAll = d.ai_titles && !one.length && noAiTitle > 0
+    ? h("button", { disabled: !d.signed_in, onclick: async () => {
+        const r = await api.redraft_all(); toast(r.message);
+        render();
+        if (r.started) {
+          const done = await follow("draft", () => {});
+          toast(done.output || done.error || "Finished writing AI titles.");
+          if (location.hash.startsWith("#review")) render();
+        } } }, `Write AI titles for all (${noAiTitle})`)
+    : null;
   return [
     pageHeader(one.length ? "Review this Short" : "Review",
       one.length ? `${plural(d.items.length, "Short")} waiting in all.` : "Check each Short before it goes to YouTube. Nothing is uploaded until you approve it.",
-      one.length && d.items.length > 1 ? h("a", { class: "button", href: "#review" }, `See all ${d.items.length}`) : null),
+      one.length && d.items.length > 1 ? h("a", { class: "button", href: "#review" }, `See all ${d.items.length}`) : writeAll),
     param && !one.length ? h("div", { class: "note calm", role: "note" }, "That Short isn't waiting for review any more. Here is everything that is.") : null,
     d.signed_in ? null : h("div", { class: "note", role: "note" }, "Sign in to YouTube in Settings to approve and upload Shorts."),
     items.length ? items.map((item) => reviewItem(item, d.signed_in, d.ai_titles, one.length > 0))
