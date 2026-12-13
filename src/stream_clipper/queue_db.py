@@ -326,15 +326,27 @@ class UploadQueue:
             return cur.rowcount == 1
 
     def back_to_review(self, job_id: int) -> bool:
-        """Undo an approval before the upload starts, or bring a failed clip back to
-        review. Never touches a clip that is uploading or uploaded."""
+        """Undo an approval before the upload starts, or bring a failed or discarded clip
+        back to review. Never touches a clip that is uploading or uploaded."""
         with self._lock:
             cur = self._db.execute(
                 "UPDATE uploads SET status=?, approved_at=NULL, attempts=0, next_attempt_at=0,"
-                " updated_at=? WHERE id=? AND status IN (?,?)",
-                (REVIEW, time.time(), job_id, PENDING, FAILED))
+                " updated_at=? WHERE id=? AND status IN (?,?,?)",
+                (REVIEW, time.time(), job_id, PENDING, FAILED, DISCARDED))
             self._db.commit()
             return cur.rowcount == 1
+
+    def delete(self, job_id: int) -> Job | None:
+        """Forget one clip from the list, whatever its status except uploading. Returns
+        what was forgotten. Nothing on YouTube is touched; files are the caller's call."""
+        with self._lock:
+            job = self.get(job_id)
+            if job is None or job.status == UPLOADING:
+                return None
+            self._db.execute("DELETE FROM uploads WHERE id=? AND status!=?",
+                             (job_id, UPLOADING))
+            self._db.commit()
+            return job
 
     def history(self, status: str = "", query: str = "", limit: int = 200) -> list[Job]:
         """Newest first, optionally one status and a title/file search."""

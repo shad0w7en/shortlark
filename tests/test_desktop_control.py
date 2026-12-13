@@ -66,6 +66,51 @@ def test_only_failed_clips_can_be_removed(tmp_path):
         assert (q.get(failed).status, q.get(pending).status) == (DISCARDED, PENDING)
 
 
+def test_a_discarded_clip_can_come_back_to_review_while_its_file_is_there(tmp_path):
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    with UploadQueue(paths.queue_db()) as q:
+        kept = q.add(clip, "a", status=DISCARDED)
+        gone = q.add(tmp_path / "gone.mp4", "b", status=DISCARDED)
+    api = make_api()
+    can = {i["job_id"]: i["can"] for i in api.history("discarded")["items"]}
+    assert can[kept]["back_to_review"] and not can[gone]["back_to_review"]
+    assert api.clip_action(kept, "back_to_review")["ok"]
+    with UploadQueue(paths.queue_db()) as q:
+        assert q.get(kept).status == REVIEW
+
+
+def test_delete_forgets_any_clip_but_one_uploading_and_deletes_the_file_only_when_asked(
+        tmp_path):
+    from stream_clipper.queue_db import UPLOADING
+
+    files = [tmp_path / f"{n}.mp4" for n in "abc"]
+    for f in files:
+        f.write_bytes(b"x")
+    with UploadQueue(paths.queue_db()) as q:
+        done = q.add(files[0], "a", status=UP_DONE)
+        review = q.add(files[1], "b", status=REVIEW)
+        busy = q.add(files[2], "c", status=UPLOADING)
+    api = make_api()
+    can = {i["job_id"]: i["can"]["delete"] for i in api.history()["items"]}
+    assert can == {done: True, review: True, busy: False}
+    r = api.clip_action(done, "delete")
+    assert r["ok"] and files[0].is_file()                       # file kept unless asked
+    assert api.clip_action(review, "delete", True)["ok"] and not files[1].exists()
+    assert not api.clip_action(busy, "delete", True)["ok"] and files[2].is_file()
+    with UploadQueue(paths.queue_db()) as q:
+        assert (q.get(done), q.get(review), q.get(busy).status) == (None, None, UPLOADING)
+
+
+def test_delete_never_removes_a_file_that_is_not_a_made_short(tmp_path):
+    replay = tmp_path / "replay.mkv"
+    replay.write_bytes(b"x")
+    with UploadQueue(paths.queue_db()) as q:
+        job = q.add(replay, "a", status=REVIEW)
+    assert make_api().clip_action(job, "delete", True)["ok"]
+    assert replay.is_file()
+
+
 def test_pausing_uploads_by_hand_stops_the_uploader_and_shows_why(tmp_path):
     from stream_clipper.config import YouTubeConfig
     from stream_clipper.notify import Notifier

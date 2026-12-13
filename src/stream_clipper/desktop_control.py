@@ -44,11 +44,12 @@ class ControlApi:
             percent = int(progress.get("percent", 0)) if progress.get("job_id") == job.id \
                 else None
             step, level = _clip_step(job, percent, now)
+            file_exists = Path(job.clip_path).is_file()
             items.append({
                 "job_id": job.id, "title": job.title, "status": job.status, "step": step,
                 "level": level, "made": _when(job.created_at), "updated": _when(job.updated_at),
                 "file_name": Path(job.clip_path).name,
-                "file_exists": Path(job.clip_path).is_file(),
+                "file_exists": file_exists,
                 "privacy": job.final_privacy or job.privacy,
                 "publish_at": _when(job.publish_at) if job.publish_at else "",
                 "attempts": job.attempts, "error": job.last_error or "",
@@ -56,26 +57,31 @@ class ControlApi:
                 "can": {
                     "review": job.status == "review",
                     "upload_now": job.status in ("pending", "failed"),
-                    "back_to_review": job.status in ("pending", "failed"),
+                    "back_to_review": job.status in ("pending", "failed") or (
+                        job.status == "discarded" and file_exists),
                     "remove": job.status == "failed",
+                    "delete": job.status != "uploading",
                     "studio": bool(job.video_id),
                 },
             })
         return {"items": items, "counts": counts}
 
-    def clip_action(self, job_id: int, action: str) -> dict[str, Any]:
+    def clip_action(self, job_id: int, action: str, delete_file: bool = False
+                    ) -> dict[str, Any]:
         """Hand controls for one clip in the upload list."""
         job_id = int(job_id)
         if action == "upload_now":
             return self.upload_now(job_id)
         if action == "watch":
             return self.open_clip(job_id)
+        if action == "delete":
+            return self._delete_clip(job_id, bool(delete_file))
         with self._uploads() as uploads:
             if action == "back_to_review":
                 ok = uploads.back_to_review(job_id)
                 message = ("Back in Review. It won't upload until you approve it again."
-                           if ok else "Only a clip waiting to upload, or one that failed, can "
-                           "go back to Review.")
+                           if ok else "Only a clip waiting to upload, one that failed or one "
+                           "you discarded can go back to Review.")
             elif action == "remove":
                 ok = uploads.discard(job_id, also_failed=True)
                 message = ("Removed from the list. Nothing was uploaded; the file is kept."
@@ -85,6 +91,27 @@ class ControlApi:
         if ok:
             log.info("step=%s job=%s Done by the user.", action, job_id)
         return {"ok": ok, "message": message}
+
+    def _delete_clip(self, job_id: int, delete_file: bool) -> dict[str, Any]:
+        """Forget a clip from the list and, when asked, delete the Short's own .mp4.
+        Never the replay it came from, and never anything on YouTube."""
+        with self._uploads() as uploads:
+            job = uploads.delete(job_id)
+        if job is None:
+            return {"ok": False, "message": "It can't be deleted while it is uploading. "
+                    "Try again when the upload has finished."}
+        note = " The video on YouTube is not touched." if job.video_id else ""
+        clip = Path(job.clip_path)
+        file_note = " The file is kept."
+        if delete_file and clip.suffix.lower() == ".mp4" and clip.is_file():
+            try:
+                clip.unlink()
+                file_note = " The file was deleted."
+            except OSError as exc:
+                file_note = f" The file could not be deleted ({exc.strerror or exc})."
+        log.info("step=delete job=%s Deleted by the user (file %s).", job_id,
+                 "deleted" if file_note == " The file was deleted." else "kept")
+        return {"ok": True, "message": f"Deleted from the list.{file_note}{note}"}
 
     def pause_uploads(self, paused: bool) -> dict[str, Any]:
         from stream_clipper.queue_db import KEY_USER_PAUSED
